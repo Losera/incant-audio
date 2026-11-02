@@ -1697,6 +1697,132 @@ class TestAssumedCounterHasTeeth:
         assert "0 claims" not in out.stdout
 
 
+class TestDigestStalenessIsMeasuredAgainstOriginMain:
+    """The staleness banner must be right, and must never be silent.
+
+    Found 2026-11-02, and it is the reason that day's truth pass was needed.
+    `tools/status_digest.sh` computed staleness with `git log -1` and NO
+    revision -- i.e. against whatever the local checkout happened to be on --
+    and only printed when HEAD was NEWER than the stamp. Two defects:
+
+      1. A staler checkout produced a SMALLER warning. Local `main` was 54
+         commits behind `origin/main`, so the digest announced "18 day(s)" for
+         what was really a 23-day, 59-commit gap. The alarm understated the
+         problem in proportion to how bad the problem was.
+      2. When HEAD was OLDER than the stamp it printed NOTHING -- the case where
+         the digest is MOST misleading, because every "current" claim in
+         STATUS.md was then written against commits the tree does not have.
+
+    Same family as TestDigestReportsCI above: not a control that was wrong, a
+    control that reported to nobody. The invariant is NOT "STATUS.md is fresh" --
+    the digest has no opinion about that. It is that **every reachable state
+    prints a line**, and that the line is measured against the branch the
+    project integrates into.
+
+    NOT COVERED: whether anyone reads the banner. That is a human habit.
+    """
+
+    @staticmethod
+    def _stamp(date_str: str) -> str:
+        """Rewrite STATUS.md's title stamp, returning the original text.
+
+        Same backup/restore discipline as TestAssumedCounterHasTeeth above --
+        the real file, restored in a `finally`, so a crash mid-test cannot leave
+        the repo's own status record corrupted.
+        """
+        original = STATUS.read_text()
+        swapped, n = re.subn(
+            r"^(#\s*PluginForge\s*—\s*Status\s*\()\d{4}-\d{2}-\d{2}(\))",
+            rf"\g<1>{date_str}\g<2>", original, count=1, flags=re.M,
+        )
+        assert n == 1, "STATUS.md has no dated '# PluginForge — Status (…)' title"
+        STATUS.write_text(swapped)
+        return original
+
+    @staticmethod
+    def _newest_origin_main_day() -> str:
+        out = subprocess.run(
+            ["git", "log", "-1", "--format=%ad", "--date=short", "origin/main"],
+            cwd=ROOT, capture_output=True, text=True, timeout=10,
+        ).stdout.strip()
+        if not out:
+            pytest.skip("no origin/main in this clone")
+        return out
+
+    @staticmethod
+    def _staleness_section(out: str) -> str:
+        m = re.search(r"^### STATUS\.md.*?$(.*?)(?=^###\s|\Z)", out, re.S | re.M)
+        assert m, f"the digest printed no '### STATUS.md' section at all:\n{out}"
+        return m.group(0)
+
+    # ------------------------------------------------------------------ teeth
+
+    def test_a_stamp_behind_origin_main_names_a_commit_COUNT_not_just_days(self):
+        """Half of the old defect: it reported days and never commits, so a
+        23-day/59-commit gap and a 23-day/1-commit gap read identically."""
+        original = self._stamp("2026-01-01")
+        try:
+            section = self._staleness_section(_digest("[]").stdout)
+        finally:
+            STATUS.write_text(original)
+        assert "have landed on origin/main" in section, section
+        assert re.search(r"\*\*\d+ commit\(s\) have landed", section), (
+            "The banner must name how many commits landed, not only how many "
+            "days passed. Reporting days alone is the defect this test pins:\n"
+            + section
+        )
+
+    def test_a_stamp_AHEAD_of_the_checkout_is_announced_not_silent(self):
+        """THE red case. Under the old `if head > stamped` this printed nothing,
+        which reads as 'no problem' -- in the one situation where every claim
+        below the banner was written against commits this tree lacks."""
+        original = self._stamp("2099-01-01")
+        try:
+            section = self._staleness_section(_digest("[]").stdout)
+        finally:
+            STATUS.write_text(original)
+        assert "BEHIND THE STATUS FILE" in section, (
+            "A checkout older than the status file produced no banner. This is "
+            "the exact silence the digest's own header forbids:\n" + section
+        )
+
+    def test_a_same_day_stamp_does_not_read_as_current(self):
+        """Same-day is not the same as current -- the rewrite may have come
+        before that day's commits."""
+        original = self._stamp(self._newest_origin_main_day())
+        try:
+            section = self._staleness_section(_digest("[]").stdout)
+        finally:
+            STATUS.write_text(original)
+        assert "same day" in section.lower() or "nothing has landed since" in section, section
+
+    def test_every_stamp_state_prints_a_line(self):
+        """The generalisation: silence is the one forbidden output, whatever the
+        dates say. Three reachable states, three non-empty sections."""
+        newest = self._newest_origin_main_day()
+        for label, date_str in (("behind", "2026-01-01"),
+                                ("ahead", "2099-01-01"),
+                                ("same-day", newest)):
+            original = self._stamp(date_str)
+            try:
+                section = self._staleness_section(_digest("[]").stdout)
+            finally:
+                STATUS.write_text(original)
+            body = section.split("\n", 1)[1].strip()
+            assert body.startswith(">"), (
+                f"the {label} state printed a heading with no banner under it:\n{section}"
+            )
+
+    # -------------------------------------------------------------- no overreach
+
+    def test_the_real_file_still_produces_a_readable_digest(self):
+        """Whatever STATUS.md currently says, the digest must not crash or lose
+        its other sections to the staleness block."""
+        out = _digest("[]").stdout
+        assert "### STATUS.md" in out
+        assert "DIGEST INCOMPLETE" not in out, out
+
+
 # ---------------------------------------------------------------------------
 class TestEveryPromptIsGuarded:
     """Every file in llm/prompts/ must be covered by the prompt controls.

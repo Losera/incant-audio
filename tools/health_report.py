@@ -369,6 +369,23 @@ _ADR_HEADER_RE = re.compile(r"^##\s+(ADR-\d{3,})\s+—\s+(.*)$")
 _ADR_STATUS_ROW_RE = re.compile(r"^\|\s*\*\*Status\*\*\s*\|\s*(.*?)\s*\|\s*$")
 _ADR_DATE_ROW_RE = re.compile(r"^\|\s*\*\*Date\*\*\s*\|\s*(.*?)\s*\|\s*$")
 
+# Not every ADR uses the table form. ADR-021 (docs/decisions.md:619-622) writes
+# its metadata as bare lines:
+#
+#     ## ADR-021 — PluginSpec is not built
+#
+#     Date: 2026-08-04
+#     Status: Accepted
+#
+# Before 2026-11-02 only the table regexes existed, so ADR-021's status parsed
+# as "?" and this scan reported it as NONCONFORMING -- which `/orient`'s decision
+# queue then printed as "ADR-021: status reads '?'" for weeks. The document was
+# right the whole time; the parser was wrong. Worth stating plainly because the
+# failure mode is the expensive one: a tool reporting a document defect that does
+# not exist costs a reader the time to go and verify it, every single session.
+_ADR_STATUS_BARE_RE = re.compile(r"^Status:\s*(.+?)\s*$")
+_ADR_DATE_BARE_RE = re.compile(r"^Date:\s*(.+?)\s*$")
+
 
 def _scan_adrs(root: Path = ROOT) -> dict:
     """docs/decisions.md's ADRs, flagging every one still `Proposed`.
@@ -414,12 +431,14 @@ def _scan_adrs(root: Path = ROOT) -> dict:
                 if _ADR_HEADER_RE.match(lines[j]):
                     break
                 if status_text is None:
-                    sm = _ADR_STATUS_ROW_RE.match(lines[j])
+                    sm = (_ADR_STATUS_ROW_RE.match(lines[j])
+                          or _ADR_STATUS_BARE_RE.match(lines[j]))
                     if sm:
                         status_text = sm.group(1)
                         continue
                 if date_text is None:
-                    dm = _ADR_DATE_ROW_RE.match(lines[j])
+                    dm = (_ADR_DATE_ROW_RE.match(lines[j])
+                          or _ADR_DATE_BARE_RE.match(lines[j]))
                     if dm:
                         date_text = dm.group(1)
                 if status_text is not None and date_text is not None:

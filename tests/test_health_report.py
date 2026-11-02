@@ -512,6 +512,65 @@ class TestScanAdrs:
         out = hr._scan_adrs(tmp_path)
         assert [a["id"] for a in out["proposed"]] == ["ADR-036"]
 
+    def test_a_bare_status_line_parses_as_a_status(self, tmp_path):
+        """ADR-021's real shape -- bare `Status:`/`Date:` lines, not a table.
+
+        THE RED CASE for the 2026-11-02 parser fix. Before it, only the
+        `| **Status** | … |` table form matched, so ADR-021 parsed as "?" and
+        this scan reported it as nonconforming. `/orient`'s decision queue then
+        printed "ADR-021: status reads '?'" every session for weeks, sending any
+        reader who checked to a document that was correct all along. A tool
+        reporting a defect that does not exist is the expensive failure: it costs
+        the verification time on every read, and it trains readers to disbelieve
+        the tool.
+        """
+        self._decisions_md(tmp_path, (
+            "## ADR-021 — PluginSpec is not built\n\n"
+            "Date: 2026-08-04\n"
+            "Status: Accepted\n"
+        ))
+        out = hr._scan_adrs(tmp_path)
+        assert out["total"] == 1
+        assert out["nonconforming"] == [], (
+            "A bare `Status: Accepted` line must parse. If this fails, the "
+            "parser has regressed to table-only matching and ADR-021 is being "
+            "reported as a document defect it does not have."
+        )
+        assert out["proposed"] == []
+
+    def test_a_bare_proposed_status_still_counts_as_proposed(self, tmp_path):
+        """The bare form must not become a way to hide from the decision queue."""
+        self._decisions_md(tmp_path, (
+            "## ADR-900 — Something undecided\n\n"
+            "Date: 2026-08-04\n"
+            "Status: Proposed\n"
+        ))
+        out = hr._scan_adrs(tmp_path)
+        assert [a["id"] for a in out["proposed"]] == ["ADR-900"]
+        assert out["proposed"][0]["date_text"] == "2026-08-04"
+
+    def test_a_bare_nonsense_status_is_still_nonconforming(self, tmp_path):
+        """Widening the parser must not widen what counts as legal."""
+        self._decisions_md(tmp_path, (
+            "## ADR-901 — Something vague\n\n"
+            "Status: Pondering\n"
+        ))
+        out = hr._scan_adrs(tmp_path)
+        assert [a["id"] for a in out["nonconforming"]] == ["ADR-901"]
+
+    def test_the_table_form_still_wins_when_both_are_present(self, tmp_path):
+        """A table row is the template; a stray bare line later in the block
+        must not override it."""
+        self._decisions_md(tmp_path, (
+            "## ADR-902 — Both forms\n\n"
+            "| | |\n|---|---|\n"
+            "| **Status** | Accepted |\n\n"
+            "Status: Proposed\n"
+        ))
+        out = hr._scan_adrs(tmp_path)
+        assert out["proposed"] == []
+        assert out["nonconforming"] == []
+
     def test_no_adr_headers_is_ran_with_zero(self, tmp_path):
         self._decisions_md(tmp_path, "# Not an ADR file\n\nJust prose.\n")
         out = hr._scan_adrs(tmp_path)
