@@ -1697,6 +1697,141 @@ class TestAssumedCounterHasTeeth:
         assert "0 claims" not in out.stdout
 
 
+class TestToolchainDocDrift:
+    """CLAUDE.md's toolchain block must be compared to the machine, not trusted.
+
+    That block opens by promising "Every number here is read from the installed
+    tool, not recalled." It has broken that promise three times: four upgrades
+    behind on 2026-07-30, re-read by hand on 2026-09-07, and stale on SIX of
+    eight axes on 2026-11-02 (kernel, nvidia, Faust, LLVM, CMake, Python --
+    only Ninja and libsndfile survived). Rolling-release box, ~6-week rot cycle,
+    and "re-read it by hand" has now failed as a control three times over.
+
+    Report-only by design. A gate would go red on any `pacman -Syu` and would be
+    permanently red in CI's container, which is how a control gets commented out
+    (COLLABORATION.md §9). So what is under test here is that the COMPARISON is
+    correct and that the drift is SAID -- not that the numbers currently agree.
+    """
+
+    @staticmethod
+    def _mod():
+        sys.path.insert(0, str(ROOT / "tools"))
+        import check_toolchain_doc  # noqa: PLC0415
+        return check_toolchain_doc
+
+    @staticmethod
+    def _run(seam: dict | None) -> subprocess.CompletedProcess:
+        env = {**os.environ}
+        if seam is not None:
+            env["PLUGINFORGE_TOOLCHAIN_JSON"] = json.dumps(seam)
+        return subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_toolchain_doc.py")],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, env=env,
+        )
+
+    # ------------------------------------------------------------------ teeth
+
+    def test_a_drifted_axis_is_named(self):
+        mod = self._mod()
+        seam = dict(mod.declared())
+        seam["cmake"] = "0.0.0-not-the-installed-version"
+        out = self._run(seam).stdout
+        assert "drifted" in out and "cmake" in out, out
+        assert "0.0.0-not-the-installed-version" in out, (
+            "The report must name the installed version, not merely say 'drift' -- "
+            "the point is to tell the reader what to write down.\n" + out
+        )
+
+    def test_an_unreadable_tool_is_reported_not_counted_as_agreement(self):
+        """A tool we could not probe is a failure to MEASURE. Reporting it as 'ok'
+        would be the same silence tools/status_digest.sh's header forbids."""
+        mod = self._mod()
+        seam = dict(mod.declared())
+        seam["faust"] = ""
+        rows = {r["axis"]: r["verdict"] for r in mod.compare(mod.declared(), seam)}
+        assert rows["faust"] == "unreadable", rows
+        assert "could not read" in self._run(seam).stdout
+
+    def test_clean_is_silent_under_quiet_when_clean(self):
+        """Quiet when clean, loud when not. An always-on line for a usually-correct
+        block is noise that trains the reader to skip the section."""
+        mod = self._mod()
+        env = {**os.environ,
+               "PLUGINFORGE_TOOLCHAIN_JSON": json.dumps(dict(mod.declared()))}
+        out = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_toolchain_doc.py"),
+             "--quiet-when-clean"],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, env=env,
+        ).stdout
+        assert out.strip() == "", f"expected silence when every axis agrees, got: {out!r}"
+
+    def test_a_correction_parenthetical_is_not_mistaken_for_the_claim(self):
+        """THE parsing regression. The block legitimately carries HISTORICAL numbers
+        inside correction notes -- '*(Kernel and driver corrected 2026-11-02; they
+        read 7.1.8-arch1-3 and 610.57.04.)*'. A looser regex would read the note as
+        the claim and then report everything green forever, which is worse than no
+        check at all."""
+        mod = self._mod()
+        # Every historical number is placed BEFORE its real claim, and each one is
+        # spelled with the tool's own name next to it. Both are deliberate: a regex
+        # that is not anchored on the name, or that merely relies on the claim
+        # happening to come first in the block, must FAIL this fixture. An earlier
+        # version of this test put the claims first and was passing against a
+        # deliberately-loosened regex -- the fixture, not the parser, was the bug.
+        synthetic = (
+            "## The machine this is built on\n"
+            "*(Corrected 2026-11-02 — these previously read Kernel 1.1.1-arch1-1, "
+            "driver 111.11.11, LLVM 1.1.1, CMake 1.1.1, Ninja 1.1.1, Python 1.1.1, "
+            "libsndfile 1.1.1, Faust 1.1.1.)*\n"
+            "- **Arch Linux**. Kernel **9.9.9-arch1-1**. driver **999.88.77**.\n"
+            "- **LLVM 9.9.9** installed.\n"
+            "  CMake **9.9.9**, Ninja 9.9.9, Python **9.9.9**, libsndfile 9.9.9.\n"
+            "- **Faust 9.9.9**, stdlib somewhere.\n"
+            "\n## Next section\n"
+        )
+        got = mod.declared(synthetic)
+        bad = {a: v for a, v in got.items() if not v.startswith("9")}
+        assert not bad, (
+            f"parsed historical numbers instead of the block's actual claims: {bad}. "
+            f"The patterns must anchor on the tool name AND must not depend on the "
+            f"claim happening to appear before its own correction note."
+        )
+
+    def test_a_blockquote_is_not_mistaken_for_the_claim(self):
+        """Blockquotes carry a SIBLING BRANCH's numbers -- on 2026-11-02 the Faust
+        line was corrected on task/sig-check-and-diversity and CLAUDE.md carries a
+        `>` note saying so, with that branch's number in it. The blockquote names
+        the tool and comes first, so only stripping `>` lines gets this right."""
+        mod = self._mod()
+        synthetic = (
+            "## The machine this is built on\n"
+            "> `other-branch` fixes **Faust 1.1.1** → 2.2.2; until it lands, read the tool.\n"
+            "- **Faust 9.9.9**, stdlib somewhere.\n"
+            "\n## Next section\n"
+        )
+        assert mod.declared(synthetic)["faust"] == "9.9.9", (
+            "A blockquote's version was read as the block's claim. Blockquotes "
+            "describe other branches, not this tree."
+        )
+
+    # -------------------------------------------------------------- no overreach
+
+    def test_every_axis_still_parses_out_of_the_real_CLAUDE_md(self):
+        """If someone reformats the block, this fails loudly rather than the checker
+        silently reporting 'undeclared' and passing forever."""
+        mod = self._mod()
+        got = mod.declared()
+        missing = [axis for axis, value in got.items() if not value]
+        assert not missing, (
+            f"no version found in CLAUDE.md for: {missing}. The block was probably "
+            f"reformatted; update AXES[...]['pattern'] in tools/check_toolchain_doc.py."
+        )
+
+    def test_the_real_run_never_exits_nonzero_without_check(self):
+        """Report-only. Drift must not fail anyone's build by accident."""
+        assert self._run(None).returncode == 0
+
+
 class TestDigestStalenessIsMeasuredAgainstOriginMain:
     """The staleness banner must be right, and must never be silent.
 

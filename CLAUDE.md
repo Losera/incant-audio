@@ -44,14 +44,31 @@ Pipeline: Natural language prompt → LLM → Faust DSL → LLVM JIT → VST3 + 
 
 ## The machine this is built on
 Every number here is read from the installed tool, not recalled — this block has drifted
-silently before (2026-07-27 → 07-30 it lagged four upgrades; re-verified again 2026-09-07).
-These are the versions the JIT, the oracle and the prompt's stdlib block are pinned to in
-practice — when a version here moves, expect the generated Faust and the measured audio to
-move with it, which is exactly why silent drift matters.
+silently before (2026-07-27 → 07-30 it lagged four upgrades; re-verified 2026-09-07; and
+**found stale on six of eight axes on 2026-11-02** — kernel, nvidia driver, Faust, LLVM,
+CMake and Python had all moved, only Ninja and libsndfile were still right). These are the
+versions the JIT, the oracle and the prompt's stdlib block are pinned to in practice — when
+a version here moves, expect the generated Faust and the measured audio to move with it,
+which is exactly why silent drift matters.
 
-- **Arch Linux** (Omarchy). Kernel **7.1.8-arch1-3** — running and installed match; the box
-  has rebooted since the last upgrade. `nvidia-smi` works (driver 610.57.04, KMD and UMD
-  matched), so the GPU is available to ollama. Primary and only dev target.
+**This is a rolling-release box, so the block rots on roughly a six-week cycle and re-reading
+it by hand has now failed three times.** `tools/check_toolchain_doc.py` compares every number
+below against the installed tool and `/orient` prints the drift every session. It is
+deliberately **not** in `tools/check.sh`: a gate here would go red on any `pacman -Syu` and
+would be permanently red in CI's container, which is how a control gets commented out
+(COLLABORATION.md §9).
+
+> **The Faust line below is corrected on a sibling branch, not this one.**
+> `task/sig-check-and-diversity` fixes 2.85.9 → **2.88.0** and records that the prompt stdlib
+> blocks still stamp 2.85.9. Both branches were in flight on 2026-11-02 and splitting the
+> edit this way keeps them merging cleanly in either order — but until **both** land, the
+> Faust bullet's "matches the installed toolchain" is false. Read `faust --version`.
+
+- **Arch Linux** (Omarchy). Kernel **7.2.11-arch1-1**. `nvidia-smi` works (driver
+  **615.78.08**), so the GPU is available to ollama — 4096 MiB of VRAM on an RTX A2000
+  Laptop, which is the binding constraint on every local-model question
+  (`docs/research/R4-training-our-own-model.md`). Primary and only dev target.
+  *(Kernel and driver corrected 2026-11-02; they read 7.1.8-arch1-3 and 610.57.04.)*
 - **Faust 2.85.9**, stdlib at `/usr/share/faust/`. This is the ground truth
   `tools/gen_stdlib_block.py` generates the prompt's stdlib block from, and what
   `check_prompt_invariants.py` resolves every `ns.func` against. The stdlib block in
@@ -60,15 +77,21 @@ move with it, which is exactly why silent drift matters.
   validates entry *names* only (version-independent by design, `gen_stdlib_block.py`), so a
   Faust bump does not by itself force a regen; `python3 tests/test_prompt_headroom.py`
   prints the prompt's remaining token slack.
-- **LLVM 22.1.8** — backs the libfaust JIT inside the host plugin.
+- **LLVM 23.1.3** installed (`llvm-config --version`), but the number that matters for the
+  JIT is the one **libfaust was built against: 23.1.1** (`faust --version` reports it on its
+  own banner). Those are allowed to differ and currently do; when a JIT behaviour question
+  comes up, the second is the relevant one. *(Corrected 2026-11-02 — this said "LLVM 22.1.8"
+  and named only one number.)*
 - **JUCE 7.0.9 at `$HOME/JUCE` — NOT vendored in this repo** *(corrected 2026-08-11; this
   line had said "vendored at `host/JUCE`", which is a CMake **build** directory produced by
   `add_subdirectory(${JUCE_PATH} JUCE)`, not a checkout).* `host/CMakeLists.txt:5` defaults
   `JUCE_PATH` to `$ENV{HOME}/JUCE` and hard-errors if it is absent; override with
   `-DJUCE_PATH=...`. Read real JUCE sources from `/home/losera/JUCE/modules/` — the Tier 2
   citation rule means reading the header, not recalling it.
-  CMake 4.4.2, Ninja 1.13.2, Python 3.14.7,
+  CMake **4.4.4**, Ninja 1.13.2, Python **3.14.8**,
   libsndfile 1.2.2 (the render oracle's static-link closure).
+  *(CMake and Python corrected 2026-11-02; they read 4.4.2 and 3.14.7. Ninja and libsndfile
+  were and are right.)*
 - **Wayland session under Hyprland.** The Standalone runs here, so UI capture is
   compositor-specific: `tools/screenshot_ui.sh` drives `hyprctl` + `grim` and cannot be
   replaced with an X11 tool. There is no `$DISPLAY`-based fallback.

@@ -222,6 +222,44 @@ elif behind is None or behind > 0:
     print()
 PY
 
+# ------------------------------------------------------------------ TOOLCHAIN DOC
+# Added 2026-11-02. CLAUDE.md's "The machine this is built on" block promises
+# "every number here is read from the installed tool, not recalled" -- and has
+# broken that promise three times (07-30 four upgrades behind; re-read by hand
+# 09-07; stale on SIX of eight axes on 11-02). Re-reading it by hand has failed
+# as a control, so the comparison runs here instead, where /orient surfaces it
+# every session -- the same placement and the same reason as the CI banner.
+#
+# Quiet when clean: this prints only when an axis has actually drifted, because
+# an always-on line for a usually-correct block is noise that trains the reader
+# to skip the whole section. Deliberately NOT a check.sh gate -- see that
+# script's docstring for why a rolling-release box plus a CI container makes a
+# gate wrong in both directions.
+#
+# Its own failure is reported, never silent (the rule this digest's header states).
+python3 - <<'PY'
+import subprocess, sys
+
+try:
+    p = subprocess.run(
+        [sys.executable, "tools/check_toolchain_doc.py", "--quiet-when-clean"],
+        capture_output=True, text=True, timeout=60,
+    )
+    out = (p.stdout or "").strip()
+    if out:
+        print("### Toolchain doc")
+        for line in out.splitlines():
+            print(f"> {line}" if not line.startswith(" ") else f">{line}")
+        print(">")
+        print("> Fix by reading each tool, not by editing from memory: "
+              "`python3 tools/check_toolchain_doc.py`")
+        print()
+except Exception as exc:
+    print("### Toolchain doc — UNKNOWN")
+    print(f"> Could not run the toolchain comparison ({type(exc).__name__}: {exc}).")
+    print()
+PY
+
 # ------------------------------------------------------------------ INTEGRATION
 # A separate interpreter, same reasoning as the CI block above: a failure here
 # must not be able to swallow the STATUS.md-derived sections that follow.
