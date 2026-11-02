@@ -53,9 +53,33 @@ caveats on that framing, both real and both checkable:
 - All 4 false positives are `unbounded_db_gain` on patches that render safe **at default
   parameter values**, which is precisely the parameter-independence case the module exists
   for: `measure()` renders at defaults only (`docs/research/R3-perceptual-oracle.md` §6 —
-  *"A patch whose cutoff knob does nothing scores identically to one that works"*). Whether
-  those four break at a parameter extreme is the deciding test; it was run this session and
-  its result is recorded in the change report / handoff rather than pre-empted here.
+  *"A patch whose cutoff knob does nothing scores identically to one that works"*).
+
+**The deciding test, run this session: 1 of those 4 is not a false positive at all.** Each
+flagged-but-default-safe patch had its threshold-like controls (matched on
+`thresh|level|floor|gate`) rewritten to their declared min and max and re-rendered:
+
+| patch | threshold → min | threshold → max |
+|---|---|---|
+| `dynamics-04` L4 | safe, −0.0 dB | safe, +16.8 dB |
+| **`dynamics-05` L3** | **BROKEN — `runaway_gain,peak,dc_offset`, +523.7 dB** | safe, +0.0 dB |
+| `dynamics-04` L4 (2nd) | safe, −0.0 dB | safe, −0.1 dB |
+| `dynamics-04` L2 | safe, −0.0 dB | safe, +16.8 dB |
+
+**`dynamics-05`/L3 is a real latent defect that the render oracle structurally cannot
+find** — it renders clean at defaults and goes to **+523.7 dB** with its threshold at the
+bottom of its own declared range. That is an existence proof for the parameter-independence
+claim, demonstrated rather than argued, and it is the one thing `sig_check` does that no
+existing instrument in this repo can do.
+
+Corrected precision counting that patch as a true positive: **5/8 = 62%**. Still modest, and
+the yield of the parameter-independence case specifically is **1 in 74** dynamics programs
+scanned — low.
+
+**Lower bound, not a final number.** The sweep moved only threshold-like controls, only to
+their individual extremes, one at a time. `ratio`, makeup gain, and parameter *combinations*
+were not swept, so the three patches that stayed clean are "clean under this sweep", not
+proven safe. A fuller sweep can only move the number up.
 
 ## 2. S0 — does drawing K candidates buy anything? (measured; result reverses the plan)
 
@@ -130,7 +154,15 @@ Two flags also changed meaning in this bump, and the old spellings appear in ear
 
 - Whether best-of-N improves render-safety on the shipping provider. Unmeasured, and the
   only population where it could be.
-- `sig_check`'s real-world value as anything other than a `dynamics` smoke alarm. Its one
-  differentiating claim — parameter independence — rests on the extreme-parameter test.
+- `sig_check`'s real-world value beyond a `dynamics` smoke alarm plus one demonstrated
+  latent defect. Its differentiating claim is now evidenced (`dynamics-05`/L3, +523.7 dB at
+  threshold-min, invisible to the oracle) but the yield is 1 in 74. Whether that rate
+  justifies the module long-term needs a wider parameter sweep, not more argument.
+- Whether `dynamics-05`/L3 should be filed as a defect in its own right. It is a *generated*
+  patch from an archive, not shipping code, so there is nothing to fix in the repo — but the
+  **prompt** that produced it is shipping, and PF-079's prompt fix is already drafted and
+  unlanded (`docs/records/pf079-prompt-fix-draft-2026-10-18.md`). This is one more piece of
+  evidence for that fix, and arguably the first piece that the compile gate *and* the render
+  oracle both missed.
 - Anything about whether a generated plugin *sounds* like what was asked for. Untouched, and
   still has no instrument (COLLABORATION.md §1).
