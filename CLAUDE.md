@@ -52,14 +52,23 @@ move with it, which is exactly why silent drift matters.
 - **Arch Linux** (Omarchy). Kernel **7.1.8-arch1-3** — running and installed match; the box
   has rebooted since the last upgrade. `nvidia-smi` works (driver 610.57.04, KMD and UMD
   matched), so the GPU is available to ollama. Primary and only dev target.
-- **Faust 2.85.9**, stdlib at `/usr/share/faust/`. This is the ground truth
-  `tools/gen_stdlib_block.py` generates the prompt's stdlib block from, and what
-  `check_prompt_invariants.py` resolves every `ns.func` against. The stdlib block in
-  `system_prompt.txt` and `instrument_prompt.txt` is stamped
-  `# Faust version at generation: 2.85.9` and matches the installed toolchain. `--check`
-  validates entry *names* only (version-independent by design, `gen_stdlib_block.py`), so a
-  Faust bump does not by itself force a regen; `python3 tests/test_prompt_headroom.py`
-  prints the prompt's remaining token slack.
+- **Faust 2.88.0**, stdlib at `/usr/share/faust/` *(corrected 2026-11-02 — this block said
+  **2.85.9**, which was the installed version when it was last written; `faust --version`
+  now reports 2.88.0. This is exactly the silent drift this section warns about, caught
+  three upgrades late.)* This is the ground truth `tools/gen_stdlib_block.py` generates the
+  prompt's stdlib block from, and what `check_prompt_invariants.py` resolves every `ns.func`
+  against. **The stdlib blocks in `system_prompt.txt` and `instrument_prompt.txt` are still
+  stamped `# Faust version at generation: 2.85.9` and therefore now lag the installed
+  toolchain by a minor** — the previous wording, "and matches the installed toolchain," is
+  what went stale. That lag is **not** known to be a problem and does not by itself force a
+  regen: `--check` validates entry *names* only (version-independent by design,
+  `gen_stdlib_block.py`), and it was re-run 2026-11-02 against the installed 2.88.0 —
+  *"OK — 62 entries across 2 profiles"*, all resolving. Regenerating the blocks would change
+  three shipping prompt files, which is Tier 2 (COLLABORATION.md §3) and wants its own
+  session with a prompt-efficacy measurement, not a drive-by.
+  `python3 tests/test_prompt_headroom.py` prints the prompt's remaining token slack.
+  Two flags moved in this bump and the old spellings are in older notes: `-sig` now means
+  *"print the program's static signature"*, and the signal-graph dot output is **`-sg`**.
 - **LLVM 22.1.8** — backs the libfaust JIT inside the host plugin.
 - **JUCE 7.0.9 at `$HOME/JUCE` — NOT vendored in this repo** *(corrected 2026-08-11; this
   line had said "vendored at `host/JUCE`", which is a CMake **build** directory produced by
