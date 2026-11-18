@@ -14,6 +14,23 @@ afford a 125-cell grid at n>=3 in a day -- it is correctly described there as
 a GPU (CLAUDE.md) -- a 12-effect, n=3 run measured ~10s/generation here, so
 the whole lane finishes in minutes, not days, for zero dollars.
 
+THAT ~10s FIGURE DOES NOT HOLD WHEN THE MODEL DOES NOT FIT THE GPU (measured
+2026-11-18). On this box, `ollama ps` reports the default qwen2.5-coder:7b-16k
+running at a **24%/76% CPU/GPU split** -- 3.6 GB resident against the RTX A2000
+Laptop's 4096 MiB -- and output generation drops to **4.6 tokens/second**
+(measured: 150 tokens in 34.6s against the real system_prompt.txt, prompt eval
+itself fine at ~2800 tok/s for 3734 tokens). A Faust program is roughly 200-400
+output tokens, so one generation is 45-90s and a cell with retries is 140-270s.
+A single --dry-run cell exhausted _DEFAULT_GENERATION_BUDGET_S (140s) and
+compiled 0/1.
+
+So the lane's cost is a function of GPU headroom at the moment it runs, not a
+constant: minutes when the model is resident, hours when it is not. Re-measure
+with `ollama ps` before sizing a run off the figure above, and treat a
+budget-exhausted cell as an environment result, not a model result. This is
+exactly the quantity ADR-040 (hardware envelope for local generation, Proposed)
+exists to pin down.
+
 This is deliberately NOT the groq study (PF-031) and does not claim to be --
 it measures the LOCAL model this project could run in CI or every session,
 not the SHIPPING model. It exists to catch "did a prompt edit break something
