@@ -1,0 +1,44 @@
+{
+ "A": {
+  "label": "today's prompt + PF-081 retry fix",
+  "reps": 3,
+  "n": 15,
+  "compiled": 9,
+  "oracle_na": 0,
+  "oracle_pass": 9,
+  "scorable": 9,
+  "compile_rate_pct": 60.0,
+  "render_safe_pct_of_scorable": 100.0,
+  "gap_pp": -40.0,
+  "cells_that_retried": 6,
+  "retry_rescued": 0
+ },
+ "B": {
+  "label": "pre-ff7ec5b prompt + PF-081 retry fix",
+  "reps": 3,
+  "n": 15,
+  "compiled": 12,
+  "oracle_na": 0,
+  "oracle_pass": 12,
+  "scorable": 12,
+  "compile_rate_pct": 80.0,
+  "render_safe_pct_of_scorable": 100.0,
+  "gap_pp": -20.0,
+  "cells_that_retried": 3,
+  "retry_rescued": 0
+ },
+ "C": {
+  "label": "today's prompt, NO retry fix (origin/main)",
+  "reps": 3,
+  "n": 15,
+  "compiled": 9,
+  "oracle_na": 0,
+  "oracle_pass": 9,
+  "scorable": 9,
+  "compile_rate_pct": 60.0,
+  "render_safe_pct_of_scorable": 100.0,
+  "gap_pp": -40.0,
+  "cells_that_retried": 6,
+  "retry_rescued": 0
+ }
+}
