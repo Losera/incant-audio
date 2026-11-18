@@ -1,6 +1,8 @@
 # Phase 4 — Installable & supportable builds
 
-**Status:** Release-critical, blocked · **Last reviewed:** 2026-08-31 (main `3512f8e`)
+**Status:** Release-critical, **no longer blocked on the defects named below** · **Last reviewed:** 2026-11-18
+
+> **Correction, 2026-11-18.** This file read "blocked" on PF-065 and PF-071 for 78 days after both closed. They closed **2026-09-01**, when a clean-machine rehearsal passed: a tarball installed into a scratch `HOME`, then REAPER, launcher-started, with no `PLUGINFORGE_*` environment and no hand-edited config — and generation worked. The remaining Phase 4 work below is real (platform matrix, toolchain pins, a clean-checkout Release smoke); the blocker this header named is not. `docs/phases/README.md`'s own rule applies — the phase files defer to `STATUS.md` and `docs/BUGS.md`, and this header had been contradicting both.
 
 Part of the six-phase plan — see [`README.md`](README.md). Defers to `STATUS.md` and
 `docs/BUGS.md`.
