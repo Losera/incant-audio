@@ -105,3 +105,27 @@ deliberately near-miss prompts.
 - `tools/generation_lane.py`: its throughput figure was already corrected in `76a84e2`;
   §3 adds that its rep aggregation does not do what its name implies.
 - Nothing about PF-079's published finding changes. Nothing was claimed that was not run.
+
+## What `STATUS.md` owes, and why it is not written here
+
+`STATUS.md` is single-writer, and the only rewritten copy of it lives on a **different**
+unpushed branch (docs/question-spine-2026-11-18, which reconciled it on the same day).
+Adding these entries there was tried and **correctly rejected by the project's own
+controls**: `tests/test_control_wiring.py`'s ID-resolution and dead-path checks failed with
+`STATUS.md -> PF-088`, because on that branch the PF-088 row and these records do not
+exist. That is the check working exactly as designed — a live document citing an ID that
+resolves to nothing — so the edit was reverted rather than the check worked around.
+
+So, owed **after both branches land**, in whichever order:
+
+1. Broken #2 (PF-081) gains: fix landed, proven live on the real provider, row stays open
+   because the rate is unmeasured — 6 cells retried in both arms, 0 rescued in either.
+2. A new ranked Broken item for **PF-088** (§2 above).
+3. The first "Assumed, never checked" claim gains the 0 pp result from §1 **and the
+   explicit statement that it does not close the claim** — same denominator caveat, same
+   n=1 caveat.
+
+Writing those three before the branches merge would mean a live document pointing at rows
+that are not yet in the registry it is checked against. The information is not lost: it is
+in this record, in `docs/BUGS.md`'s PF-088 row on this branch, and in the commit messages
+of `a4678fd`, `76a84e2` and this commit.
