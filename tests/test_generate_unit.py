@@ -804,3 +804,153 @@ class TestGenerateIntegration:
         result = generate.generate_with_retry(prompt, max_retries=3)
         assert "process" in result
         assert 'import("stdfaust.lib")' in result
+
+
+# ---------------------------------------------------------------------------
+# PF-081 — the corrective retry must SEE the program it is repairing.
+#
+# Filed 2026-09-24, fixed here. Before this, every corrective attempt sent the
+# original natural-language prompt plus compiler stderr and no code at all, with
+# no conversation history -- so a "repair" was a blind regeneration from an
+# unchanged spec. The evidence this is not theoretical is already in the repo:
+# llm/generate.py's own _classified_error_context docstring records "a simple
+# reverb" failing the IDENTICAL delay-range error three attempts running with
+# the fix already in the system prompt (logs/prompts.jsonl, 2026-08-13).
+#
+# The experiment that isolated the mechanism is the pre-registered WP3 run
+# (docs/records/wp3-results-2026-10-11.md): source-line VISIBILITY dominated at
+# p ~= 5.3e-10 while diagnostic CONTENT did nothing (p = 0.545). That harness,
+# bench/repair_ab_core.py, is deliberately NOT changed -- it is the instrument
+# behind those 960 records and changing it would destroy comparability.
+# ---------------------------------------------------------------------------
+
+BROKEN_FAUST = 'import("stdfaust.lib");\nprocess = _ : nosuchfunc;'
+
+
+class TestGenerateFaustFailingSourceIsVisible:
+    """generate_faust(): the failing program folds in ahead of the request."""
+
+    def test_failing_source_is_sent_with_the_error(self):
+        with patch.object(generate.client.messages, "create",
+                          return_value=_api_response(VALID_FAUST)) as mock_create:
+            generate.generate_faust("a simple reverb",
+                                    error_context="undefined symbol 'nosuchfunc'",
+                                    failing_source=BROKEN_FAUST)
+        combined = " ".join(m["content"] for m in mock_create.call_args[1]["messages"])
+        assert "nosuchfunc" in combined
+        assert BROKEN_FAUST in combined
+        assert "undefined symbol 'nosuchfunc'" in combined
+        # Repair framing, not refine framing: the user did not ask for a change.
+        assert "did not compile" in combined
+        assert "MODIFY the following existing Faust program" not in combined
+        assert "MINIMAL, SURGICAL change" not in combined
+
+    def test_program_comes_before_the_request(self):
+        with patch.object(generate.client.messages, "create",
+                          return_value=_api_response(VALID_FAUST)) as mock_create:
+            generate.generate_faust("a simple reverb", error_context="boom",
+                                    failing_source=BROKEN_FAUST)
+        combined = " ".join(m["content"] for m in mock_create.call_args[1]["messages"])
+        assert combined.index(BROKEN_FAUST) < combined.index("a simple reverb")
+
+    def test_no_failing_source_leaves_the_message_byte_identical(self):
+        """The negative half. An absent failing_source must change nothing."""
+        with patch.object(generate.client.messages, "create",
+                          return_value=_api_response(VALID_FAUST)) as mock_create:
+            generate.generate_faust("a filter", error_context="undefined symbol 'foo'")
+        sent = [m["content"] for m in mock_create.call_args[1]["messages"]
+                if m["role"] == "user"]
+        assert sent == ["a filter\n\nYour previous output had this compiler error — "
+                        "fix it:\nundefined symbol 'foo'"]
+
+    def test_failing_source_ignored_without_an_error_context(self):
+        """A first attempt has no error, so there is nothing to repair.
+
+        Mirrors the `truncated`/`error_context` mutual exclusion already in this
+        function's contract: a program that was cut off never reached the
+        compiler, so it is not a repair target either.
+        """
+        with patch.object(generate.client.messages, "create",
+                          return_value=_api_response(VALID_FAUST)) as mock_create:
+            generate.generate_faust("a filter", failing_source=BROKEN_FAUST)
+        sent = [m["content"] for m in mock_create.call_args[1]["messages"]
+                if m["role"] == "user"]
+        assert sent == ["a filter"]
+
+    def test_failing_source_ignored_when_truncated(self):
+        with patch.object(generate.client.messages, "create",
+                          return_value=_api_response(VALID_FAUST)) as mock_create:
+            generate.generate_faust("a filter", truncated=True,
+                                    failing_source=BROKEN_FAUST)
+        combined = " ".join(m["content"] for m in mock_create.call_args[1]["messages"])
+        assert BROKEN_FAUST not in combined
+        assert "CUT OFF" in combined
+
+    def test_failing_source_supersedes_prior_source_not_stacked(self):
+        """One program in the message, not two.
+
+        A retry during an Iterate/refine already has prior_source set. The
+        failing program is a strictly later version of it -- it CONTAINS the
+        refine -- so sending both doubles the token cost for a worse message.
+        """
+        with patch.object(generate.client.messages, "create",
+                          return_value=_api_response(VALID_FAUST)) as mock_create:
+            generate.generate_faust("make the resonance stronger",
+                                    error_context="boom",
+                                    prior_source="process = _ * 0.5;",
+                                    refine_mode="surgical",
+                                    failing_source=BROKEN_FAUST)
+        combined = " ".join(m["content"] for m in mock_create.call_args[1]["messages"])
+        assert BROKEN_FAUST in combined
+        assert "process = _ * 0.5;" not in combined
+        assert "MINIMAL, SURGICAL change" not in combined
+
+
+class TestRetryLoopsCarryTheFailingSource:
+    """Both retry loops must pass the failed attempt's code to the next one."""
+
+    BASE_REQUEST = {"prompt": "a simple reverb", "provider": "anthropic",
+                    "model": "claude-opus-4-6", "max_retries": 2}
+
+    def test_generate_json_second_attempt_sees_the_first_attempt_code(self):
+        with patch.object(generate, "generate_faust",
+                          side_effect=[BROKEN_FAUST, VALID_FAUST]) as mock_gen, \
+             patch.object(generate, "validate_faust",
+                          side_effect=[(False, "undefined symbol 'nosuchfunc'"),
+                                       (True, "")]), \
+             patch.object(generate.providers, "preflight_prior_source",
+                          return_value=True):
+            result = generate.generate_json(self.BASE_REQUEST)
+        assert result["success"] is True
+        assert result["attempts"] == 2
+        assert mock_gen.call_args_list[0].kwargs.get("failing_source") is None
+        assert mock_gen.call_args_list[1].kwargs["failing_source"] == BROKEN_FAUST
+        assert "retry_source_dropped" not in result
+
+    def test_oversized_failing_source_is_dropped_and_reported(self):
+        """Degrade to today's blind retry, and SAY SO -- mirrors
+        prior_source_dropped's soft-drop precedent rather than hard-failing."""
+        with patch.object(generate, "generate_faust",
+                          side_effect=["y" * 5000, VALID_FAUST]) as mock_gen, \
+             patch.object(generate, "validate_faust",
+                          side_effect=[(False, "too big"), (True, "")]), \
+             patch.object(generate.providers, "preflight_prior_source",
+                          return_value=False):
+            result = generate.generate_json(self.BASE_REQUEST)
+        assert result["success"] is True
+        # Dropped ENTIRELY, never truncated -- a half program teaches the model a
+        # syntax error the user did not make.
+        assert mock_gen.call_args_list[1].kwargs["failing_source"] is None
+        assert result["retry_source_dropped"] is True
+
+    def test_generate_with_retry_cli_path_also_carries_it(self):
+        with patch.object(generate, "generate_faust",
+                          side_effect=[BROKEN_FAUST, VALID_FAUST]) as mock_gen, \
+             patch.object(generate, "validate_faust",
+                          side_effect=[(False, "undefined symbol 'nosuchfunc'"),
+                                       (True, "")]), \
+             patch.object(generate.providers, "preflight_prior_source",
+                          return_value=True):
+            out = generate.generate_with_retry("a simple reverb", max_retries=2)
+        assert out == VALID_FAUST
+        assert mock_gen.call_args_list[1].kwargs["failing_source"] == BROKEN_FAUST

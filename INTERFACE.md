@@ -93,6 +93,15 @@ see `_run_subprocess_mode`'s docstring in `llm/generate.py`) — then `juce::JSO
 `getProperty` with defaults for `success`/`faust_code`/`error`/`reason`, plus the additive
 `prior_source_dropped` / `prior_source_refused` flags (`parsed.getProperty("prior_source_*", false)`).
 
+**`retry_source_dropped`** *(added 2026-11-18, PF-081.)* Additive, success-path only,
+`true` when a corrective retry had to run **blind** — the failing program did not fit the
+provider's admission rule, so the model was asked to repair code it could not see, which is
+exactly the pre-PF-081 behaviour. A patch that carries this flag was repaired without the
+source in front of the model, and the pre-registered WP3 result (source visibility
+p ~= 5.3e-10) says that is the materially worse path. The host does not read it yet;
+nothing breaks, because an unknown key is simply never queried. Surfacing it in
+`PromptPanel` is a separate change.
+
 ## The five failure modes
 - **Malformed output**: SPECIFIED for no `{`-line at all — the `jsonLine.isEmpty()` branch
   ("No JSON in generator output") shows the full raw output as the error. EMERGENT for a
@@ -113,6 +122,16 @@ see `_run_subprocess_mode`'s docstring in `llm/generate.py`) — then `juce::JSO
   (`stopping` + `generation` bump + `activeChild` kill) makes every later `stale()` check in
   `runGeneration` a no-op return before touching the processor. `PromptPanelThreadingTest`
   covers this one only.
+- **Blind repair on a retry**: SPECIFIED (PF-081, 2026-11-18). A corrective attempt
+  normally carries the failing program under `generate.py`'s `_REPAIR_PREAMBLE`, guarded by
+  the same `providers.preflight_prior_source` admission check the refine path uses. When it
+  does not fit, the retry still runs — degraded to prompt-plus-stderr — and the response
+  carries `retry_source_dropped:true`. This is a **soft-drop**, like `"context"`/absent
+  refine, deliberately not the hard-fail `"surgical"` uses: there the user explicitly asked
+  for a minimal change and must not be handed a rewrite, whereas here nobody asked for
+  anything and a blind retry beats no retry. The failing source also **supersedes** any
+  `prior_source` on that attempt rather than stacking with it — it is a strictly later
+  version of the same program.
 - **Surgical (Add) refusal**: SPECIFIED. `refine_mode:"surgical"` whose
   prior source fails generate.py's token-budget preflight returns
   `success:false, reason:"error", attempts:0, prior_source_refused:true`

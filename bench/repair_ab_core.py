@@ -101,6 +101,13 @@ def feedback_for(arm: str, code: str, cpp_stderr: str) -> tuple[str, str | None]
         # "…n" arm never sees the source line, regardless of what render() could
         # otherwise splice in — isolating diagnostic content from source
         # visibility is the entire point of WP3_PROTOCOL.md.
+        # PF-081 NOTE (2026-11-18): this harness is FROZEN on purpose. The
+        # product's own retry loop was fixed to carry the failing program
+        # (llm/generate.py's _REPAIR_PREAMBLE), but this file is the instrument
+        # behind the pre-registered WP3 result -- 960 records, source visibility
+        # p ~= 5.3e-10 (docs/records/wp3-results-2026-10-11.md). Its arms must keep
+        # choosing visibility EXPLICITLY, via the toggle below, or no future run is
+        # comparable with that one. Do not "fix" it to match the product.
         renderer = frs_check.render_minimal if arm.startswith("C2") else frs_check.render
         show_source = not arm.endswith("n")
         kwargs = {"framing": False}

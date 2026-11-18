@@ -233,6 +233,29 @@ _CONTEXT_PREAMBLE = (
 )
 
 
+# PF-081: how the FAILING program folds into a corrective retry. Deliberately a
+# separate framing from every _*_PREAMBLE above, which all describe a USER asking
+# for a change -- "MODIFY the following existing Faust program" is wrong for a
+# repair, because the user asked for nothing and the program is the model's own
+# last answer.
+#
+# Before this existed, a corrective attempt sent the original natural-language
+# request plus compiler stderr and NO code, with no conversation history, so each
+# retry regenerated blind from an unchanged spec. The in-repo evidence is in
+# _classified_error_context's docstring above: "a simple reverb" failed the
+# IDENTICAL delay-range error three attempts running with the rule already in the
+# system prompt. The mechanism was then isolated by the pre-registered WP3 run --
+# source VISIBILITY p ~= 5.3e-10, diagnostic CONTENT p = 0.545, 960 records
+# (docs/records/wp3-results-2026-10-11.md).
+_REPAIR_PREAMBLE = (
+    "The Faust program below is YOUR OWN previous answer to the request that "
+    "follows, and it did not compile. Fix THIS program rather than starting over: "
+    "keep everything the compiler error does not require you to change, and return "
+    "the COMPLETE corrected program.\n\n```faust\n{failing}\n```\n\nThe original "
+    "request was: "
+)
+
+
 def _refine_preamble_for(refine_mode: str | None) -> str:
     """Which preamble folds prior_source in, keyed by the host's refine_mode field.
 
@@ -270,7 +293,8 @@ def generate_faust(user_prompt: str, error_context: str = "",
                    kind: str | None = None,
                    prior_source: str | None = None,
                    refine_mode: str | None = None,
-                   system_prompt: str | None = None) -> str:
+                   system_prompt: str | None = None,
+                   failing_source: str | None = None) -> str:
     """One generation attempt.
 
     `truncated` and `error_context` are mutually exclusive repair signals, and the
@@ -292,9 +316,25 @@ def generate_faust(user_prompt: str, error_context: str = "",
     SAME prior_source and refine_mode too, for the same reason as `kind`:
     generate_json decides once, before the loop (A6's preflight), whether it
     fits the token budget at all, against the SAME preamble used here.
+
+    `failing_source` (PF-081) is the program the previous attempt produced, folded
+    in under `_REPAIR_PREAMBLE` so the model can SEE what it is repairing. Three
+    rules, each enforced below and tested:
+      * It needs `error_context`. Without a compiler error there is nothing to
+        repair, and on a first attempt there is no previous program at all.
+      * It is ignored when `truncated`, for the same reason `error_context` is:
+        code cut off mid-token never reached the compiler.
+      * It SUPERSEDES `prior_source` rather than stacking with it. On a retry
+        during an Iterate/refine, the failing program is a strictly later version
+        of the prior source -- it already contains the refine -- so sending both
+        would pay twice the tokens for a more confusing message.
     """
     content = user_prompt
-    if prior_source:
+    repair_source = failing_source if (failing_source and error_context
+                                       and not truncated) else None
+    if repair_source:
+        content = _REPAIR_PREAMBLE.format(failing=repair_source) + content
+    elif prior_source:
         content = _refine_preamble_for(refine_mode).format(prior=prior_source) + content
     if truncated:
         content += _TRUNCATION_HINT
@@ -452,12 +492,39 @@ def _validate_profile_metadata(metadata: dict,
     return True, ""
 
 
+def _repair_source_within_budget(code: str, user_prompt: str,
+                                 system_prompt: str, provider: str) -> str | None:
+    """The failing program, or None when it does not fit the provider's admission rule.
+
+    PF-081. Reuses `providers.preflight_prior_source` -- the same check the refine
+    path uses (llm/providers.py) -- rather than a second token estimate that could
+    disagree with it, and applies its same never-truncate rule: a half program
+    teaches the model a syntax error it did not make, which is the failure
+    `_TRUNCATION_HINT` exists to prevent in the other direction.
+
+    Returning None degrades to the pre-PF-081 blind retry, which is still a real
+    attempt; the caller reports that with `retry_source_dropped` so a degraded
+    repair is visible rather than silent. Contrast refine_mode == "surgical",
+    which HARD-fails -- there the user explicitly asked for a minimal change and
+    must not be handed an unrequested rewrite, whereas here nobody asked for
+    anything and a blind retry is better than no retry.
+    """
+    if not code:
+        return None
+    candidate = _REPAIR_PREAMBLE.format(failing=code) + user_prompt
+    if providers.preflight_prior_source(system_prompt, candidate,
+                                        MAX_OUTPUT_TOKENS, provider):
+        return code
+    return None
+
+
 def generate_with_retry(user_prompt: str, max_retries: int = 3,
                         provider: str = DEFAULT_PROVIDER,
                         model: str | None = None) -> str:
     """Returns validated Faust code string. Raises RuntimeError after exhausting retries."""
     error_ctx = ""
     truncated = False
+    failing_source = None
     budget = generation_budget()
     for attempt in range(1, max_retries + 1):
         # See the matching comment in generate_json's loop: the classified
@@ -466,10 +533,11 @@ def generate_with_retry(user_prompt: str, max_retries: int = 3,
         repair_context = _classified_error_context(error_ctx) if error_ctx else ""
         try:
             code = generate_faust(user_prompt, repair_context, provider=provider, model=model,
-                                  budget=budget, truncated=truncated)
+                                  budget=budget, truncated=truncated,
+                                  failing_source=failing_source)
         except providers.OutputTruncated as exc:
             print(f"[!] Attempt {attempt} was cut off at the output limit: {exc}\n")
-            truncated, error_ctx = True, ""
+            truncated, error_ctx, failing_source = True, "", None
             continue
         truncated = False
         valid, error = validate_faust(code, budget)
@@ -478,6 +546,10 @@ def generate_with_retry(user_prompt: str, max_retries: int = 3,
             return code
         print(f"[!] Attempt {attempt} failed:\n{error}\n")
         error_ctx = error
+        # PF-081: show the next attempt what it is repairing. Same budget guard
+        # as generate_json's path, so the two cannot diverge on what fits.
+        failing_source = _repair_source_within_budget(
+            code, user_prompt, SYSTEM_PROMPT, provider)
     raise RuntimeError("Failed to generate valid Faust after retries.")
 
 
@@ -582,6 +654,8 @@ def generate_json(request: dict) -> dict:
     error_ctx = ""
     truncated = False
     attempt = 0
+    failing_source = None
+    retry_source_dropped = False
     for attempt in range(1, max_retries + 1):
         # Classified hint appended only for what the MODEL sees next, not for
         # error_ctx itself -- error_ctx also feeds the final failure/timeout
@@ -596,7 +670,8 @@ def generate_json(request: dict) -> dict:
                                   truncated=truncated, kind=kind,
                                   prior_source=prior_source,
                                   refine_mode=refine_mode,
-                                  system_prompt=system_prompt)
+                                  system_prompt=system_prompt,
+                                  failing_source=failing_source)
         except providers.RateLimited as exc:
             return _failure(attempt, "rate_limited", str(exc), retry_after=exc.retry_after)
         except providers.BudgetExhausted as exc:
@@ -605,7 +680,7 @@ def generate_json(request: dict) -> dict:
             # Recoverable, and specifically NOT a compile failure — the code never
             # reached the compiler. Retry asking for a shorter program rather than
             # feeding back stderr that belongs to nothing.
-            truncated, error_ctx = True, ""
+            truncated, error_ctx, failing_source = True, "", None
             if attempt == max_retries:
                 return _failure(attempt, "truncated", str(exc))
             if budget.expired():
@@ -627,6 +702,13 @@ def generate_json(request: dict) -> dict:
             response = {"success": True, "faust_code": code, "attempts": attempt,
                        "error": None, "reason": "ok", "kind": kind,
                        "family": profile.id, "family_source": family_source}
+            if retry_source_dropped:
+                # PF-081, additive on the success path only -- same treatment as
+                # `kind` and `prior_source_dropped` above. Says the patch was
+                # repaired BLIND because the failing program did not fit the
+                # budget, which is the difference between a clean repair and a
+                # lucky regeneration.
+                response["retry_source_dropped"] = True
             if prior_source_dropped:
                 # Additive, same treatment as `kind` above: every existing
                 # consumer reads success/faust_code/error and is unaffected by
@@ -635,6 +717,14 @@ def generate_json(request: dict) -> dict:
                 response["prior_source_dropped"] = True
             return response
         error_ctx = error
+        # PF-081: carry the failing program into the next attempt. `prior_source`
+        # is deliberately NOT passed to the budget check -- generate_faust drops it
+        # when a repair source is present, so charging for both would reject
+        # repairs that actually fit.
+        failing_source = _repair_source_within_budget(
+            code, generation_prompt, system_prompt, provider)
+        if code and failing_source is None:
+            retry_source_dropped = True
 
         # Don't start an attempt there is no time to finish — returning the last
         # compiler error now beats being killed mid-request with nothing to show.
