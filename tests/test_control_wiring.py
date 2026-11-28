@@ -511,6 +511,10 @@ UNRELATED = str(ROOT / "README.md")
 # edits this file through a Bash command — which is exactly what happened while this
 # test was being written.
 WHOLE_TREE_ADD = "git " + "add " + "-A"
+# Same reason, same trick: the live hook blocks any Bash command containing this
+# literal, so writing it out would make this file un-greppable and un-editable
+# through Bash. It did exactly that while the rule was being added (ADR-046 §1.3).
+DECK_MERGE = "deck " + "land " + "42"
 
 
 class TestHooksStillHaveTeeth:
@@ -520,6 +524,14 @@ class TestHooksStillHaveTeeth:
         assert _run_hook("check_bash_denylist.py",
                          {"tool_name": "Bash", "tool_input": {"command": WHOLE_TREE_ADD}}) == 2
 
+    def test_denylist_blocks_the_merge_command(self):
+        """`deck land` calls `gh pr merge --auto` (bin/deck:468). AGENTS.md §7 puts
+        that merge behind the human's semantic-diff review, and deck implements the
+        review as two interrogated questions on a tty — which Claude answering
+        would defeat. ADR-046 §1.3."""
+        assert _run_hook("check_bash_denylist.py",
+                         {"tool_name": "Bash", "tool_input": {"command": DECK_MERGE}}) == 2
+
     def test_rt_safety_blocks_allocation_in_audio_path(self):
         code = ("void FaustEngine::process(float** x, int n) {\n"
                 "  void* p = malloc(64);\n}\n")
@@ -527,6 +539,91 @@ class TestHooksStillHaveTeeth:
             "tool_name": "Write", "cwd": CWD,
             "tool_input": {"file_path": str(ROOT / "host/Source/FaustEngine.cpp"), "content": code},
         }) == 2
+
+    # 108 tracked .md files, 25,285 lines, ~100 of them outside every staleness
+    # control. The gate is on CREATION, so the red case is a new file and the
+    # matching green cases (editing anything that exists; writing to an allowlisted
+    # directory) live in TestHooksDoNotOverreach below.
+    @pytest.mark.parametrize("rel", [
+        "docs/notes/my-summary.md",
+        "IMPLEMENTATION_NOTES.md",
+        "docs/design/new-idea.md",
+        "bench/findings.txt",
+    ])
+    def test_unsolicited_markdown_blocks_a_new_document(self, rel):
+        assert _run_hook("check_unsolicited_markdown.py", {
+            "tool_name": "Write", "cwd": CWD,
+            "tool_input": {"file_path": str(ROOT / rel), "content": "notes\n"},
+        }) == 2
+
+    # The bypass half of the same 2026-11-27 review. Each of these reached the
+    # filesystem before the fix: an uppercase suffix skipped the suffix check
+    # outright, a relative file_path was resolved against the wrong base, a
+    # filename beginning ".." read as "outside the repo", and a symlink inside an
+    # allowlisted directory laundered a write out of it.
+    @pytest.mark.parametrize("script,file_path,cwd_rel", [
+        ("check_unsolicited_markdown.py", "docs/notes/SUMMARY.MD", "."),
+        ("check_unsolicited_markdown.py", "docs/notes/notes.Md", "."),
+        ("check_doc_naming.py", "docs/plan-2026-11-27.MD", "."),
+        # relative file_path, cwd elsewhere in the repo
+        ("check_unsolicited_markdown.py", "docs/notes/new.md", "host"),
+        # a filename that merely STARTS with ".."
+        ("check_unsolicited_markdown.py", "..notes.md", "."),
+    ])
+    def test_prose_hooks_cannot_be_dodged_by_path_shape(self, script, file_path, cwd_rel):
+        fp = file_path if not os.path.isabs(file_path) and cwd_rel == "host" \
+            else str(ROOT / file_path)
+        assert _run_hook(script, {
+            "tool_name": "Write", "cwd": str((ROOT / cwd_rel).resolve()),
+            "tool_input": {"file_path": fp, "content": "x\n"},
+        }) == 2
+
+    @pytest.mark.parametrize("script", [
+        "check_doc_naming.py", "check_unsolicited_markdown.py",
+    ])
+    def test_prose_hooks_fail_closed_when_path_resolution_fails(self, script):
+        # Exercise the script's real exception handler without changing permissions
+        # on the shared checkout. Only resolution of the requested target fails.
+        target = str(ROOT / "docs/plan-2026-11-28.md")
+        driver = """
+import runpy, sys
+from pathlib import Path
+from unittest.mock import patch
+original = Path.resolve
+def resolve(path, *args, **kwargs):
+    if str(path) == sys.argv[2]:
+        raise PermissionError('probe: path resolution denied')
+    return original(path, *args, **kwargs)
+with patch.object(Path, 'resolve', resolve):
+    runpy.run_path(sys.argv[1], run_name='__main__')
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", driver, str(HOOKS_DIR / script), target],
+            input=json.dumps({"tool_name": "Write", "cwd": str(ROOT),
+                              "tool_input": {"file_path": target}}),
+            capture_output=True, text=True, timeout=60,
+        )
+        assert result.returncode == 2
+        assert "failing closed" in result.stderr
+        assert "probe: path resolution denied" in result.stderr
+
+    def test_unsolicited_markdown_sees_through_a_symlinked_allowlist(self, tmp_path):
+        """A symlink from an allowlisted directory to a disallowed one must not
+        launder the write. Built inside the repo because the hook's allowlist is
+        repo-relative; removed in a finally so a failure cannot leave it behind."""
+        link = ROOT / "docs/records/tmplink-control-wiring"
+        target = ROOT / "docs"
+        if link.exists() or link.is_symlink():
+            pytest.skip("probe path already in use")
+        try:
+            link.symlink_to(target)
+            assert _run_hook("check_unsolicited_markdown.py", {
+                "tool_name": "Write", "cwd": str(ROOT),
+                "tool_input": {"file_path": str(link / "leaked.md"), "content": "x\n"},
+            }) == 2
+        finally:
+            if link.is_symlink():
+                link.unlink()
 
     def test_prompt_invariants_blocks_fabricated_stdlib_function(self):
         assert _run_hook("check_prompt_invariants.py", {
@@ -601,6 +698,73 @@ class TestHooksDoNotOverreach:
         assert _run_hook("check_bash_denylist.py", {
             "tool_name": "Bash", "tool_input": {"command": "git add docs/one.md docs/two.md"},
         }) == 0
+
+    # A documentation gate that also blocked UPDATING documentation would be
+    # self-defeating: it steers you toward editing the existing file, so that must
+    # stay open. These are the four documents the block message names by path.
+    @pytest.mark.parametrize("rel", [
+        "STATUS.md", "CLAUDE.md", "docs/BUGS.md", "docs/decisions.md",
+    ])
+    def test_unsolicited_markdown_never_blocks_an_existing_document(self, rel):
+        target = ROOT / rel
+        if not target.exists():
+            pytest.skip(f"{rel} not present")
+        assert _run_hook("check_unsolicited_markdown.py", {
+            "tool_name": "Write", "cwd": CWD,
+            "tool_input": {"file_path": str(target), "content": "updated\n"},
+        }) == 0
+
+    @pytest.mark.parametrize("rel", [
+        "docs/records/some-audit.md",        # the sanctioned point-in-time route
+        "docs/sessions/022-deck-adoption.md",
+        "llm/prompts/new_prompt.txt",        # the generation prompts ARE .txt
+        ".github/ISSUE_TEMPLATE/deck-task.md",
+        "docs/design/README.md",             # a directory explaining itself
+        "tools/check_deck_lanes.py",         # not prose at all
+    ])
+    def test_unsolicited_markdown_allows_the_sanctioned_routes(self, rel):
+        assert _run_hook("check_unsolicited_markdown.py", {
+            "tool_name": "Write", "cwd": CWD,
+            "tool_input": {"file_path": str(ROOT / rel), "content": "x\n"},
+        }) == 0
+
+    # Both prose hooks resolved paths against the PAYLOAD'S cwd and compared
+    # suffixes case-sensitively until 2026-11-27, when an independent review of
+    # the diff found four defects reachable without anyone trying to evade them.
+    # Each row below failed before the fix. They are parametrized over both hooks
+    # because check_doc_naming.py had carried the same two since 2026-08-03.
+    @pytest.mark.parametrize("script,rel,cwd_rel", [
+        # A legitimate point-in-time record, written from a subdirectory cwd, was
+        # BLOCKED -- the hook refusing the very path its own guidance names.
+        ("check_unsolicited_markdown.py", "docs/records/a-record.md", "docs"),
+        ("check_unsolicited_markdown.py", "docs/records/a-record.md", "host"),
+        ("check_doc_naming.py", "docs/records/audit-2026-11-27.md", "docs"),
+        ("check_doc_naming.py", "docs/records/audit-2026-11-27.md", "host"),
+    ])
+    def test_prose_hooks_honour_their_allowlist_from_any_cwd(self, script, rel, cwd_rel):
+        assert _run_hook(script, {
+            "tool_name": "Write", "cwd": str(ROOT / cwd_rel),
+            "tool_input": {"file_path": str(ROOT / rel), "content": "x\n"},
+        }) == 0
+
+    def test_unsolicited_markdown_ignores_non_write_tools(self):
+        """Edit/MultiEdit cannot create a file, so firing there would block ordinary
+        edits -- the same scope bug check_doc_naming.py was written to avoid."""
+        assert _run_hook("check_unsolicited_markdown.py", {
+            "tool_name": "Edit", "cwd": CWD,
+            "tool_input": {"file_path": str(ROOT / "docs/notes/whatever.md"),
+                           "new_string": "x"},
+        }) == 0
+
+    # Blocking the whole tool instead of the one merging subcommand would stop Claude
+    # preparing and verifying a PR at all, which is the work ADR-046 §1.3 assigns it.
+    @pytest.mark.parametrize("command", [
+        "deck check", "deck board", "deck pr", "deck verify 42",
+        "deck run 118", "deck help land", "deck task ready 42",
+    ])
+    def test_non_merging_deck_commands_pass(self, command):
+        assert _run_hook("check_bash_denylist.py",
+                         {"tool_name": "Bash", "tool_input": {"command": command}}) == 0
 
     @pytest.mark.parametrize("source_file", [
         "host/Source/FaustEngine.cpp", "host/Source/PluginProcessor.cpp",

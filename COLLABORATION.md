@@ -281,6 +281,7 @@ it. Edit one, and the test tells you to edit the other.
 | `check_prompt_invariants.py` | Four decidable properties of `llm/prompts/system_prompt.txt`: the ADR-009 duplicate-symbol sentence is present, the "process … exactly once" clause is present, the generated-stdlib-block markers are intact, and **every `ns.func` resolves against the installed `/usr/share/faust/*.lib`**. Skips (exit 0) when Faust is absent. |
 | `check_bash_denylist.py` | Blocks the CLAUDE.md "Do not" commands, including staging across the whole tree. |
 | `check_doc_naming.py` | Blocks a **new** `.md`/`.txt`/`.rst` file whose *filename* carries a date or a relative day word. `Write` only, and only when the file does not already exist, so the dated documents already on disk stay editable. Exempt: `docs/records/`, `bench/results/`, `logs/`, `artifacts/`. See "Naming documents" below. |
+| `check_unsolicited_markdown.py` | Blocks a **new** `.md`/`.txt`/`.rst` file outside an allowlist, so writing prose is a deliberate act with a human in it rather than a side effect of finishing a task. `Write` only, and only when the file does not already exist — **editing** any existing document stays unrestricted, which is the route it steers you toward. Allowed without asking: `docs/records/`, `docs/sessions/`, `bench/results/`, `llm/prompts/`, `.beads/`, `.github/`, `logs/`, `artifacts/`, plus any `README.md` or `SKILL.md`. No env-var escape, deliberately — an agent can set an env var, and a gate an agent can open is decorative. See "Unsolicited documents" below. |
 | `handoff_injector.py` | `SessionStart` (`clear`/`compact`/`resume`/`startup`). Re-injects `.claude/HANDOFF.md` as `additionalContext` so a context clear or compaction cannot silently miss it; emits a staleness banner if the recorded HEAD has moved or the file is over 24h old, and an explicit `NO HANDOFF ON DISK` line when neither a handoff nor a compaction snapshot exists. Cannot block a session from starting — see ADR-028. |
 | `handoff_precompact.py` | `PreCompact` (both `auto` and `manual` triggers). Captures branch, HEAD, `git status --porcelain` and `git diff --stat` to `.claude/handoff-state.json` before compaction discards context. Never writes `.claude/HANDOFF.md` — it has no access to the agent's reasoning, so a machine-generated stub overwriting a real handoff would be a downgrade. Cannot block compaction — see ADR-028. |
 | `session_collision_guard.py` | `SessionStart` (all sources). Warns when this session is starting in a checkout another session may already hold: `.claude/HANDOFF.md` records a different branch than the one checked out (the 2026-09-02 clobber), the working tree is already dirty before this session acted, or another transcript in this project was written in the last 8 min. Names the worktree layout on every run. Enforces AGENTS.md §6 (worktree per concurrent agent) by signal only — cannot block a session from starting. Never silent. Writes nothing. |
@@ -364,6 +365,51 @@ proxy.
 is the cautionary case: it did exactly what it documented, while the team believed it
 guaranteed something stronger. A check on a proxy creates confidence proportional to the
 invariant, not to the proxy — say the quiet part in the docstring.
+
+### Unsolicited documents
+
+*Added 2026-11-26, at the operator's request: "it currently is really really messy. A good
+amount of the markdown is affecting tasks upstream."*
+
+**Do not create a document nobody asked for.** Enforced by
+`check_unsolicited_markdown.py`, which blocks a *new* `.md`/`.txt`/`.rst` outside an
+allowlist. Editing documents that already exist is untouched — that is the route it steers
+you toward.
+
+The measurement, taken when the rule was introduced: **108 tracked `.md` files, 25,285 lines.**
+770 of those lines are in an agent's context before any task begins (this file 470,
+`CLAUDE.md` 234, `.claude/rules/tier2-evidence.md` 66), and eleven skill `description:`
+blocks add about 10.9 KB to every system prompt.
+
+The mechanism that makes this a correctness problem rather than untidiness is specific.
+`tests/test_control_wiring.py` dead-reference-checks a *curated* list of live documents, not
+a blanket `docs/` glob, because records and sessions are point-in-time by design. So roughly
+a hundred markdown files sit outside every staleness control: nothing checks whether they
+are still true, and nothing in them says they are historical. An agent that greps `docs/`
+and lands on an August research note reads it as current instruction. Every new unsolicited
+document makes that permanently worse, because nothing here deletes documents on a schedule.
+
+This is the same argument §7 already makes one section up — *a document is either
+mechanically checked against its mechanism, or dated and read-only* — applied at creation
+time instead of after the fact. A summary nobody requested is the clearest case: it becomes
+a file nobody deletes.
+
+**When the work is done, say it in the reply.** Prose in a reply is read once by the person
+who asked for it and then costs nothing. Prose in a new file is read by every agent that
+greps for it, forever, and is nobody's job to verify.
+
+### Deck and beads pilot
+
+ADR-046 in `docs/decisions.md` defines the local pilot authorized on 2026-11-26.
+Beads hold pre-work; starting a branch graduates the item to a GitHub issue.
+Deck's short turn-end checks supplement the full pre-PR ladder. Dispatch,
+readiness grants, and merging belong to the human. `/land` triages branches;
+it never invokes deck's merge command. Existing change reports and handoffs stay.
+
+Beads use embedded Dolt, initialized in stealth mode without generated agent
+integrations or Git hooks. JSONL export is not backup. Run a Dolt-native local
+backup after meaningful beads updates and before handoff; a same-machine copy
+does not cover machine loss. ADR-046 records the commands and limitations.
 
 ---
 
