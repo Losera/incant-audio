@@ -186,11 +186,21 @@ def analyse(fast: list[str], pr: list[str], root: Path = ROOT) -> dict:
         uncovered = sorted((ignored & ladder_ign) - covered)
     else:
         uncovered = sorted(ignored - covered)
-    missing = sorted(p for p in (ignored | covered) if not (root / p).exists())
+    # Existence is checked over every path EITHER lane names, including the fast
+    # lane's positional targets -- which were collected by nothing before
+    # 2026-11-28, so `fast = ['pytest tests/test_does_not_exist.py']` reported
+    # "every path either lane names exists" while that same command exited 4.
+    # fast_named deliberately does NOT join `covered`: the fast lane naming a
+    # file is not PR-lane coverage, and folding it in would let fast vouch for a
+    # file the PR lane never runs -- the silent shrink this script exists to catch.
+    fast_named = named_paths(fast)
+    missing = sorted(p for p in (ignored | covered | fast_named)
+                     if not (root / p).exists())
     return {
         "fast_commands": len(fast),
         "pr_commands": len(pr),
         "ignored_by_fast": sorted(ignored),
+        "named_by_fast": sorted(fast_named),
         "named_by_pr": sorted(covered),
         "pr_ladder_levels": sorted(levels),
         "covered_by_ladder": by_ladder,

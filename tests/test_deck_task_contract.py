@@ -212,6 +212,39 @@ class TestDeckLaneCoverage:
         res = cdl.analyse(fast, pr)
         assert "tests/test_does_not_exist.py" in res["nonexistent"]
 
+    def test_red_case_a_fast_lane_target_that_does_not_exist_is_reported(self):
+        """The P1 the codex verifier found on PR #123 (2026-11-28).
+
+        analyse() collected explicit targets from `pr` only, so a POSITIONAL
+        target named by `checks.fast` was existence-checked by nothing. The
+        verifier's repro: `fast = ['pytest tests/test_does_not_exist.py']`
+        with `pr = ['tools/check.sh full']` exited 0 claiming "every path
+        either lane names exists", while running that same pytest target
+        exited 4, "file or directory not found".
+
+        Distinct from test_red_case_a_lane_naming_a_deleted_file_is_reported,
+        where the path is reachable via the fast lane's --ignore= list; here
+        it is reachable only as a fast-lane target.
+        """
+        fast = ['pytest tests/test_does_not_exist.py']
+        pr = ['tools/check.sh full']
+        res = cdl.analyse(fast, pr)
+        assert "tests/test_does_not_exist.py" in res["nonexistent"]
+
+    def test_a_fast_lane_target_is_not_pr_lane_coverage(self):
+        """The fix must not weaken the coverage check it sits next to.
+
+        Folding fast-lane targets into `covered` would let the fast lane
+        vouch for a file the PR lane never runs -- the silent shrink this
+        script exists to catch. Existence and coverage stay separate.
+        """
+        fast = ['pytest tests/ --ignore=tests/test_pitch_gate.py',
+                'pytest tests/test_pitch_gate.py']
+        res = cdl.analyse(fast, [])
+        assert res["uncovered"] == ["tests/test_pitch_gate.py"]
+        assert res["named_by_fast"] == ["tests/test_pitch_gate.py"]
+        assert res["named_by_pr"] == []
+
     def test_green_case_the_ladder_covers_the_ignored_files(self):
         """The configuration this project actually uses: pr runs the ladder rather
         than naming files. Must NOT report the ignored files as uncovered."""
