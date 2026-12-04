@@ -37,10 +37,45 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
+
+# This file lives at <repo>/.claude/hooks/, so the repo root is three parents up.
+# See repo_relative() for why the payload's cwd cannot be used as the base.
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 # Suffixes that denote a living, human-edited document. A .json/.csv/.log with a
 # date in the name is almost always an archived RUN, which is the exempt case.
+# Compared against a LOWERCASED suffix: `plan-2026-11-27.MD` bypassed this hook
+# outright until 2026-11-27, because `.MD` is not `.md`.
 CHECKED_SUFFIXES = (".md", ".txt", ".rst")
+
+
+def repo_relative(file_path: str, cwd: str) -> str | None:
+    """Repo-root-relative POSIX path, or None when the target is outside the repo.
+
+    Added 2026-11-27, after an independent review of the sibling hook found the
+    same two defects here. This hook had computed `os.path.relpath(file_path,
+    cwd)` and matched EXEMPT_DIRS against it since 2026-08-03, which meant:
+
+      - writing a correctly-dated record to `docs/records/` from a subdirectory
+        `cwd` arrived as `records/...`, missed the exemption, and was BLOCKED --
+        the hook refusing the exact filename its own guidance tells you to use;
+      - a relative `file_path` was resolved against the wrong base.
+
+    Duplicated rather than shared with check_unsolicited_markdown.py on purpose:
+    both hooks fail closed on any exception, so a missing shared module would
+    block every Write in the repo. Twelve duplicated lines are cheaper than that
+    failure mode.
+    """
+    p = Path(file_path)
+    if not p.is_absolute():
+        p = Path(cwd) / p
+    # Resolution errors must reach the fail-closed handler, not the outside-repo exemption.
+    resolved = p.resolve()
+    try:
+        return resolved.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return None
 
 # Directories where a dated name is CORRECT, because the file records an event
 # rather than tracking ongoing work. Matched against the repo-relative path.
@@ -90,21 +125,21 @@ def main() -> int:
     if not isinstance(file_path, str) or not file_path:
         return 0
 
-    if not file_path.endswith(CHECKED_SUFFIXES):
+    if Path(file_path).suffix.lower() not in CHECKED_SUFFIXES:
+        return 0
+
+    cwd = payload.get("cwd") or os.getcwd()
+    rel = repo_relative(file_path, cwd)
+
+    # Outside the repo is not this hook's business.
+    if rel is None:
         return 0
 
     # Only NEW files. An existing dated document is already named; rewriting it is
     # not the act this hook exists to prevent, and blocking it would make the
     # historical record un-editable.
-    if os.path.exists(file_path):
+    if (REPO_ROOT / rel).exists():
         return 0
-
-    cwd = payload.get("cwd") or os.getcwd()
-    try:
-        rel = os.path.relpath(file_path, cwd)
-    except ValueError:          # different drive on Windows; fall back to the raw path
-        rel = file_path
-    rel = rel.replace(os.sep, "/")
 
     if any(rel.startswith(d) for d in EXEMPT_DIRS):
         return 0
