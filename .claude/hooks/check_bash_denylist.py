@@ -75,6 +75,23 @@ DENYLIST = [
         "new, not-yet-added work lives (STATUS.md, new hooks, new tools were all "
         "untracked on 2026-07-21).\n" + _GIT_SCOPE_REASON,
     ),
+    # ── The merge is the human's review (ADR-046 §1.3) ─────────────────────
+    # Only `deck land` is blocked. Every read-only and local deck subcommand --
+    # `deck check`, `deck board`, `deck verify`, `deck pr`, `deck help` -- stays
+    # allowed, which is the point: Claude may prepare and verify a PR, never
+    # merge one.
+    (
+        re.compile(r"\bdeck\s+land\b"),
+        "`deck land` merges: it calls `gh pr merge --auto` (bin/deck:468).\n"
+        "AGENTS.md §7 — every merge of substantive agent work into `main` requires "
+        "the human's semantic-diff review. deck already enforces that by refusing to "
+        "run without a tty and by interrogating two questions (bin/deck:424, :450-454); "
+        "those answers ARE the review, and Claude answering them defeats it. The same "
+        "rule the /pr-cleanup skill states as \"No `gh pr merge`, ever\".\n"
+        "Claude's side of landing stops at `deck pr` (opens a draft) and "
+        "`deck verify <pr>` (posts the deck/verify status). Then tell the human the "
+        "PR is ready and let them run `deck land <pr>` themselves.",
+    ),
 ]
 
 SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|\n]")

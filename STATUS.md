@@ -1,11 +1,13 @@
 # PluginForge — Status  (2026-11-18)
 
-Rewritten each session per COLLABORATION.md §5. Single writer, no merge conflicts.
-Narrative history lives in git and in `docs/sessions/`.
+**Workflow update, 2026-11-28.** The header date is deliberately retained: the
+product inventory below has not been reconciled since the prior status pass.
+Do not interpret this workflow update as verification of those product claims.
+The existing staleness banner should continue to draw attention to that gap.
 
 **2026-11-18 — targeted reconciliation of the open half; the "Works" archive is carried
 forward untouched.** This file had gone 39 days without a rewrite against its own §5 rule,
-and four of its claims had been overtaken by work that landed on `origin/main`. Folded in:
+and several of its claims had been overtaken by work that landed on `origin/main`. Folded in:
 
 1. **PF-032 is closed and was still ranked Broken #2.** `docs/BUGS.md` has read `fixed`
    since the shipping-model re-measurement: 6 fresh `openai/gpt-oss-120b` generations of
@@ -27,96 +29,41 @@ and four of its claims had been overtaken by work that landed on `origin/main`. 
    — 15 `open`, 2 `in-progress`, counted with `parse_registry()`, the registry's own parser,
    not a fresh regex — are now reachable from this section, with PF-056 under "Waiting on
    you" where a credential belongs.
-4. **Two branches hold finished work that has never been pushed, and CI has not run since
-   2026-10-29.** One of them carries the fix for `CLAUDE.md`'s toolchain block, which is
-   stale on six of eight axes right now. Integration, not opportunity, is this project's
-   current bottleneck — see "Waiting on you" #1 and Next-three #3.
 
 Not folded in, deliberately: `docs/phases/phase-4.md` still reads "Release-critical,
 blocked" on PF-065/PF-071, both closed 2026-09-01 by the clean-machine rehearsal. Corrected
 in that file, not duplicated here.
 
-**2026-10-10 — targeted reconciliation, not a from-scratch rewrite.** Three weeks of
-merges (PRs #95–#98) had landed with nothing here reflecting them. Folded in below:
+**Deck/beads pilot, 2026-11-28.** The deck/beads pilot is implemented on `chore/deck-beads-adoption`. ADR-046 is
+accepted for the bounded local pilot. On 2026-11-28 the operator approved the
+review corrections, scoped commit, integration with current main, and draft PR
+for CI. Publication and CI results are recorded in the PR and session handoff;
+this authorization does not permit a merge.
 
-1. **PF-082 fixed** (PR #96) — a plug-in window reopen (REAPER tab-away/tab-back, not a
-   project reload) was destroying and recreating the editor without replaying the
-   generated grid/face; the editor now replays from a processor-held snapshot.
-   `EditorSessionTest` scenario 58 is the red-then-green proof. Two adjacent lifetime
-   bugs found during that fix were filed, not folded in: **PF-083** (medium, open —
-   compile callbacks never cleared in the editor destructor) and **PF-084** (low, open —
-   two simultaneously-open editors race on one callback slot).
-2. **The health schema landed** (PR #97) — `tools/health_report.py` had run exactly once
-   since July; it now has a fourth `product` lane ($0, document-only) wired into
-   `tools/check.sh full`, scoring defect burden, every `Proposed` ADR, and two known
-   drifts. One of those drifts is this file's own "Assumed" counter — see that section
-   below; it is now a *named*, not a silent, gap. See `docs/HEALTH_SCHEMA.md`.
-3. **ADR-043 and ADR-044 drafted, both `Proposed`, neither decided** (PR #98). ADR-043
-   (model routing) scopes landing PF-081 *before* any routing change — nothing in it has
-   landed. ADR-044 (GUI generation) diagnoses the shipping `UiIr`/`ui_face` path as
-   capped by vocabulary, not by archetype count, and proposes raising it to a design
-   system rather than widening the archetype list. Full research grounding, a competitor
-   audit, and five additional shell-GUI recommendations (none yet an ADR) are in the
-   session artifact: `https://claude.ai/code/artifact/b20c80d3-4762-4fb5-b9b0-4ca129f994fa`.
-4. **A sibling session corrected the faust-rs study** (PR #95, merged the same day) —
-   the published repair-loop *mechanism* (PF-076) was withdrawn (the A/B result stands,
-   the caret-anchoring explanation does not — neither arm's request ever contains the
-   program being repaired), and a new finding was added: faust-rs's own repair-suggestion
-   list is stripped from the feedback text 87% of the time for `syntax`-class failures.
-   **The GRAME correction draft needs this finding added before posting** — see "Waiting
-   on you" #1, which was last touched 2026-09-24 and predates PR #95.
-5. **A sibling session is live right now, do not disturb it.** `.worktrees/efficacy-semantics`
-   is on branch docs/adr-045-usage-pattern-axis, **PR #99 open, not merged** ("a usage-pattern
-   axis for efficacy studies"), and an untracked bench/results/repair_ab/wp3_20261009.json
-   suggests the pre-registered WP3 experiment (named in PR #95 as "implemented, never
-   run") may now be running or done. Check that worktree's own state before assuming
-   either way.
-6. **Worktree cleanup, partial.** The three worktrees this session's own work used
-   (`pf082-gui-reopen`, `health-schema`, `adr-drafts`) are removed — their branches are
-   fully merged. The nine flagged stale-but-unremoved below from 2026-09-12→15 are
-   untouched; still a human/future-session call, not mechanical from here.
+- Local beads use embedded Dolt without generated agent integrations or Git
+  hooks. Cleanup backlog bead: `pfwork-iki`. The PF registry was not migrated.
+- Native backup at `~/.local/state/pluginforge/beads-backup` was restored into
+  a disposable database and matched the actual bead, comments and history.
+  This remains a same-machine backup, not off-machine recovery.
+- Prior pilot verification: `tools/check.sh full` passed 35 stages outside the sandbox in 248 seconds.
+  The sandboxed attempt failed on sanitizer ptrace restrictions and the VST3
+  copy destination. No sanitizer settings or native code were changed.
+- On 2026-11-28, focused contract/control checks passed 175 tests, with 15 existing
+  skips; the fast ladder passed and startup collected 1060 tests without errors.
+  Path-resolution errors now fail closed, and an unreadable ladder reports unknown
+  coverage. The lane checker passed in the `PluginForge` tmux session.
+  Prior pilot evidence: deck's short lane passed in a linked worktree in the `PluginForge` tmux
+  session in 35.6 seconds. The agent's separate session `44` selects the wrong
+  deck config; use `PluginForge` for deck tasks.
 
-**2026-09-18 — full rewrite, reconciled against `origin/main` (`d54d8fe`) and `docs/BUGS.md`.**
-Prompted by an adversarial review this session ran across all three concurrently-running
-sessions on this checkout (findings: artifact `28036260-0d47-4fa1-b4e7-2c7cde41f4c0`), which
-surfaced three separate truth defects in this file and one in a published artifact — all now
-fixed here:
-
-1. **"Waiting on you #7" was stale** — it asked for review on PR #78 before merge; #78
-   merged 2026-09-12 as `55fc78d`. Removed; see "Landed 2026-09-12 → 2026-09-15" below.
-2. **"Broken #7" (PF-043) was marked fixed in its own text and left in the ranked list
-   anyway** — its own parenthetical said to remove it "on the next full STATUS.md rewrite."
-   This is that rewrite; it's gone.
-3. **PF-011 disagrees with `docs/BUGS.md`'s own registry** — this file's "Assumed" section
-   says PF-011 closed 2026-09-08; `docs/BUGS.md`'s registry row still lists it `open`. Both
-   are partly right and the drift is now stated explicitly rather than picked a side (see
-   "Assumed," below).
-4. **Landed work since the last full rewrite (2026-09-09) was under-recorded**: PR #82
-   (F1, bipolar-knob), #83 (soundfetch 0.4.0), #84 (PF-043 fix), #85 (ADR-039/040), #86
-   (ADR-041 accepted), #87 (PF-032 WP2), #88 (ADR reclassification), #89 (PF-024 named-mono
-   sub-case), #90 (ADR-041 step 1) are folded in below.
-5. **The false artifact** (a 2026-09-17 UI-roadmap page written from a checkout 38 commits
-   behind `origin/main`, presenting shipped ADR-035 steps 2–6 as "nothing like this exists
-   yet") was corrected and republished to its original URL this session.
-
-Also newly true and worth stating plainly: **ADR-038's explicitly-first move, E1 (AOT
-export emit), has not started** — `tools/export_repo.py:100` is still
-`// Placeholder: passthrough`, no branch existed for it before today. Two sessions were
-dispatched today (`feat/e1-aot-emit`, `feat/interactive-capture-harness`) to work on E1 and
-on an interactive-session capture harness respectively — see the artifact above for why.
-
-**Start a session with `/orient`**, not by reading this file top to bottom. It injects live
-repo state, **the CI line**, this file's open sections, and a staleness banner if it falls
-behind HEAD. `/brief` is the heavier cold-re-entry read.
-
-The 759-line "targeted update" that preceded the 2026-08-29 rewrite was compressed to the
-current picture; this file is kept current by §5 update, not re-narrated from scratch each
-time. The blow-by-blow of every closed defect and past session is in `git log` and
-`docs/sessions/NNN-*.md`.
-
----
+Publication is complete only when the committed head is pushed and CI is green;
+the PR and session handoff hold that evidence. Reproducible acceptance commands
+are in ADR-046. Prose/registry cleanup stays
+in the backlog; unrelated branches were not merged to make this pilot work.
 
 ## Works — and how we know
+
+- **Local workflow pilot.** `python3 tools/check_beads_pilot.py` proved safe stealth initialization, Dolt backup/restore (including version history), and explicit linked-worktree store access. `tests/test_deck_task_contract.py` exercises lane drift and task readiness without granting dispatch. No live hook callback or remote recovery is claimed.
 
 One line per capability, each naming its evidence. "Builds clean" is not a capability.
 
@@ -634,9 +581,10 @@ no MIDI CC mapping (`PluginProcessor.cpp:288-317`).
   the handlers were empty function bodies — so **no meter value reaches any renderer**.
   Capture now synthesizes them and the row is still in progress. This blocks every
   signal-bound widget in ADR-044's plan regardless of which GUI architecture wins.
-- **PF-053** *(medium, open.)* `tools/export_repo.py` emits an export that cannot make
-  sound: `processBlock` is a passthrough stub that never loads or invokes `Patch.dsp`.
-  `/export` is gated for this reason, and un-gating it is ADR-038's E3.
+- **PF-053** *(medium, open.)* The export passthrough stub is gone: since 2026-10-20 (PR
+  #105) an export compiles `Patch.dsp` ahead of time and its `processBlock` runs it. Still
+  open because no built export has been proven to make sound in a host, instrument MIDI is
+  not wired, and `/export` stays gated until ADR-038's E3.
 - **PF-013** *(medium, open.)* Semantic fidelity is unmeasured. The judge half closed; the
   row is now blocked on PF-041/PF-042 rather than on quota.
 - **PF-035** *(low, open.)* `min_max_tokens` makes a per-call output budget unenforceable —
@@ -755,10 +703,9 @@ when someone produces evidence, never by reformatting.
    of two prompts; nobody has computed what the *gap* is now. This is the one item that can
    move the first Assumed claim, it needs no spend authorization, and every public claim
    and every benchmark headline is downstream of it. Second step, same lane:
-   `sig_check.py`, on the unpushed branch task/sig-check-and-diversity, reads the program
+   `bench/sig_check.py` reads the program
    rather than one render, so it catches a patch that is only broken away from declared
-   defaults — land it as a measurement, explicitly **not** as a gate, per its own branch's
-   note.
+   defaults. It is a measurement, explicitly **not** a gate.
 2. **Carry the failing program into Fresh-mode retries (PF-081).** Broken #2. The retry
    loop asks the model to repair code it is never shown, in the harness and in the shipping
    product alike, and the pre-registered experiment behind it found source-line visibility
@@ -766,14 +713,10 @@ when someone produces evidence, never by reformatting.
    part already exists — `preflight_prior_source` (`llm/generate.py:568`) is the token-budget
    guard — and this is ADR-043's own step 1, scoped before any routing change. Measure it on
    the local `ollama` lane so no spend gate applies.
-3. **Empty the push queue before starting anything else.** Two branches hold finished,
-   self-verified work that has never been pushed and has no PR:
-   branch task/sig-check-and-diversity (3 commits, ~2,223 insertions, `check.sh full` green over
-   36 stages) and branch docs/truth-pass-2026-11-02 (2 commits, ~759 insertions, 199 tests over
-   three suites). CI has not run since **2026-10-29**. Done means pushed and green, not
-   committed — and the second branch carries the fix for `CLAUDE.md`'s toolchain block,
-   which is stale on six of eight axes while that fix sits invisible. `/land` triages this;
-   `python tools/integration_report.py` computes it live. Pushing is a human's call.
+3. **Capture repros for PF-072 and PF-074.** The two medium in-host findings are
+   unactionable until each has the triggering patch source and the action immediately
+   before it. The capture harness landed (PR #93, `bench/capture.py`,
+   `PLUGINFORGE_CAPTURE=1`); what is missing is a human session in a DAW, not more code.
 
 **Authorized, parallel, not blocking the Next three.** ADR-038's cheap steps —
 **F1 landed** (PR #82, bipolar-knob arc fill), **F2/F3** (chip rows, bespoke archetype
@@ -795,19 +738,9 @@ clock — no host transport in Standalone).
 
 ## Waiting on you
 
-1. **Push the two branches that hold finished work, or say they are abandoned.**
-   *(Added 2026-11-18.)* branch task/sig-check-and-diversity (3 commits, ~2,223 insertions,
-   `tools/check.sh full` green over 36 stages, no remote, no PR) and
-   branch docs/truth-pass-2026-11-02 (2 commits, ~759 insertions, 199 tests over three suites,
-   no remote, no PR). CI has not run on anything since **2026-10-29**. Code cannot close
-   this: pushing is a human's call under AGENTS.md §6/§7, and the second branch is what
-   makes `CLAUDE.md`'s toolchain block true again — it is stale on six of eight axes at
-   `origin/main` right now (Faust 2.85.9 against 2.88.0 installed, LLVM 22.1.8 against
-   23.1.3, plus kernel, CMake, Python and the nvidia driver), and it adds
-   a new `check_toolchain_doc.py` so the drift stops recurring. `/land` triages;
-   `python tools/integration_report.py` computes the live picture.
+**Workflow pilot:** ADR-046 is accepted for local use. The operator approved the adoption publication plan on 2026-11-28; merging the draft PR still requires human semantic review.
 
-2. **Post a correction to the GRAME reply — the earlier draft was already sent, and one of
+1. **Post a correction to the GRAME reply — the earlier draft was already sent, and one of
    its claims is now known wrong.** *(Corrected 2026-09-24; this item's prior text was
    stale.)* The reply this item used to describe **was already posted 2026-09-08**
    (comment 4 on `Losera/incant-audio#26`), citing commit `704963a`, not `1ad968a` as
@@ -834,21 +767,21 @@ clock — no host transport in Standalone).
    drafted three separate, narrower upstream-actionable issues (version pinning,
    `FRS-EVAL-0099` misdiagnosis, a contradictory cause-note) — none filed yet, same
    "a human reviews and posts" rule applies.
-3. **A listening pass on the interactive-session patches.** COLLABORATION.md §1 — whether a
+2. **A listening pass on the interactive-session patches.** COLLABORATION.md §1 — whether a
    generated plugin *sounds like what was asked for* has no instrument and is not delegable.
    The render oracle proved the WP6 patches were not broken; it cannot tell you they were
    musical.
-4. **A replacement Freesound API key.** *(PF-056.)* The configured key is sent and rejected
+3. **A replacement Freesound API key.** *(PF-056.)* The configured key is sent and rejected
    (HTTP 403). Code cannot fix a revoked credential — get one from freesound.org.
-5. **`bench/results/.prompt_baseline.json` is still untouched**, deliberately. It records
+4. **`bench/results/.prompt_baseline.json` is still untouched**, deliberately. It records
    `0.88` for the deleted pre-unification prompt; overwriting it is COLLABORATION.md §2
    territory.
-6. **Three Phase-3 backlog plans are drafted, session-local, awaiting a fresh session.**
+5. **Three Phase-3 backlog plans are drafted, session-local, awaiting a fresh session.**
    `~/.claude/plans/phase3-pf032-silent-noise-gate.md`, `phase3-pf045-envelope-time-units.md`,
    `phase3-pf024-invalid-generation-families.md`. Each leads with a re-measurement WP: the
    prompt already contains the fix text for all three, and the open question is whether the
    shipping model obeys it.
-7. **Branch + worktree cleanup — performed 2026-10-12.** The cleanup this section carried as
+6. **Branch + worktree cleanup — performed 2026-10-12.** The cleanup this section carried as
    "reconciled, not yet performed" for three weeks is done. Before deleting anything, four
    read-only agents audited the branches this file's prior passes could not resolve
    mechanically (squash-merges don't show as ancestors — verified three independent ways:
@@ -941,7 +874,7 @@ clock — no host transport in Standalone).
    and opens no PRs (COLLABORATION.md §2 — gate the write, never the run). Finding what a
    stranded branch actually contains is still a `git log`/`git diff origin/main...<branch>`
    read, same as always — never `..`, see that script's own docstring for why.
-8. **The primary checkout has `llm/` deleted and an untracked host/llm/ beside it.**
+7. **The primary checkout has `llm/` deleted and an untracked host/llm/ beside it.**
    *(Added 2026-11-18.)* All 21 tracked files under `llm/` read as deleted in the primary
    checkout, with a byte-identical, untracked host/llm/ created around 2026-10-28. No
    tracked file, document, hook or test references host/llm. `origin/main` and all seven
@@ -952,7 +885,7 @@ clock — no host transport in Standalone).
    instead of the real one with no error at all. Restoring `llm/` is one command; it is
    the human's working tree, and a sibling session may be live in it.
 
-9. **Untracked personal files left alone**, as always — the two notes at the repo root, the
+8. **Untracked personal files left alone**, as always — the two notes at the repo root, the
    unshipped brief skill, the product-architecture draft under bench/. The
    `design_handoff_generated_plugin_faces/` bundle from the last rewrite is **resolved,
    confirmed this session** — it was distilled into `docs/design/incant-ui/` in PR #56 (a

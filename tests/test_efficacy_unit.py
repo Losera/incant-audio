@@ -357,9 +357,11 @@ class TestIncrementalWrite:
         effect = FIXTURE_DATASET["effects"][0]
         tasks = [(effect, tier, effect["tiers"][tier]) for tier in ("L4", "L3")]
         budgets = []
+        temperatures = []
 
-        def factory(_provider, _model, budget):
+        def factory(_provider, _model, budget, temperature):
             budgets.append(budget)
+            temperatures.append(temperature)
             return MagicMock(return_value=VALID_FAUST)
 
         with patch.object(efs, "make_generator", side_effect=factory), \
@@ -370,6 +372,13 @@ class TestIncrementalWrite:
         assert len(budgets) == 2
         assert budgets[0] is not budgets[1]
         assert all(b.total == efs.generation_budget_s() for b in budgets)
+        # run_study's temperature default is a LOCKED confound control: every
+        # compile-rate number in bench/results/ was measured at 0.0, so a change
+        # of default silently makes them incomparable rather than obviously wrong
+        # (see make_generator's docstring). Pinned here because this test is
+        # already the one that inspects what run_study hands the generator.
+        assert temperatures == [0.0, 0.0]
+        assert all(r["temperature"] == 0.0 for r in records)
 
     def test_24_hour_retry_after_checkpoints_without_sleeping_or_next_cell(self, tmp_path):
         out_file = tmp_path / "results.json"

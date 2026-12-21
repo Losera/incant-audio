@@ -511,6 +511,10 @@ UNRELATED = str(ROOT / "README.md")
 # edits this file through a Bash command — which is exactly what happened while this
 # test was being written.
 WHOLE_TREE_ADD = "git " + "add " + "-A"
+# Same reason, same trick: the live hook blocks any Bash command containing this
+# literal, so writing it out would make this file un-greppable and un-editable
+# through Bash. It did exactly that while the rule was being added (ADR-046 §1.3).
+DECK_MERGE = "deck " + "land " + "42"
 
 
 class TestHooksStillHaveTeeth:
@@ -520,6 +524,14 @@ class TestHooksStillHaveTeeth:
         assert _run_hook("check_bash_denylist.py",
                          {"tool_name": "Bash", "tool_input": {"command": WHOLE_TREE_ADD}}) == 2
 
+    def test_denylist_blocks_the_merge_command(self):
+        """`deck land` calls `gh pr merge --auto` (bin/deck:468). AGENTS.md §7 puts
+        that merge behind the human's semantic-diff review, and deck implements the
+        review as two interrogated questions on a tty — which Claude answering
+        would defeat. ADR-046 §1.3."""
+        assert _run_hook("check_bash_denylist.py",
+                         {"tool_name": "Bash", "tool_input": {"command": DECK_MERGE}}) == 2
+
     def test_rt_safety_blocks_allocation_in_audio_path(self):
         code = ("void FaustEngine::process(float** x, int n) {\n"
                 "  void* p = malloc(64);\n}\n")
@@ -527,6 +539,91 @@ class TestHooksStillHaveTeeth:
             "tool_name": "Write", "cwd": CWD,
             "tool_input": {"file_path": str(ROOT / "host/Source/FaustEngine.cpp"), "content": code},
         }) == 2
+
+    # 108 tracked .md files, 25,285 lines, ~100 of them outside every staleness
+    # control. The gate is on CREATION, so the red case is a new file and the
+    # matching green cases (editing anything that exists; writing to an allowlisted
+    # directory) live in TestHooksDoNotOverreach below.
+    @pytest.mark.parametrize("rel", [
+        "docs/notes/my-summary.md",
+        "IMPLEMENTATION_NOTES.md",
+        "docs/design/new-idea.md",
+        "bench/findings.txt",
+    ])
+    def test_unsolicited_markdown_blocks_a_new_document(self, rel):
+        assert _run_hook("check_unsolicited_markdown.py", {
+            "tool_name": "Write", "cwd": CWD,
+            "tool_input": {"file_path": str(ROOT / rel), "content": "notes\n"},
+        }) == 2
+
+    # The bypass half of the same 2026-11-27 review. Each of these reached the
+    # filesystem before the fix: an uppercase suffix skipped the suffix check
+    # outright, a relative file_path was resolved against the wrong base, a
+    # filename beginning ".." read as "outside the repo", and a symlink inside an
+    # allowlisted directory laundered a write out of it.
+    @pytest.mark.parametrize("script,file_path,cwd_rel", [
+        ("check_unsolicited_markdown.py", "docs/notes/SUMMARY.MD", "."),
+        ("check_unsolicited_markdown.py", "docs/notes/notes.Md", "."),
+        ("check_doc_naming.py", "docs/plan-2026-11-27.MD", "."),
+        # relative file_path, cwd elsewhere in the repo
+        ("check_unsolicited_markdown.py", "docs/notes/new.md", "host"),
+        # a filename that merely STARTS with ".."
+        ("check_unsolicited_markdown.py", "..notes.md", "."),
+    ])
+    def test_prose_hooks_cannot_be_dodged_by_path_shape(self, script, file_path, cwd_rel):
+        fp = file_path if not os.path.isabs(file_path) and cwd_rel == "host" \
+            else str(ROOT / file_path)
+        assert _run_hook(script, {
+            "tool_name": "Write", "cwd": str((ROOT / cwd_rel).resolve()),
+            "tool_input": {"file_path": fp, "content": "x\n"},
+        }) == 2
+
+    @pytest.mark.parametrize("script", [
+        "check_doc_naming.py", "check_unsolicited_markdown.py",
+    ])
+    def test_prose_hooks_fail_closed_when_path_resolution_fails(self, script):
+        # Exercise the script's real exception handler without changing permissions
+        # on the shared checkout. Only resolution of the requested target fails.
+        target = str(ROOT / "docs/plan-2026-11-28.md")
+        driver = """
+import runpy, sys
+from pathlib import Path
+from unittest.mock import patch
+original = Path.resolve
+def resolve(path, *args, **kwargs):
+    if str(path) == sys.argv[2]:
+        raise PermissionError('probe: path resolution denied')
+    return original(path, *args, **kwargs)
+with patch.object(Path, 'resolve', resolve):
+    runpy.run_path(sys.argv[1], run_name='__main__')
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", driver, str(HOOKS_DIR / script), target],
+            input=json.dumps({"tool_name": "Write", "cwd": str(ROOT),
+                              "tool_input": {"file_path": target}}),
+            capture_output=True, text=True, timeout=60,
+        )
+        assert result.returncode == 2
+        assert "failing closed" in result.stderr
+        assert "probe: path resolution denied" in result.stderr
+
+    def test_unsolicited_markdown_sees_through_a_symlinked_allowlist(self, tmp_path):
+        """A symlink from an allowlisted directory to a disallowed one must not
+        launder the write. Built inside the repo because the hook's allowlist is
+        repo-relative; removed in a finally so a failure cannot leave it behind."""
+        link = ROOT / "docs/records/tmplink-control-wiring"
+        target = ROOT / "docs"
+        if link.exists() or link.is_symlink():
+            pytest.skip("probe path already in use")
+        try:
+            link.symlink_to(target)
+            assert _run_hook("check_unsolicited_markdown.py", {
+                "tool_name": "Write", "cwd": str(ROOT),
+                "tool_input": {"file_path": str(link / "leaked.md"), "content": "x\n"},
+            }) == 2
+        finally:
+            if link.is_symlink():
+                link.unlink()
 
     def test_prompt_invariants_blocks_fabricated_stdlib_function(self):
         assert _run_hook("check_prompt_invariants.py", {
@@ -601,6 +698,73 @@ class TestHooksDoNotOverreach:
         assert _run_hook("check_bash_denylist.py", {
             "tool_name": "Bash", "tool_input": {"command": "git add docs/one.md docs/two.md"},
         }) == 0
+
+    # A documentation gate that also blocked UPDATING documentation would be
+    # self-defeating: it steers you toward editing the existing file, so that must
+    # stay open. These are the four documents the block message names by path.
+    @pytest.mark.parametrize("rel", [
+        "STATUS.md", "CLAUDE.md", "docs/BUGS.md", "docs/decisions.md",
+    ])
+    def test_unsolicited_markdown_never_blocks_an_existing_document(self, rel):
+        target = ROOT / rel
+        if not target.exists():
+            pytest.skip(f"{rel} not present")
+        assert _run_hook("check_unsolicited_markdown.py", {
+            "tool_name": "Write", "cwd": CWD,
+            "tool_input": {"file_path": str(target), "content": "updated\n"},
+        }) == 0
+
+    @pytest.mark.parametrize("rel", [
+        "docs/records/some-audit.md",        # the sanctioned point-in-time route
+        "docs/sessions/022-deck-adoption.md",
+        "llm/prompts/new_prompt.txt",        # the generation prompts ARE .txt
+        ".github/ISSUE_TEMPLATE/deck-task.md",
+        "docs/design/README.md",             # a directory explaining itself
+        "tools/check_deck_lanes.py",         # not prose at all
+    ])
+    def test_unsolicited_markdown_allows_the_sanctioned_routes(self, rel):
+        assert _run_hook("check_unsolicited_markdown.py", {
+            "tool_name": "Write", "cwd": CWD,
+            "tool_input": {"file_path": str(ROOT / rel), "content": "x\n"},
+        }) == 0
+
+    # Both prose hooks resolved paths against the PAYLOAD'S cwd and compared
+    # suffixes case-sensitively until 2026-11-27, when an independent review of
+    # the diff found four defects reachable without anyone trying to evade them.
+    # Each row below failed before the fix. They are parametrized over both hooks
+    # because check_doc_naming.py had carried the same two since 2026-08-03.
+    @pytest.mark.parametrize("script,rel,cwd_rel", [
+        # A legitimate point-in-time record, written from a subdirectory cwd, was
+        # BLOCKED -- the hook refusing the very path its own guidance names.
+        ("check_unsolicited_markdown.py", "docs/records/a-record.md", "docs"),
+        ("check_unsolicited_markdown.py", "docs/records/a-record.md", "host"),
+        ("check_doc_naming.py", "docs/records/audit-2026-11-27.md", "docs"),
+        ("check_doc_naming.py", "docs/records/audit-2026-11-27.md", "host"),
+    ])
+    def test_prose_hooks_honour_their_allowlist_from_any_cwd(self, script, rel, cwd_rel):
+        assert _run_hook(script, {
+            "tool_name": "Write", "cwd": str(ROOT / cwd_rel),
+            "tool_input": {"file_path": str(ROOT / rel), "content": "x\n"},
+        }) == 0
+
+    def test_unsolicited_markdown_ignores_non_write_tools(self):
+        """Edit/MultiEdit cannot create a file, so firing there would block ordinary
+        edits -- the same scope bug check_doc_naming.py was written to avoid."""
+        assert _run_hook("check_unsolicited_markdown.py", {
+            "tool_name": "Edit", "cwd": CWD,
+            "tool_input": {"file_path": str(ROOT / "docs/notes/whatever.md"),
+                           "new_string": "x"},
+        }) == 0
+
+    # Blocking the whole tool instead of the one merging subcommand would stop Claude
+    # preparing and verifying a PR at all, which is the work ADR-046 §1.3 assigns it.
+    @pytest.mark.parametrize("command", [
+        "deck check", "deck board", "deck pr", "deck verify 42",
+        "deck run 118", "deck help land", "deck task ready 42",
+    ])
+    def test_non_merging_deck_commands_pass(self, command):
+        assert _run_hook("check_bash_denylist.py",
+                         {"tool_name": "Bash", "tool_input": {"command": command}}) == 0
 
     @pytest.mark.parametrize("source_file", [
         "host/Source/FaustEngine.cpp", "host/Source/PluginProcessor.cpp",
@@ -1695,6 +1859,267 @@ class TestAssumedCounterHasTeeth:
         assert out.returncode != 0
         assert "FORMAT DRIFT" in out.stdout
         assert "0 claims" not in out.stdout
+
+
+class TestToolchainDocDrift:
+    """CLAUDE.md's toolchain block must be compared to the machine, not trusted.
+
+    That block opens by promising "Every number here is read from the installed
+    tool, not recalled." It has broken that promise three times: four upgrades
+    behind on 2026-07-30, re-read by hand on 2026-09-07, and stale on SIX of
+    eight axes on 2026-11-02 (kernel, nvidia, Faust, LLVM, CMake, Python --
+    only Ninja and libsndfile survived). Rolling-release box, ~6-week rot cycle,
+    and "re-read it by hand" has now failed as a control three times over.
+
+    Report-only by design. A gate would go red on any `pacman -Syu` and would be
+    permanently red in CI's container, which is how a control gets commented out
+    (COLLABORATION.md §9). So what is under test here is that the COMPARISON is
+    correct and that the drift is SAID -- not that the numbers currently agree.
+    """
+
+    @staticmethod
+    def _mod():
+        sys.path.insert(0, str(ROOT / "tools"))
+        import check_toolchain_doc  # noqa: PLC0415
+        return check_toolchain_doc
+
+    @staticmethod
+    def _run(seam: dict | None) -> subprocess.CompletedProcess:
+        env = {**os.environ}
+        if seam is not None:
+            env["PLUGINFORGE_TOOLCHAIN_JSON"] = json.dumps(seam)
+        return subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_toolchain_doc.py")],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, env=env,
+        )
+
+    # ------------------------------------------------------------------ teeth
+
+    def test_a_drifted_axis_is_named(self):
+        mod = self._mod()
+        seam = dict(mod.declared())
+        seam["cmake"] = "0.0.0-not-the-installed-version"
+        out = self._run(seam).stdout
+        assert "drifted" in out and "cmake" in out, out
+        assert "0.0.0-not-the-installed-version" in out, (
+            "The report must name the installed version, not merely say 'drift' -- "
+            "the point is to tell the reader what to write down.\n" + out
+        )
+
+    def test_an_unreadable_tool_is_reported_not_counted_as_agreement(self):
+        """A tool we could not probe is a failure to MEASURE. Reporting it as 'ok'
+        would be the same silence tools/status_digest.sh's header forbids."""
+        mod = self._mod()
+        seam = dict(mod.declared())
+        seam["faust"] = ""
+        rows = {r["axis"]: r["verdict"] for r in mod.compare(mod.declared(), seam)}
+        assert rows["faust"] == "unreadable", rows
+        assert "could not read" in self._run(seam).stdout
+
+    def test_clean_is_silent_under_quiet_when_clean(self):
+        """Quiet when clean, loud when not. An always-on line for a usually-correct
+        block is noise that trains the reader to skip the section."""
+        mod = self._mod()
+        env = {**os.environ,
+               "PLUGINFORGE_TOOLCHAIN_JSON": json.dumps(dict(mod.declared()))}
+        out = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_toolchain_doc.py"),
+             "--quiet-when-clean"],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, env=env,
+        ).stdout
+        assert out.strip() == "", f"expected silence when every axis agrees, got: {out!r}"
+
+    def test_a_correction_parenthetical_is_not_mistaken_for_the_claim(self):
+        """THE parsing regression. The block legitimately carries HISTORICAL numbers
+        inside correction notes -- '*(Kernel and driver corrected 2026-11-02; they
+        read 7.1.8-arch1-3 and 610.57.04.)*'. A looser regex would read the note as
+        the claim and then report everything green forever, which is worse than no
+        check at all."""
+        mod = self._mod()
+        # Every historical number is placed BEFORE its real claim, and each one is
+        # spelled with the tool's own name next to it. Both are deliberate: a regex
+        # that is not anchored on the name, or that merely relies on the claim
+        # happening to come first in the block, must FAIL this fixture. An earlier
+        # version of this test put the claims first and was passing against a
+        # deliberately-loosened regex -- the fixture, not the parser, was the bug.
+        synthetic = (
+            "## The machine this is built on\n"
+            "*(Corrected 2026-11-02 — these previously read Kernel 1.1.1-arch1-1, "
+            "driver 111.11.11, LLVM 1.1.1, CMake 1.1.1, Ninja 1.1.1, Python 1.1.1, "
+            "libsndfile 1.1.1, Faust 1.1.1.)*\n"
+            "- **Arch Linux**. Kernel **9.9.9-arch1-1**. driver **999.88.77**.\n"
+            "- **LLVM 9.9.9** installed.\n"
+            "  CMake **9.9.9**, Ninja 9.9.9, Python **9.9.9**, libsndfile 9.9.9.\n"
+            "- **Faust 9.9.9**, stdlib somewhere.\n"
+            "\n## Next section\n"
+        )
+        got = mod.declared(synthetic)
+        bad = {a: v for a, v in got.items() if not v.startswith("9")}
+        assert not bad, (
+            f"parsed historical numbers instead of the block's actual claims: {bad}. "
+            f"The patterns must anchor on the tool name AND must not depend on the "
+            f"claim happening to appear before its own correction note."
+        )
+
+    def test_a_blockquote_is_not_mistaken_for_the_claim(self):
+        """Blockquotes carry a SIBLING BRANCH's numbers -- on 2026-11-02 the Faust
+        line was corrected on task/sig-check-and-diversity and CLAUDE.md carries a
+        `>` note saying so, with that branch's number in it. The blockquote names
+        the tool and comes first, so only stripping `>` lines gets this right."""
+        mod = self._mod()
+        synthetic = (
+            "## The machine this is built on\n"
+            "> `other-branch` fixes **Faust 1.1.1** → 2.2.2; until it lands, read the tool.\n"
+            "- **Faust 9.9.9**, stdlib somewhere.\n"
+            "\n## Next section\n"
+        )
+        assert mod.declared(synthetic)["faust"] == "9.9.9", (
+            "A blockquote's version was read as the block's claim. Blockquotes "
+            "describe other branches, not this tree."
+        )
+
+    # -------------------------------------------------------------- no overreach
+
+    def test_every_axis_still_parses_out_of_the_real_CLAUDE_md(self):
+        """If someone reformats the block, this fails loudly rather than the checker
+        silently reporting 'undeclared' and passing forever."""
+        mod = self._mod()
+        got = mod.declared()
+        missing = [axis for axis, value in got.items() if not value]
+        assert not missing, (
+            f"no version found in CLAUDE.md for: {missing}. The block was probably "
+            f"reformatted; update AXES[...]['pattern'] in tools/check_toolchain_doc.py."
+        )
+
+    def test_the_real_run_never_exits_nonzero_without_check(self):
+        """Report-only. Drift must not fail anyone's build by accident."""
+        assert self._run(None).returncode == 0
+
+
+class TestDigestStalenessIsMeasuredAgainstOriginMain:
+    """The staleness banner must be right, and must never be silent.
+
+    Found 2026-11-02, and it is the reason that day's truth pass was needed.
+    `tools/status_digest.sh` computed staleness with `git log -1` and NO
+    revision -- i.e. against whatever the local checkout happened to be on --
+    and only printed when HEAD was NEWER than the stamp. Two defects:
+
+      1. A staler checkout produced a SMALLER warning. Local `main` was 54
+         commits behind `origin/main`, so the digest announced "18 day(s)" for
+         what was really a 23-day, 59-commit gap. The alarm understated the
+         problem in proportion to how bad the problem was.
+      2. When HEAD was OLDER than the stamp it printed NOTHING -- the case where
+         the digest is MOST misleading, because every "current" claim in
+         STATUS.md was then written against commits the tree does not have.
+
+    Same family as TestDigestReportsCI above: not a control that was wrong, a
+    control that reported to nobody. The invariant is NOT "STATUS.md is fresh" --
+    the digest has no opinion about that. It is that **every reachable state
+    prints a line**, and that the line is measured against the branch the
+    project integrates into.
+
+    NOT COVERED: whether anyone reads the banner. That is a human habit.
+    """
+
+    @staticmethod
+    def _stamp(date_str: str) -> str:
+        """Rewrite STATUS.md's title stamp, returning the original text.
+
+        Same backup/restore discipline as TestAssumedCounterHasTeeth above --
+        the real file, restored in a `finally`, so a crash mid-test cannot leave
+        the repo's own status record corrupted.
+        """
+        original = STATUS.read_text()
+        swapped, n = re.subn(
+            r"^(#\s*PluginForge\s*—\s*Status\s*\()\d{4}-\d{2}-\d{2}(\))",
+            rf"\g<1>{date_str}\g<2>", original, count=1, flags=re.M,
+        )
+        assert n == 1, "STATUS.md has no dated '# PluginForge — Status (…)' title"
+        STATUS.write_text(swapped)
+        return original
+
+    @staticmethod
+    def _newest_origin_main_day() -> str:
+        out = subprocess.run(
+            ["git", "log", "-1", "--format=%ad", "--date=short", "origin/main"],
+            cwd=ROOT, capture_output=True, text=True, timeout=10,
+        ).stdout.strip()
+        if not out:
+            pytest.skip("no origin/main in this clone")
+        return out
+
+    @staticmethod
+    def _staleness_section(out: str) -> str:
+        m = re.search(r"^### STATUS\.md.*?$(.*?)(?=^###\s|\Z)", out, re.S | re.M)
+        assert m, f"the digest printed no '### STATUS.md' section at all:\n{out}"
+        return m.group(0)
+
+    # ------------------------------------------------------------------ teeth
+
+    def test_a_stamp_behind_origin_main_names_a_commit_COUNT_not_just_days(self):
+        """Half of the old defect: it reported days and never commits, so a
+        23-day/59-commit gap and a 23-day/1-commit gap read identically."""
+        original = self._stamp("2026-01-01")
+        try:
+            section = self._staleness_section(_digest("[]").stdout)
+        finally:
+            STATUS.write_text(original)
+        assert "have landed on origin/main" in section, section
+        assert re.search(r"\*\*\d+ commit\(s\) have landed", section), (
+            "The banner must name how many commits landed, not only how many "
+            "days passed. Reporting days alone is the defect this test pins:\n"
+            + section
+        )
+
+    def test_a_stamp_AHEAD_of_the_checkout_is_announced_not_silent(self):
+        """THE red case. Under the old `if head > stamped` this printed nothing,
+        which reads as 'no problem' -- in the one situation where every claim
+        below the banner was written against commits this tree lacks."""
+        original = self._stamp("2099-01-01")
+        try:
+            section = self._staleness_section(_digest("[]").stdout)
+        finally:
+            STATUS.write_text(original)
+        assert "BEHIND THE STATUS FILE" in section, (
+            "A checkout older than the status file produced no banner. This is "
+            "the exact silence the digest's own header forbids:\n" + section
+        )
+
+    def test_a_same_day_stamp_does_not_read_as_current(self):
+        """Same-day is not the same as current -- the rewrite may have come
+        before that day's commits."""
+        original = self._stamp(self._newest_origin_main_day())
+        try:
+            section = self._staleness_section(_digest("[]").stdout)
+        finally:
+            STATUS.write_text(original)
+        assert "same day" in section.lower() or "nothing has landed since" in section, section
+
+    def test_every_stamp_state_prints_a_line(self):
+        """The generalisation: silence is the one forbidden output, whatever the
+        dates say. Three reachable states, three non-empty sections."""
+        newest = self._newest_origin_main_day()
+        for label, date_str in (("behind", "2026-01-01"),
+                                ("ahead", "2099-01-01"),
+                                ("same-day", newest)):
+            original = self._stamp(date_str)
+            try:
+                section = self._staleness_section(_digest("[]").stdout)
+            finally:
+                STATUS.write_text(original)
+            body = section.split("\n", 1)[1].strip()
+            assert body.startswith(">"), (
+                f"the {label} state printed a heading with no banner under it:\n{section}"
+            )
+
+    # -------------------------------------------------------------- no overreach
+
+    def test_the_real_file_still_produces_a_readable_digest(self):
+        """Whatever STATUS.md currently says, the digest must not crash or lose
+        its other sections to the staleness block."""
+        out = _digest("[]").stdout
+        assert "### STATUS.md" in out
+        assert "DIGEST INCOMPLETE" not in out, out
 
 
 # ---------------------------------------------------------------------------
