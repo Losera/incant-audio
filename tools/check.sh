@@ -12,9 +12,9 @@
 #   orders it by what it costs to run, so there is never a reason to skip a level.
 #
 # USAGE
-#   tools/check.sh fast        ~2 s     before every commit
-#   tools/check.sh full        ~2 min   before every push
-#   tools/check.sh audio       ~1 min   after touching llm/ or the prompt   ($0)
+#   tools/check.sh fast        minutes  before every commit
+#   tools/check.sh full        ~4 min   before every push (warm build, 2026-11-26)
+#   tools/check.sh audio       full + corpus, not timed; after touching llm/ ($0)
 #   tools/check.sh generation  minutes  after touching a prompt, report-only ($0)
 #   tools/check.sh quota       minutes  only with explicit authorization    (quota)
 #
