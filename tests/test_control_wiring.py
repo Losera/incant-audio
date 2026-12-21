@@ -2064,7 +2064,10 @@ class TestDigestStalenessIsMeasuredAgainstOriginMain:
             section = self._staleness_section(_digest("[]").stdout)
         finally:
             STATUS.write_text(original)
-        assert "have landed on origin/main" in section, section
+        # CI's shallow PR checkout has no origin/main; the digest then says so and
+        # counts against HEAD instead. Both are a correct banner.
+        assert re.search(r"have landed on (origin/main|HEAD \(no origin/main found\))",
+                         section), section
         assert re.search(r"\*\*\d+ commit\(s\) have landed", section), (
             "The banner must name how many commits landed, not only how many "
             "days passed. Reporting days alone is the defect this test pins:\n"
