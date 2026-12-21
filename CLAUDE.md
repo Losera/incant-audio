@@ -58,26 +58,30 @@ deliberately **not** in `tools/check.sh`: a gate here would go red on any `pacma
 would be permanently red in CI's container, which is how a control gets commented out
 (COLLABORATION.md §9).
 
-> **The Faust line below is corrected on a sibling branch, not this one.**
-> `task/sig-check-and-diversity` fixes 2.85.9 → **2.88.0** and records that the prompt stdlib
-> blocks still stamp 2.85.9. Both branches were in flight on 2026-11-02 and splitting the
-> edit this way keeps them merging cleanly in either order — but until **both** land, the
-> Faust bullet's "matches the installed toolchain" is false. Read `faust --version`.
-
-- **Arch Linux** (Omarchy). Kernel **7.2.11-arch1-1**. `nvidia-smi` works (driver
-  **615.78.08**), so the GPU is available to ollama — 4096 MiB of VRAM on an RTX A2000
+- **Arch Linux** (Omarchy). Kernel **7.3.6-arch1-2**. `nvidia-smi` works (driver
+  **620.73.04**), so the GPU is available to ollama — 4096 MiB of VRAM on an RTX A2000
   Laptop, which is the binding constraint on every local-model question
   (`docs/research/R4-training-our-own-model.md`). Primary and only dev target.
-  *(Kernel and driver corrected 2026-11-02; they read 7.1.8-arch1-3 and 610.57.04.)*
-- **Faust 2.85.9**, stdlib at `/usr/share/faust/`. This is the ground truth
+  *(Kernel and driver re-read 2026-12-21.)*
+- **Faust 2.88.0**, stdlib at `/usr/share/faust/`. This is the ground truth
   `tools/gen_stdlib_block.py` generates the prompt's stdlib block from, and what
-  `check_prompt_invariants.py` resolves every `ns.func` against. The stdlib block in
-  `system_prompt.txt` and `instrument_prompt.txt` is stamped
-  `# Faust version at generation: 2.85.9` and matches the installed toolchain. `--check`
-  validates entry *names* only (version-independent by design, `gen_stdlib_block.py`), so a
-  Faust bump does not by itself force a regen; `python3 tests/test_prompt_headroom.py`
-  prints the prompt's remaining token slack.
-- **LLVM 23.1.3** installed (`llvm-config --version`), but the number that matters for the
+  `check_prompt_invariants.py` resolves every `ns.func` against.
+  *(Corrected 2026-11-02; it read 2.85.9, three upgrades late.)*
+  **The stdlib blocks in `system_prompt.txt` and `instrument_prompt.txt` are still stamped
+  `# Faust version at generation: 2.85.9` and lag the installed toolchain by a minor.** That
+  lag is **not** known to be a problem and does not by itself force a
+  regen: `--check` validates entry *names* only (version-independent by design,
+  `gen_stdlib_block.py`), and it was re-run 2026-11-02 against the installed 2.88.0 —
+  *"OK — 62 entries across 2 profiles"*, all resolving. Regenerating the blocks would change
+  three shipping prompt files, which is Tier 2 (COLLABORATION.md §3) and wants its own
+  session with a prompt-efficacy measurement, not a drive-by.
+  `python3 tests/test_prompt_headroom.py` prints the prompt's remaining token slack.
+  Two flags moved in this bump and the old spellings are in older notes: `-sig` now means
+  *"print the program's static signature"*, and the signal-graph dot output is **`-sg`**.
+  **The repair-A/B study pins Faust separately and deliberately** to 2.85.9 via an
+  `archive.archlinux.org` snapshot (`bench/repair_ab_repro/Dockerfile:73`). A study run on
+  this host now uses 2.88.0 and is not comparable: run it in the pinned image.
+- **LLVM 23.1.5** installed (`llvm-config --version`), but the number that matters for the
   JIT is the one **libfaust was built against: 23.1.1** (`faust --version` reports it on its
   own banner). Those are allowed to differ and currently do; when a JIT behaviour question
   comes up, the second is the relevant one. *(Corrected 2026-11-02 — this said "LLVM 22.1.8"
@@ -88,10 +92,9 @@ would be permanently red in CI's container, which is how a control gets commente
   `JUCE_PATH` to `$ENV{HOME}/JUCE` and hard-errors if it is absent; override with
   `-DJUCE_PATH=...`. Read real JUCE sources from `/home/losera/JUCE/modules/` — the Tier 2
   citation rule means reading the header, not recalling it.
-  CMake **4.4.4**, Ninja 1.13.2, Python **3.14.8**,
+  CMake **4.5.1**, Ninja 1.13.2, Python **3.14.10**,
   libsndfile 1.2.2 (the render oracle's static-link closure).
-  *(CMake and Python corrected 2026-11-02; they read 4.4.2 and 3.14.7. Ninja and libsndfile
-  were and are right.)*
+  *(CMake and Python re-read 2026-12-21.)*
 - **Wayland session under Hyprland.** The Standalone runs here, so UI capture is
   compositor-specific: `tools/screenshot_ui.sh` drives `hyprctl` + `grim` and cannot be
   replaced with an X11 tool. There is no `$DISPLAY`-based fallback.
@@ -141,12 +144,17 @@ touches `HANDOFF.md` itself. See `.claude/skills/handoff/SKILL.md`.
 One command, cost-ordered, cumulative. Run the cheapest level that covers what you touched.
 
 ```
-tools/check.sh fast     ~2 s     every commit    unit tests + control wiring
-tools/check.sh full     ~2 min   every push      + prompt grounding, build, TSan
-tools/check.sh audio    ~1 min   touched llm/    + render oracle over the corpus  ($0)
+tools/check.sh fast     minutes  every commit    unit tests + control wiring
+tools/check.sh full     ~4 min   every push      + prompt grounding, build, TSan (warm build)
+tools/check.sh audio    full + corpus           + render oracle over the corpus  ($0)
 tools/check.sh quota    opt-in   deliberate      the 25-prompt benchmark (spends quota)
 tools/check.sh assumed           anytime         how many claims are still unverified
 ```
+
+Timing checked 2026-11-26: the warm `full` ladder passed 35 stages in 248 seconds;
+the short deck lane took 35.6 seconds in a linked worktree. `audio` was not timed.
+The unit suite includes render fixtures, so its `not integration` marker does not
+make `fast` a two-second check. Cold native builds can take substantially longer.
 
 **Done means pushed and green, not committed.** *(2026-07-28.)* On 2026-07-28 CI had been
 red for four consecutive pushes with a SIGILL in `OfflineRenderTest` (PF-027) — a harness
