@@ -515,6 +515,7 @@ WHOLE_TREE_ADD = "git " + "add " + "-A"
 # literal, so writing it out would make this file un-greppable and un-editable
 # through Bash. It did exactly that while the rule was being added (ADR-046 §1.3).
 DECK_MERGE = "deck " + "land " + "42"
+DECK_EXEMPT = "deck " + "exempt " + "42"
 
 
 class TestHooksStillHaveTeeth:
@@ -531,6 +532,11 @@ class TestHooksStillHaveTeeth:
         would defeat. ADR-046 §1.3."""
         assert _run_hook("check_bash_denylist.py",
                          {"tool_name": "Bash", "tool_input": {"command": DECK_MERGE}}) == 2
+
+    def test_denylist_blocks_the_review_exemption(self):
+        """`deck exempt` skips a PR's independent review, which only the owner may do."""
+        assert _run_hook("check_bash_denylist.py",
+                         {"tool_name": "Bash", "tool_input": {"command": DECK_EXEMPT}}) == 2
 
     def test_rt_safety_blocks_allocation_in_audio_path(self):
         code = ("void FaustEngine::process(float** x, int n) {\n"
@@ -760,7 +766,7 @@ class TestHooksDoNotOverreach:
     # preparing and verifying a PR at all, which is the work ADR-046 §1.3 assigns it.
     @pytest.mark.parametrize("command", [
         "deck check", "deck board", "deck pr", "deck verify 42",
-        "deck run 118", "deck help land", "deck task ready 42",
+        "deck run 118", "deck help land", "deck help exempt", "deck task ready 42",
     ])
     def test_non_merging_deck_commands_pass(self, command):
         assert _run_hook("check_bash_denylist.py",

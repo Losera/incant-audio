@@ -92,6 +92,14 @@ DENYLIST = [
         "`deck verify <pr>` (posts the deck/verify status). Then tell the human the "
         "PR is ready and let them run `deck land <pr>` themselves.",
     ),
+    (
+        re.compile(r"\bdeck\s+exempt\b"),
+        "`deck exempt` skips the independent review of a PR. That is the owner's "
+        "decision, with a reason on the record, so Claude may not make it.\n"
+        "Run `deck verify <pr>`: it exempts a low-risk PR by itself when the "
+        "project's rule allows it. Otherwise tell the human why an exemption looks "
+        "right and let them run `deck exempt <pr>` themselves.",
+    ),
 ]
 
 SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|\n]")
