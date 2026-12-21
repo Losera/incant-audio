@@ -8,7 +8,7 @@
 // HOW THE SEAM WORKS. PromptPanel resolves its generator through
 // PLUGINFORGE_LLM_SCRIPT and its interpreter through PLUGINFORGE_PYTHON
 // (PromptPanel.cpp:80-108, :294-299). Point the second at /bin/sh and the first
-// at a shell script, and the panel's ChildProcess path — argv assembly, the
+// at a shell script, and the panel's Subprocess path — argv assembly, the
 // 180s cap, readAllProcessOutput, the "last line starting with {" scan, the
 // JSON::parse, the ADR-011 reason handling — all run exactly as they do in
 // production. Only the thing on the far end is fake.

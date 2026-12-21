@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include "Subprocess.h"
 
 class SoundfetchClient
 {
@@ -63,7 +64,7 @@ public:
     // combined stdout+stderr sat close enough to Linux's 64KB default pipe
     // capacity that a slightly larger response could deadlock the child on
     // write() -- waitForProcessToFinish only polls isRunning() and never
-    // drains (juce_ChildProcess.cpp). 10 halves both risks without a rewrite
+    // drains. 10 halves both risks without a rewrite
     // to concurrent draining.
     static constexpr int kDefaultMaxResults = 10;
 
@@ -73,7 +74,7 @@ private:
 
     juce::File cacheRoot;
     juce::CriticalSection processLock;
-    juce::ChildProcess* activeProcess = nullptr;
+    Subprocess* activeProcess = nullptr;
 
     static constexpr int kTimeoutMs = 60000;
 };
