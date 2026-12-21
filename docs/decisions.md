@@ -3795,3 +3795,119 @@ harness has no axis for it.
   caveat explicitly — the same bar this repo already holds every other study to.
 - **This ADR lands no code.** It is a design proposal, written up for hand-off, pending the
   pilot run and the human's decision on whether/how it becomes a scheduled, continuous study.
+
+---
+
+## ADR-046 — Local deck and beads workflow pilot
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Date** | 2026-11-26 |
+
+**Authorization.** The operator selected a local pilot with tested backup/restore,
+then requested implementation of the adoption plan. The pilot is authorized;
+the operator accepted the implementation and publication plan on 2026-11-28.
+This decision does not authorize remote beads sync or a merge.
+
+**Problem and alternatives.** PluginForge already has a verification ladder,
+registries and handoffs. Deck supplies dispatch and verification bookkeeping;
+beads supplies pre-work and dependencies. Replacing existing controls would
+discard evidence. Keeping only GitHub issues would avoid a second tracker,
+but would mix speculative pre-work with tasks ready for dispatch. The pilot
+keeps both surfaces with an explicit graduation rule. It does not migrate PF rows.
+
+**1. Tracking and ownership.**
+
+- A bead holds triage, backlog, notes and dependencies, without a branch or PR.
+  Severity chooses priority; it does not choose the tracking surface.
+- When work needs a branch, the human creates a GitHub issue carrying the
+  repository's deck task contract, links the bead and issue in both directions,
+  and makes the issue ready. Mark the bead as graduated with the issue link;
+  avoid maintaining two active task descriptions.
+- Use `bd comments add <id> "PLAN: ..."` before investigation,
+  `FINDING: ...` for evidence, and `DONE: <command, result, limitations>` on
+  completion. Comments are per-item records, not an agent messaging service.
+- GitHub tasks include Objective, Scope (paths), Acceptance (command), Stop
+  condition, Change kind, Owner and Evidence tier. Deck validates field presence
+  and the Change kind value; a filled Evidence tier is not proof of its evidence.
+  COLLABORATION.md section 3 still determines the bar.
+
+**2. Command permissions and verification.**
+
+- The human runs dispatch, task creation/readiness grants, and deck's merge
+  command. Agents may run local checks, prepare a draft PR for their own task,
+  and run verification when requested. The Bash denylist blocks deck's merge
+  command in Claude; other harnesses must honor the same policy directly.
+- Deck tasks use the standalone exception to AGENTS.md section 13: one issue,
+  one draft PR. State this exception before running `deck pr`. Stacked work
+  uses `gh stack` and bypasses `deck pr`.
+- Running `deck verify` includes the non-destructive `deck/verify` GitHub status
+  write. This is part of authorized verification, not permission to merge.
+  The adoption PR uses normal GitHub Actions checks; no deck verification status
+  is published as part of adoption.
+- Keep the short pytest `checks.fast` lane excluding five slow files, and
+  `checks.pr = ['tools/check.sh full']`. Configured timeout is 900 seconds;
+  deck doubles it for PR checks. The installed local config is at
+  `~/.config/deck/projects/PluginForge.toml`, outside version control.
+- Run `python3 tools/check_deck_lanes.py --check` and the deck contract tests
+  to detect configuration drift. Missing config means not adopted, not verified.
+  `init.sh` checks tool availability and collection integrity, not passing tests.
+- Inside tmux the session name selects the config: use `PluginForge`.
+  A differently named session can silently select an empty gate. The checker
+  reports this mismatch; it does not change deck's selection behavior.
+
+**3. Storage and safe initialization.**
+
+Use the installed bd 1.3.2 embedded Dolt backend. No server, generated agent
+instructions, provider integrations, Git hooks, remote sync or automatic JSONL
+export is introduced. Normal `bd init` also stages existing instruction/config
+files and creates a Git commit even with the two skip flags. Stealth mode
+skips that staging/commit path; it adds repository-local exclusions instead.
+This was read from the installed package's `cmd/bd/init.go:2150-2197` and
+`cmd/bd/init_stealth.go`, and is exercised by the acceptance probe.
+
+The one-time initialization command, from the primary checkout, is:
+
+```bash
+bd --sandbox init --stealth --skip-agents --skip-hooks --non-interactive --role maintainer --prefix pfwork
+```
+
+Keep `.beads/` and its sibling `.beads.gate.lock` local through Git's
+repository-local exclude file. Do not run init again in linked worktrees.
+For explicit access there, set `BEADS_DIR` to the primary checkout's absolute
+`.beads` path before invoking bd. Deck reads bead readiness only where it can
+see a `.beads` directory; its primary board is the supported pilot entry point.
+No claim is made that an arbitrary worktree board discovers beads automatically.
+
+**4. Recovery and limitations.**
+
+JSONL export is optional interchange data, explicitly not a backup. Dolt is
+the source of truth. Configure a local native backup outside the checkout:
+
+```bash
+bd --sandbox backup init ~/.local/state/pluginforge/beads-backup
+bd --sandbox backup sync
+bd --sandbox backup status
+```
+
+Run sync after meaningful beads changes and before handoff. Leave automatic
+backup disabled so a background write does not substitute for a tested recovery
+procedure. `python3 tools/check_beads_pilot.py` proves initialization preserves
+instructions, hooks, HEAD, index and dirty user files, and compares issue data,
+comments, dependencies and event history after native backup/restore. It uses
+disposable repositories without remotes; `--inject-side-effect` must fail.
+Restore with `--force` only into a fresh disposable destination during this check.
+
+A local backup shares the machine's failure domain. Off-machine recovery is
+deferred, and the pilot must be described accordingly. No new Dolt remote or
+GitHub ref is published. Do not infer recoverability from a JSONL export or a
+successful backup command without exercising restore.
+
+**Consequences and rollback.** Existing status, PF registries, evidence tiers,
+change reports and ADR-028 handoffs remain. The risk is drift between a local
+database and GitHub, mitigated by explicit graduation links and the bounded
+pilot. Stealth state is not delivered by cloning this Git repository. To stop
+the pilot, stop deck dispatch and beads writes, sync the native backup, and
+retain the store; no database deletion or history rewrite is needed. Any future
+remote sync or retirement of existing workflow machinery needs a new decision.
