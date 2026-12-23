@@ -43,7 +43,7 @@ juce::StringArray SoundfetchClient::commandPrefix() const
 
 juce::var SoundfetchClient::run(const juce::StringArray& args, juce::String& error)
 {
-    juce::ChildProcess process;
+    Subprocess process;
     {
         const juce::ScopedLock lock(processLock);
         activeProcess = &process;
@@ -55,17 +55,16 @@ juce::var SoundfetchClient::run(const juce::StringArray& args, juce::String& err
     // wantStdOut only: soundfetch's --json payload is clean on stdout, but its
     // logging (logging.basicConfig(level=INFO), unconditional -- soundfetch's
     // own cli.py has no --quiet flag) and Internet-Archive progress lines
-    // ("archive metadata: n/50") go to stderr. juce::ChildProcess::start()'s
-    // default streamFlags merge both into one pipe (juce_ChildProcess.h:76),
+    // ("archive metadata: n/50") go to stderr. Subprocess::start()'s default
+    // streamFlags merge both into one pipe,
     // which corrupted every Internet Archive search's JSON -- confirmed by
     // running the exact command this session: stdout alone parses, the merged
     // stream does not. Errors are reported structurally inside the JSON
     // payload itself ({"ok": false, "error": {...}}), so discarding stderr
     // loses no user-facing information.
-    if (! process.start(command, juce::ChildProcess::wantStdOut))
+    if (! process.start(command, Subprocess::wantStdOut))
     {
-        // Only reachable if fork()/pipe() itself failed
-        // (juce_SharedCode_posix.h's ActiveProcess ctor) -- NOT for a missing
+        // Only reachable if fork()/pipe() itself failed -- NOT for a missing
         // executable. A missing python3 or an uninstalled soundfetch module
         // still makes fork() succeed; execvp fails in the CHILD, which the
         // parent's childPID (already captured before the child could fail)

@@ -34,7 +34,8 @@ of finishing a task.
     create the file or add its path below. Their asking is the solicitation.
 
 SCOPE, deliberately narrow to avoid false positives:
-  - Write only. Edit/MultiEdit cannot create a file.
+  - Write, Edit and MultiEdit. Edit creates a file when `old_string` is empty, so
+    gating Write alone left the gate open (found 2026-12-23).
   - Files that do NOT already exist. Rewriting an existing document is an update
     to something already solicited.
   - Prose suffixes only (CHECKED_SUFFIXES). Code, data, configs and archives are
@@ -115,6 +116,7 @@ ALLOWED_DIRS = (
 ALLOWED_BASENAMES = (
     "README.md",          # a directory explaining itself is the one doc that earns its place
     "SKILL.md",           # created inside .claude/skills/<name>/ by deliberate act
+    "CMakeLists.txt",     # a build file that happens to end in .txt
 )
 
 GUIDANCE = (
@@ -143,9 +145,17 @@ GUIDANCE = (
 )
 
 
+# Untracked session state this repo's own skills and hooks write. Absent in every
+# fresh clone and worktree, so the "existing file" exemption does not cover it.
+ALLOWED_PATHS = (
+    ".claude/HANDOFF.md",
+    ".claude/RESUME.md",
+)
+
+
 def main() -> int:
     payload = json.load(sys.stdin)
-    if payload.get("tool_name") != "Write":
+    if payload.get("tool_name") not in ("Write", "Edit", "MultiEdit"):
         return 0
 
     file_path = payload.get("tool_input", {}).get("file_path", "")
@@ -169,7 +179,7 @@ def main() -> int:
     if (REPO_ROOT / rel).exists():
         return 0
 
-    if any(rel.startswith(d) for d in ALLOWED_DIRS):
+    if rel in ALLOWED_PATHS or any(rel.startswith(d) for d in ALLOWED_DIRS):
         return 0
 
     basename = os.path.basename(rel)

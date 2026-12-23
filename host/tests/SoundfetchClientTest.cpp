@@ -18,7 +18,7 @@
 //      actually reach the caller, not just "parses without crashing".
 //
 // This file exercises the fixed run()/search() end to end through a REAL
-// juce::ChildProcess, via SOUNDFETCH_BIN pointed at disposable shell scripts
+// Subprocess, via SOUNDFETCH_BIN pointed at disposable shell scripts
 // -- no network, no soundfetch install required to run this test. The
 // technique mirrors FakeGenerator.h's seam for PromptPanel's subprocess (same
 // author, same reasoning): point the resolvable escape hatch at a script and
@@ -28,6 +28,7 @@
 // Run: ./SoundfetchClientTest  -- exits 0 on success, 1 with a failure list.
 // ---------------------------------------------------------------------------
 #include "../Source/SoundfetchClient.h"
+#include "CloseProbe.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -393,6 +394,11 @@ int main()
     testProviderStatusArgvAndNoCredentialsNeeded(tmp);
     testProviderStatusCredentialsMissing(tmp);
     testProviderStatusCredentialsConfigured(tmp);
+
+    // Every case above ran a real subprocess and read its output.
+    expectTrue(closesOfUnopenedFd == 0,
+               "no subprocess closed a descriptor twice ("
+                   + std::to_string(closesOfUnopenedFd) + " did)");
 
     ::unsetenv("SOUNDFETCH_BIN");
     ::unsetenv("XDG_CONFIG_HOME");

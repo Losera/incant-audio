@@ -56,6 +56,7 @@
 //   ./build/OfflineRenderTest_artefacts/Debug/OfflineRenderTest
 
 #include "../Source/PluginProcessor.h"
+#include "AwaitDspReady.h"
 
 // WavAudioFormat / AudioFormatWriter for --capture. PluginProcessor.h pulls in
 // juce_audio_processors, which does NOT transitively expose juce_audio_formats.
@@ -185,6 +186,8 @@ bool loadAndAwait(PluginForgeProcessor& p, const juce::String& source,
     std::unique_lock<std::mutex> lock(m);
     cv.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return done; });
     lock.unlock();
+
+    ok = ok && awaitDspReady(p, timeoutMs);
 
     p.onFaustCompileSuccess = nullptr;
     p.onFaustCompileFailure = nullptr;
