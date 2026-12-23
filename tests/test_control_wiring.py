@@ -727,6 +727,8 @@ class TestHooksDoNotOverreach:
         ".github/ISSUE_TEMPLATE/deck-task.md",
         "docs/design/README.md",             # a directory explaining itself
         "tools/check_deck_lanes.py",         # not prose at all
+        ".claude/HANDOFF.md",                # /handoff writes it; absent in a fresh clone
+        "host/newlib/CMakeLists.txt",
     ])
     def test_unsolicited_markdown_allows_the_sanctioned_routes(self, rel):
         assert _run_hook("check_unsolicited_markdown.py", {
@@ -753,14 +755,29 @@ class TestHooksDoNotOverreach:
             "tool_input": {"file_path": str(ROOT / rel), "content": "x\n"},
         }) == 0
 
-    def test_unsolicited_markdown_ignores_non_write_tools(self):
-        """Edit/MultiEdit cannot create a file, so firing there would block ordinary
-        edits -- the same scope bug check_doc_naming.py was written to avoid."""
-        assert _run_hook("check_unsolicited_markdown.py", {
-            "tool_name": "Edit", "cwd": CWD,
-            "tool_input": {"file_path": str(ROOT / "docs/notes/whatever.md"),
-                           "new_string": "x"},
-        }) == 0
+    @pytest.mark.parametrize("script", [
+        "check_doc_naming.py", "check_unsolicited_markdown.py",
+    ])
+    @pytest.mark.parametrize("tool", ["Edit", "MultiEdit"])
+    def test_prose_hooks_gate_creation_by_edit_but_not_editing(self, script, tool):
+        """Edit with an empty old_string creates a file, so gating Write alone was a
+        bypass. Editing a document that exists must stay open."""
+        def run(rel):
+            return _run_hook(script, {
+                "tool_name": tool, "cwd": CWD,
+                "tool_input": {"file_path": str(ROOT / rel), "old_string": "",
+                               "new_string": "x"},
+            })
+        assert run("docs/plan-2026-11-27.md") == 2
+        assert run("CLAUDE.md") == 0
+
+    @pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit"])
+    def test_prose_hooks_are_wired_to_every_tool_that_creates_files(self, tool):
+        settings = json.loads((ROOT / ".claude/settings.json").read_text())
+        wired = " ".join(h["command"] for m in settings["hooks"]["PreToolUse"]
+                         if m["matcher"] == tool for h in m["hooks"])
+        assert "check_doc_naming.py" in wired
+        assert "check_unsolicited_markdown.py" in wired
 
     # Blocking the whole tool instead of the one merging subcommand would stop Claude
     # preparing and verifying a PR at all, which is the work ADR-046 §1.3 assigns it.

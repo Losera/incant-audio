@@ -118,7 +118,7 @@ GUIDANCE = (
 
 def main() -> int:
     payload = json.load(sys.stdin)
-    if payload.get("tool_name") != "Write":
+    if payload.get("tool_name") not in ("Write", "Edit", "MultiEdit"):
         return 0
 
     file_path = payload.get("tool_input", {}).get("file_path", "")
