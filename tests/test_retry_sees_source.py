@@ -43,7 +43,8 @@ def test_preflight_includes_feedback_and_drops_entire_program(run_loop):
         _, retry = run_loop([FIRST, GOOD], [(False, "compiler feedback"), (True, "")])
     content, provider, _, _, system = retry
     candidate = fit.call_args.args[1]
-    fit.assert_called_once_with(system, candidate, generate.MAX_OUTPUT_TOKENS, "gemini")
+    fit.assert_called_once_with(system, candidate, generate.MAX_OUTPUT_TOKENS, "gemini",
+                                dense_text=FIRST + "compiler feedback")
     assert provider == "gemini"
     assert FIRST in candidate
     for part in (PROMPT, "compiler feedback"):
@@ -69,3 +70,20 @@ def test_refine_keeps_original_and_returns_only_raw_error():
     assert original in api.call_args.args[0] and FIRST in api.call_args.args[0]
     assert result == {"success": False, "faust_code": None, "attempts": 2,
                       "error": "raw error", "reason": "invalid_faust"}
+
+
+def test_a_program_is_priced_as_code_not_prose():
+    """Faust runs denser than prose. Priced as prose, this program fits groq's
+    ceiling; at its measured density the request would be refused with a 413."""
+    providers = generate.providers
+    ceiling = providers.request_ceiling(provider="groq")
+    size = int(ceiling / providers.DENSE_TOKENS_PER_CHAR) + 1
+    program = "x" * size
+    assert providers.headroom_tokens(program, provider="groq") > 0
+    assert providers.preflight_prior_source("", program, provider="groq")
+    assert not providers.preflight_prior_source("", program, provider="groq", dense_text=program)
+
+
+def test_dense_rate_covers_recorded_programs():
+    # 0.494 tokens/char is the 99th percentile over 2,221 recorded programs (PF-081).
+    assert generate.providers.DENSE_TOKENS_PER_CHAR >= 0.494

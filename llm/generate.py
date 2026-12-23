@@ -308,7 +308,8 @@ def generate_faust(user_prompt: str, error_context: str = "",
         # PF-081: measure the exact retry, including feedback and any host
         # refine context. Only the failed draft is optional, always in full.
         candidate = content + f"\n\nFailed Faust program to repair:\n```faust\n{failed_source}\n```"
-        if providers.preflight_prior_source(system_prompt, candidate, MAX_OUTPUT_TOKENS, provider):
+        if providers.preflight_prior_source(system_prompt, candidate, MAX_OUTPUT_TOKENS, provider,
+                                            dense_text=failed_source + error_context):
             content = candidate
     return _call_api(content, provider, model, budget, system_prompt)
 

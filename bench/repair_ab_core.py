@@ -40,7 +40,8 @@ import frs_check  # noqa: E402
 
 CORRECTIVE_ATTEMPTS = 2          # product loop is 3 total = 1 initial + 2 corrective
 
-# arm A: byte-for-byte the product / efficacy-harness wording (llm/generate.py:302).
+# arm A: the product's wording before PF-081 (llm/generate.py). The product now also
+# includes the failed program; this arm keeps the old message so results compare.
 ARM_A_TEMPLATE = "\n\nYour previous output had this compiler error — fix it:\n{feedback}"
 # arms B and C: frs_check.render*() already end with "Fix this and re-emit the
 # complete program.", so they only need a lead-in.
