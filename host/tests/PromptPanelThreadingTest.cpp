@@ -45,6 +45,7 @@
 
 #include "../Source/PluginProcessor.h"
 #include "../Source/PromptPanel.h"
+#include "CloseProbe.h"
 
 #include <chrono>
 #include <cstdio>
@@ -256,6 +257,10 @@ int main()
               "submit cleared the stale error before the new run started");
         pump(2500);
     }
+
+    std::printf("\n6. Subprocess descriptors are closed exactly once (%d double closes)\n",
+                closesOfUnopenedFdOffMainThread.load());
+    check(closesOfUnopenedFdOffMainThread == 0, "no generator run closed a descriptor twice");
 
     tempDir.deleteRecursively();
 

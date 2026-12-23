@@ -21,6 +21,7 @@
 //   ./build/ValidationGateTest_artefacts/Debug/ValidationGateTest
 
 #include "../Source/PluginProcessor.h"
+#include "AwaitDspReady.h"
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -91,6 +92,8 @@ CompileOutcome loadAndAwaitEither(PluginForgeProcessor& p,
     outcome.timedOut = ! cv.wait_for(lock, std::chrono::milliseconds(timeoutMs),
                                      [&] { return done; });
     lock.unlock();
+    if (outcome.succeeded)
+        outcome.timedOut = ! awaitDspReady(p, timeoutMs);
 
     p.onFaustCompileSuccess = nullptr;
     p.onFaustCompileFailure = nullptr;
