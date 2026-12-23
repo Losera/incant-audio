@@ -515,6 +515,7 @@ WHOLE_TREE_ADD = "git " + "add " + "-A"
 # literal, so writing it out would make this file un-greppable and un-editable
 # through Bash. It did exactly that while the rule was being added (ADR-046 §1.3).
 DECK_MERGE = "deck " + "land " + "42"
+DECK_EXEMPT = "deck " + "exempt " + "42"
 
 
 class TestHooksStillHaveTeeth:
@@ -531,6 +532,11 @@ class TestHooksStillHaveTeeth:
         would defeat. ADR-046 §1.3."""
         assert _run_hook("check_bash_denylist.py",
                          {"tool_name": "Bash", "tool_input": {"command": DECK_MERGE}}) == 2
+
+    def test_denylist_blocks_the_review_exemption(self):
+        """`deck exempt` skips a PR's independent review, which only the owner may do."""
+        assert _run_hook("check_bash_denylist.py",
+                         {"tool_name": "Bash", "tool_input": {"command": DECK_EXEMPT}}) == 2
 
     def test_rt_safety_blocks_allocation_in_audio_path(self):
         code = ("void FaustEngine::process(float** x, int n) {\n"
@@ -721,6 +727,8 @@ class TestHooksDoNotOverreach:
         ".github/ISSUE_TEMPLATE/deck-task.md",
         "docs/design/README.md",             # a directory explaining itself
         "tools/check_deck_lanes.py",         # not prose at all
+        ".claude/HANDOFF.md",                # /handoff writes it; absent in a fresh clone
+        "host/newlib/CMakeLists.txt",
     ])
     def test_unsolicited_markdown_allows_the_sanctioned_routes(self, rel):
         assert _run_hook("check_unsolicited_markdown.py", {
@@ -747,20 +755,35 @@ class TestHooksDoNotOverreach:
             "tool_input": {"file_path": str(ROOT / rel), "content": "x\n"},
         }) == 0
 
-    def test_unsolicited_markdown_ignores_non_write_tools(self):
-        """Edit/MultiEdit cannot create a file, so firing there would block ordinary
-        edits -- the same scope bug check_doc_naming.py was written to avoid."""
-        assert _run_hook("check_unsolicited_markdown.py", {
-            "tool_name": "Edit", "cwd": CWD,
-            "tool_input": {"file_path": str(ROOT / "docs/notes/whatever.md"),
-                           "new_string": "x"},
-        }) == 0
+    @pytest.mark.parametrize("script", [
+        "check_doc_naming.py", "check_unsolicited_markdown.py",
+    ])
+    @pytest.mark.parametrize("tool", ["Edit", "MultiEdit"])
+    def test_prose_hooks_gate_creation_by_edit_but_not_editing(self, script, tool):
+        """Edit with an empty old_string creates a file, so gating Write alone was a
+        bypass. Editing a document that exists must stay open."""
+        def run(rel):
+            return _run_hook(script, {
+                "tool_name": tool, "cwd": CWD,
+                "tool_input": {"file_path": str(ROOT / rel), "old_string": "",
+                               "new_string": "x"},
+            })
+        assert run("docs/plan-2026-11-27.md") == 2
+        assert run("CLAUDE.md") == 0
+
+    @pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit"])
+    def test_prose_hooks_are_wired_to_every_tool_that_creates_files(self, tool):
+        settings = json.loads((ROOT / ".claude/settings.json").read_text())
+        wired = " ".join(h["command"] for m in settings["hooks"]["PreToolUse"]
+                         if m["matcher"] == tool for h in m["hooks"])
+        assert "check_doc_naming.py" in wired
+        assert "check_unsolicited_markdown.py" in wired
 
     # Blocking the whole tool instead of the one merging subcommand would stop Claude
     # preparing and verifying a PR at all, which is the work ADR-046 §1.3 assigns it.
     @pytest.mark.parametrize("command", [
         "deck check", "deck board", "deck pr", "deck verify 42",
-        "deck run 118", "deck help land", "deck task ready 42",
+        "deck run 118", "deck help land", "deck help exempt", "deck task ready 42",
     ])
     def test_non_merging_deck_commands_pass(self, command):
         assert _run_hook("check_bash_denylist.py",

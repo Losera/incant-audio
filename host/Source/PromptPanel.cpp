@@ -974,7 +974,7 @@ void PromptPanel::workerLoop()
 // request-file encoding, register-before-start, bounded wait+kill, "last
 // line starting with {" extraction — deliberately kept on THIS worker
 // instead of a second independent thread: a second thread calling
-// ChildProcess::start() concurrently with this one wedged EditorSessionTest
+// juce::ChildProcess::start() concurrently with this one wedged EditorSessionTest
 // under `check.sh full`'s ASAN/UBSAN build (JUCE Assertion failures in
 // juce_TemporaryFile.cpp and juce_Component.cpp, then a hang) — reproduced,
 // then confirmed gone by routing here instead, where this worker is now the
@@ -1019,7 +1019,7 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
         return;
     }
 
-    juce::ChildProcess child;
+    Subprocess child;
 
     // Same RAII shape as runGeneration's ChildRegistration below — a stale
     // activeChild pointer would be a use-after-free of its own once `child`
@@ -1043,7 +1043,7 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
     // generate/recommend job that arrives WHILE this function is still
     // between "picked up by workerLoop" and "activeChild registered above"
     // is invisible to queueRequest()'s activeChild->kill() -- killing a
-    // null activeChild is a documented no-op (juce_ChildProcess.cpp:39).
+    // null activeChild does nothing.
     // Without this check, the ui_face subprocess starts anyway and the real
     // job sits behind it for as long as this one takes to finish (up to
     // kUiFaceTimeoutMs) -- caught by EditorSessionTest scenario 9's 30s-sleep
@@ -1067,7 +1067,7 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
                              "--request-file", requestFile.getFile().getFullPathName() };
 
     const bool started = child.start(
-        argv, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr);
+        argv, Subprocess::wantStdOut | Subprocess::wantStdErr);
 
     if (! started)
     {
@@ -1091,8 +1091,7 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
     // a real job's queueRequest() may have killed THIS child while we were
     // waiting — waitForProcessToFinish() then returns true (a killed process
     // is not running) and this looks like an ordinary fast exit. But
-    // ChildProcess::kill() is SIGKILL to the direct child ONLY
-    // (juce_SharedCode_posix.h's killProcess()); it does not reach a
+    // Subprocess::kill() is SIGKILL to the direct child ONLY; it does not reach a
     // grandchild the direct child had not yet reaped — e.g. `/bin/sh`
     // running `sleep 30; cat …` forks `sleep` as a separate process, and
     // killing `/bin/sh` orphans it. The orphan keeps its inherited copy of
@@ -1188,7 +1187,7 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         // there is a prior source to send; the file itself isn't created until
         // written to either way (juce_TemporaryFile.h:78-83).
         std::optional<juce::TemporaryFile> requestFile;
-        juce::ChildProcess child;
+        Subprocess child;
 
         // Register for the lifetime of `child` so submit/teardown can kill it.
         // Deregistered by the RAII guard below BEFORE `child` leaves scope —
@@ -1208,10 +1207,8 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
             activeChild = &child;
         }
 
-        // Registering BEFORE start() is deliberate and safe: ChildProcess::kill()
-        // is `activeProcess == nullptr || activeProcess->killProcess()`
-        // (juce_ChildProcess.cpp:39), so killing a not-yet-started child is a
-        // no-op returning true. Registering after start() would leave a window in
+        // Registering BEFORE start() is deliberate and safe: Subprocess::kill()
+        // on a not-yet-started child is a no-op returning true. Registering after start() would leave a window in
         // which a supersede or a teardown could not reach the process.
         //
         // If a supersede/shutdown already fired, don't even start the subprocess.
@@ -1282,10 +1279,9 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
             argv.add(promptText);
         }
 
-        // Verified against juce_ChildProcess.h: start(const StringArray&, int) exists
-        // with this exact signature — no shell interpretation of the prompt text.
+        // execvp with an argv array — no shell interpretation of the prompt text.
         bool started = child.start(
-            argv, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr);
+            argv, Subprocess::wantStdOut | Subprocess::wantStdErr);
 
         if (! started)
         {
