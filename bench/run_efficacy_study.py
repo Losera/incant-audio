@@ -83,8 +83,9 @@ DEFAULT_OUT_DIR = BENCH_DIR / "results" / "efficacy"
 _DEFAULT_GENERATION_BUDGET_S = 140.0
 FAUST_VALIDATE_TIMEOUT_S = 15.0
 
-# Replicates llm/generate.py's generate_faust() error_context pattern exactly
-# (same wording, same em dash) so retry behavior is comparable to the product loop.
+# The error wording matches llm/generate.py's generate_faust(), but since PF-081 the
+# product also shows the model its failed program and this harness does not. First
+# attempts stay comparable; multi-attempt results describe the product before PF-081.
 ERROR_CONTEXT_TEMPLATE = "\n\nYour previous output had this compiler error — fix it:\n{stderr}"
 
 
@@ -144,7 +145,7 @@ def select_tasks(dataset: dict, tiers=None, categories=None, effects=None) -> li
 # ── Generation ────────────────────────────────────────────────────────────────
 
 def build_user_message(prompt: str, error_context: str = "") -> str:
-    """Same message-construction rule as llm/generate.py generate_faust()."""
+    """generate_faust()'s message without the failed program it adds since PF-081."""
     content = prompt
     if error_context:
         content += ERROR_CONTEXT_TEMPLATE.format(stderr=error_context)
