@@ -55,6 +55,10 @@ public:
 
         argv.push_back(nullptr);
 
+        // As JUCE does: a quoted program path in an environment variable still runs.
+        const juce::String program = juce::String::fromUTF8(argv[0]).unquoted();
+        const char* const programPath = program.toRawUTF8();
+
         // O_CLOEXEC so a child started elsewhere in the process cannot inherit
         // this pipe and hold it open. dup2 clears the flag on the child's copies.
         int fds[2];
@@ -75,7 +79,7 @@ public:
             const int devNull = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
             ::dup2((streamFlags & wantStdOut) != 0 ? fds[1] : devNull, STDOUT_FILENO);
             ::dup2((streamFlags & wantStdErr) != 0 ? fds[1] : devNull, STDERR_FILENO);
-            ::execvp(argv[0], argv.data());
+            ::execvp(programPath, argv.data());
             ::_exit(255);
         }
 

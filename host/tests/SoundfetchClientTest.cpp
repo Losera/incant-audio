@@ -121,6 +121,17 @@ void testStderrNoiseIgnored(const juce::File& tmp)
     expectTrue(response.ok, "stderr-noise case: response.ok is true despite stderr chatter");
 }
 
+// A program path that arrives quoted still runs, as it did under juce::ChildProcess.
+void testQuotedProgramPathRuns(const juce::File& tmp)
+{
+    installStub(tmp, "sf_quoted.sh",
+        "echo '{\"ok\":true,\"manifest\":\"m.jsonl\",\"results\":[]}'\n");
+    ::setenv("SOUNDFETCH_BIN", tmp.getChildFile("sf_quoted.sh").getFullPathName().quoted().toRawUTF8(), 1);
+
+    SoundfetchClient client(tmp.getChildFile("cacheQuoted"));
+    expectTrue(client.search("archive", "rain").ok, "quoted path: the program still runs");
+}
+
 // ── Case 3 (cause A): a missing interpreter/binary must produce the friendly
 // "Soundfetch is unavailable" message, not "Soundfetch returned no JSON." --
 // which is what the pre-fix code produced, because juce::ChildProcess::
@@ -384,6 +395,7 @@ int main()
 
     testCleanJsonParses(tmp);
     testStderrNoiseIgnored(tmp);
+    testQuotedProgramPathRuns(tmp);
     testMissingInterpreterReportsUnavailable(tmp);
     testStructuredErrorSurfaces(tmp);
     testDefaultCommandUsesPythonModule();
