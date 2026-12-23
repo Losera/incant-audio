@@ -18,7 +18,11 @@
 #include "../Source/PluginProcessor.h"
 #include <chrono>
 #include <cmath>
+#include <atomic>
 #include <condition_variable>
+#include <memory>
+#include <thread>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -641,6 +645,49 @@ int main()
             check(doc.contains("<Slot") && doc.contains("id="),
                   "the identity map IS persisted, as Slot/id");
         }
+    }
+
+    // ── Several instances compiling at once (a project restore) ──────────────
+    // A DAW reopening a project constructs every plugin instance and hands each
+    // its state, so their compile workers enter libfaust together. libfaust keeps
+    // its compiler state in globals; without its own process-wide lock this block
+    // does not fail a check, it kills the process -- which in a DAW is the host.
+    // Two instances share one source on purpose: libfaust caches factories by
+    // source hash, so they also share, and separately release, one factory.
+    {
+        std::printf("\nconcurrent compiles across instances\n");
+
+        constexpr int kInstances = 4, kRounds = 6;
+        std::atomic<int> succeeded { 0 }, failed { 0 };
+
+        for (int round = 0; round < kRounds; ++round)
+        {
+            std::vector<std::unique_ptr<PluginForgeProcessor>> instances;
+            for (int i = 0; i < kInstances; ++i)
+            {
+                instances.push_back(std::make_unique<PluginForgeProcessor>());
+                instances.back()->onFaustCompileSuccess =
+                    [&](const FaustEngine::ParamList&) { ++succeeded; };
+                instances.back()->onFaustCompileFailure =
+                    [&](const juce::String&, const juce::String&) { ++failed; };
+            }
+
+            const int before = succeeded + failed;
+            for (int i = 0; i < kInstances; ++i)
+                instances[(size_t) i]->loadFaustCode(
+                    "import(\"stdfaust.lib\");\nprocess = fi.lowpass(2, hslider(\"Cutoff\", "
+                        + juce::String(500 + 100 * (i / 2) + 1000 * round)
+                        + ", 20, 20000, 1));",
+                    "restore", PluginForgeProcessor::LoadMode::Fresh);
+
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (succeeded + failed < before + kInstances
+                   && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+
+        check(failed == 0, "no compile failed while others were in flight");
+        check(succeeded == kInstances * kRounds, "every instance's patch compiled");
     }
 
     std::printf(failures == 0 ? "\nAll StatePersistence checks passed.\n"
