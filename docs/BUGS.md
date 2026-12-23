@@ -134,6 +134,9 @@ way to say "PF-003 is the one we fixed in `d10f59e`." This registry is that reco
 | PF-085 | **Generated patches can declare `min = 0` on resonance/Q-like parameters with no floor anywhere in the pipeline — no prompt rule, no generator-side check, no host-side floor.** `ParamMap::mapSlotToZone` (`host/Source/ParamMap.h:130`) delivers a declared minimum to the Faust zone verbatim. On the bare DSP this is an immediate, deterministic NaN: `fi.resonlp`'s `a1 = 1/Q` (`/usr/share/faust/filters.lib:2185-2193`) divides by zero the instant the bound parameter reaches its declared floor. Found during PF-074's first captured repro (`bench/repro/pf074/sweep_driver.cpp` reproduces the NaN on the bare DSP every time); the real host path is shielded at every timescale tried in that repro (`si.smoo`'s slew between the host's 0-1 control and the zone absorbs the jump before the filter sees an exact zero), so this has not been observed live — but the bare-DSP repro shows the hazard is real and only accidentally unobserved so far. Not fixed here: `ParamMap`'s mapping between APVTS and Faust is Tier 2 (COLLABORATION.md §3), and the actual fix is a range decision (a host-side floor, a generator-side rejection, or a prompt rule forbidding `min = 0` on resonance-like controls), not a bug with one obvious patch | medium | open | S1 Backend | `host/Source/ParamMap.h:130`, `bench/repro/pf074/sweep_driver.cpp`, `/usr/share/faust/filters.lib:2185-2193` | 2026-10-18 | — |
 | PF-086 | **`ubuntu-latest` rolled 24.04 -> 26.04 and `pf_cpu_shim` stopped controlling the JIT's ISA, so PF-036's protection is no longer in force in CI.** The shim still loads (its marker symbol resolves) but the CPU name no longer reaches codegen: on 26.04 both arms of `JitTargetTest` emit byte-identical census numbers (tremolo `evex=1 kmask=2 vex=54` under **both** `x86-64` and `znver4`), which is exactly the signature `host/tools/pf_cpu_shim.cpp`'s own docstring predicts -- "a shim that stopped working would make them identical." Not a repo regression: the green run `6c3adf3` (2026-10-21, image `ubuntu24/20261012.334`, `libfaust2t64 amd64 2.70.3+ds`) and the red run `85ca7b5` (2026-10-29, image `ubuntu26/20261025.179`, `libfaust2t64 amd64v3 2.81.10+ds`) have no repo change between them that touches the JIT, the shim, CMake or the workflow. Reproduced green on the dev box (faust 2.88.0, LLVM 23.1.3, `JitTargetTest` built standalone: `x86-64` evex=0/vex=0 vs `znver4` evex=1/vex=63), so the mechanism is sound and LLVM's `@LLVM_23.1` symbol-version bump is not the cause -- 26.04's `amd64v3` (x86-64-v3, AVX2 baseline) libfaust is the material difference. **Mitigated by pinning `runs-on: ubuntu-24.04`, not fixed.** Open question: does the AVX-512-masked EPYC 9V74 runner class that caused PF-036 still exist, i.e. is the shim still needed at all? | high | open | S4 Testing | `.github/workflows/test.yml:85`, `host/tools/pf_cpu_shim.cpp`, `host/tests/JitTargetTest.cpp` | 2026-10-29 | — |
 | PF-087 | **The groq 125-cell efficacy grid is measured at n=1; the n>=3 aggregated-per-cell number PF-031's own reporting rule requires has never been produced.** Filed 2026-11-02 to give this work an ID of its own. It had been tracked for months as "PF-031" in `STATUS.md`'s Next-three #1 and in an "Assumed, never checked" claim — but PF-031 is *"the 25-prompt benchmark's noise floor is unmeasured"*, which is `fixed`: it was answered 2026-07-30 (two back-to-back 25-prompt runs, 4pp rate spread, exactly one prompt failing twice with the same class) and its *output* was the reporting rule — a delta is only evidenced when the same prompt fails across repeated runs with the same class. Applying that rule to the 125-cell grid is the work; it is not the defect PF-031 records. The mis-citation survived because `tests/test_control_wiring.py`'s `TestIdReferencesResolve` checks that an ID *resolves*, not that it resolves to the right thing — PF-031 exists, so the reference was always green. State of the evidence on disk: `bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` holds **38 records across 8 distinct effects, rep 1 only**, and carries no `rep` field at all (it predates ADR-042's repetition schema) — so it is ~30% of one repetition of a three-repetition grid. Blocked on quota, not on code: ADR-039 records groq's free tier at 200,000 tokens/day (~57 generations), and groq's ~8k-TPM limit paces the grid to roughly one cell per 90s, making a full n>=3 run a multi-day spend that needs explicit authorization | medium | open | S1 Backend | `bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` + its `.PROVENANCE.md`, `bench/run_efficacy_study.py`, `docs/BUGS.md` PF-031 (the closed noise-floor defect this was conflated with) | 2026-11-02 | — |
+| PF-089 | **Two plugin instances compiling at the same time crash the process, which in a DAW is the host.** `compileMutex` is a member, so it serialises one instance; libfaust keeps its compiler state in globals shared by all of them. Found while diagnosing PF-090. Reopening a project with two instances is the ordinary way to hit it. Fixed by turning on libfaust's own process-wide lock (`startMTDSPFactories`) | high | fixed | S1 Backend | `host/Source/FaustEngine.cpp` `runCompile` | 2026-12-21 | pending commit |
+| PF-090 | **Every generator, UI-face and Soundfetch run closed one file descriptor twice, sometimes closing a file another thread had just opened.** The bug is in `juce::ChildProcess`. It is the likely cause of `EditorSessionTest` failing intermittently with `input in flex scanner failed` on a patch that compiles. Fixed by `host/Source/Subprocess.h`; JUCE's own startup use remains | medium | fixed | S1 Backend | `host/Source/Subprocess.h` | 2026-12-21 | pending commit |
+| PF-091 | `OfflineRenderTest` and `ValidationGateTest` could render before the engine marked the patch ready, so the first block never reached the DSP. Failed CI three times on correct code | medium | fixed | S4 Testing | `host/tests/AwaitDspReady.h` | 2026-12-21 | pending commit |
 | PF-082 | **A VST3 host destroying and recreating the plug-in editor (tab-away/tab-back, not a project reload) loses the generated grid and face.** Reported live from a REAPER session. `JUCE/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp:1832-1848,2084-2091` (`removed()`) really does delete `PluginForgeEditor`; `:1781-1792,2266-2277` (`attached()`) really does construct a fresh one. The only code that has ever built `ParamGridPanel`'s controls or attached a generated face is the compile-success callback (`PluginEditor.cpp`'s `processor.onFaustCompileSuccess`, wired from `PluginProcessor.cpp:690-691`), and a bare re-construction is not a compile — `refreshParamKnobs` had exactly one caller in the whole repo before this fix. `currentUiIr`/`currentFaustSource`/the published params all survive in the processor untouched; the editor simply never asked for them, so a fresh one came up with an empty grid, no face, the literal title `"PluginForge"`, and a window shrunk by `updateWindowSizeForParams()` to its empty-grid height — which reads as "the GUI disappeared." `CodeEditorPanel`/`PromptPanel` already re-seed themselves from the processor in their own constructors for the identical reason (`PromptPanel.h:119-124` names the hazard by name); `ParamGridPanel` never got the same treatment. **Fixed:** `PluginProcessor` now keeps a zone-stripped replay snapshot (`lastPublishedParamsSnapshot`/`lastPublishedParamsForReplay()`), and `PluginForgeEditor`'s constructor replays it through a new shared `rebuildGridAndFace()` helper (also used by the compile-success callback) when non-empty. `EditorSessionTest` scenario 58 is the red-then-green proof: 4 checks fail without the constructor replay (grid count, face active, title, accent) and pass with it, with zero regressions across the other 57 scenarios (502 checks total). Filed separately, not folded in: (1) `~PluginForgeEditor` never clears `processor.onFaustCompileSuccess`/`onFaustCompileFailure`/`onUiStyleChanged`, so a compile completing while the window is closed is silently dropped; (2) two simultaneously-open editors overwrite each other's single-slot compile callbacks; (3) `ArchetypeLayout::Result::visuals` (ADR-041 step 1) has no consumer, so a `texture-field` face has a permanently blank display region, independent of this bug | high | fixed | S3 Plugin UX | `PluginEditor.cpp` (`rebuildGridAndFace`, constructor), `PluginEditor.h`, `PluginProcessor.h:333-342,480+`, `PluginProcessor.cpp` (compile-success critical section) | 2026-10-09 | 2026-10-09 |
 
 ---
@@ -3113,3 +3116,51 @@ verified against. Two things this does not do:
 
 **Do not bump `runs-on` back to `ubuntu-latest` to turn a red pipeline green.** That is the
 move this entry exists to prevent.
+
+---
+
+### PF-089 — concurrent compiles in two plugin instances crash the process. *(fixed 2026-12-21)*
+
+**Mechanism.** `/usr/include/faust/dsp/llvm-dsp.h` says the factory API is not thread safe
+unless `startMTDSPFactories()` has been called. Nothing called it. `FaustEngine` relied on
+`compileMutex`, but that is one mutex per engine, and each plugin instance has its own
+engine and its own compile worker.
+
+**Evidence.** Two threads calling `createDSPFactoryFromString` with no shared lock crashed in
+5 of 5 runs. Through the real `PluginForgeProcessor`, four instances loading patches together
+(the new `StatePersistenceTest` block) aborted in 3 of 3 runs before the fix and passed 3 of
+3 after it.
+
+**Why libfaust's lock and not a static mutex of ours.** The Fx and Synth plugins are separate
+binaries that load the same `libfaust.so`. A static in our code exists once per binary and
+would not exclude the other plugin. libfaust's lock exists once per process and also covers
+instance creation and both deletions, which happen outside `compileMutex` in `~FaustEngine`.
+
+**Not covered.** No DAW was used. Another vendor's plugin that uses the same `libfaust.so` is
+covered only for calls made after the lock is on.
+
+### PF-090 — a subprocess pipe was closed twice. *(fixed 2026-12-21)*
+
+**Mechanism.** `juce::ChildProcess` reads through a `FILE*` made from the pipe descriptor, then
+its destructor calls `fclose` on the `FILE*` and `close` on the same descriptor
+(JUCE 7.0.9 `juce_SharedCode_posix.h:1157-1164`, still so on JUCE `master`). If another thread
+opens a file between the two calls it gets the same number, and the second call closes it.
+
+**Evidence.** An instrumented `EditorSessionTest` run logged 30 double closes, 5 of which closed
+a descriptor another thread was using. The two regression checks count them: 11 in
+`SoundfetchClientTest` and 3 on the worker thread of `PromptPanelThreadingTest` before the fix,
+none after.
+
+**Not proven.** The stolen descriptors seen were pipes. A libfaust source file being closed
+this way was not caught directly, so the link to `input in flex scanner failed` is an
+inference from the mechanism and the timing.
+
+**Residual.** JUCE runs `juce::ChildProcess` itself on Linux to read the desktop's dark-mode
+and scale settings, on the main thread when the display is set up. That needs a JUCE patch.
+
+### PF-091 — two tests rendered before the patch was ready. *(fixed 2026-12-21)*
+
+`onFaustCompileSuccess` fires at step 5 of the swap and `ready` is set at step 6. In between,
+`processBlock` passes its input through by design. One dry block of the test signal in 200 gives
+rms 0.018693, exactly the value in both red `OfflineRenderTest` runs. `ValidationGateTest` feeds silence and
+probes a single block, so it read rms 0 instead (CI run 50747731946). Both now wait for `ready`.

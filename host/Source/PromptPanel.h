@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "GenerationProfiles.generated.h"
+#include "Subprocess.h"
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -549,16 +550,13 @@ private:
     juce::var               pendingUiFaceBody;         // guarded by jobMutex
 
     // The subprocess currently in flight. Registered by runGeneration for exactly
-    // as long as the ChildProcess lives on the worker's stack, so submit and
+    // as long as the Subprocess lives on the worker's stack, so submit and
     // teardown can KILL it instead of waiting out its 180s cap.
     //
-    // SUBTLE: kill() across threads is safe here, and that is a property of the
-    // implementation, not an assumption — juce_SharedCode_posix.h:1217
-    // killProcess() is `::kill(childPID, SIGKILL)`, const and noexcept, reading
-    // only a pid fixed at start(). It never touches the stream state that
-    // waitForProcessToFinish is concurrently polling.
+    // kill() is safe from another thread: Subprocess guards the pid with its own
+    // lock and never touches the output stream.
     std::mutex          childMutex;
-    juce::ChildProcess* activeChild = nullptr;
+    Subprocess* activeChild = nullptr;
 
     // Bumped on every submit and on teardown. A run whose stamp no longer matches
     // is superseded and publishes nothing — that is what stops a stale patch

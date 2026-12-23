@@ -381,11 +381,10 @@ private:
     juce::AudioBuffer<float> scratch;
 
     // SUBTLE: compileMutex is held only on the compile thread, never on the audio thread.
-    // createDSPFactoryFromString is not thread-safe per faust/dsp/llvm-dsp.h —
-    // this mutex prevents two concurrent compile() calls from racing inside libfaust.
-    // The single worker already serialises compiles, so it is now uncontended;
-    // it is kept because ParamPool::remap's single-writer argument is written in
-    // terms of it, and because it fails safe if a second worker is ever added.
+    // It orders one instance's swap against its own prepare(), and ParamPool::remap's
+    // single-writer argument is written in terms of it. It does NOT protect
+    // libfaust, which is shared by every instance in the process — runCompile()
+    // turns on libfaust's own lock for that.
     std::mutex compileMutex;
 
     // ── Compile worker ──────────────────────────────────────────────────────
