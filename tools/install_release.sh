@@ -14,8 +14,18 @@ set -euo pipefail
 # config.json is a non-secret preferences file (ADR-032 §4). Credentials stay in
 # .env, which this script only ever seeds from the example — it never writes a key.
 
-command -v python3 >/dev/null 2>&1 || {
-  printf 'error: python3 is required (it runs the generation backend).\n' >&2
+# 3.11 for tomllib. Checked before anything is copied: with an older one the install
+# would look fine and every generation would fail.
+python=""
+for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+  if "$candidate" -c 'import tomllib' >/dev/null 2>&1; then
+    python="$candidate"
+    break
+  fi
+done
+[[ -n "$python" ]] || {
+  printf 'error: Python 3.11 or newer is required (it runs the generation backend). Found: %s\n' \
+         "$(python3 --version 2>/dev/null || printf 'none')" >&2
   exit 1
 }
 
@@ -41,8 +51,8 @@ generate_script="$data_dir/llm/generate.py"
 # not on whatever python3 (if any) a launcher-started DAW inherits.
 venv_dir="$data_dir/venv"
 python_bin=""
-if python3 -m venv --help >/dev/null 2>&1; then
-  python3 -m venv "$venv_dir"
+if "$python" -m venv --help >/dev/null 2>&1; then
+  "$python" -m venv "$venv_dir"
   if "$venv_dir/bin/python3" -m pip install --quiet -r "$data_dir/requirements.txt"; then
     python_bin="$venv_dir/bin/python3"
     printf 'Created a Python venv with the generation dependencies at %s\n' "$venv_dir"
@@ -53,9 +63,9 @@ if python3 -m venv --help >/dev/null 2>&1; then
            "$venv_dir/bin/python3" "$data_dir/requirements.txt"
   fi
 else
-  python_bin="$(command -v python3)"
-  printf 'WARNING: "python3 -m venv" is unavailable; recording the system python3 (%s).\n' "$python_bin"
-  printf '         Install its deps yourself:  python3 -m pip install -r %q\n' "$data_dir/requirements.txt"
+  python_bin="$(command -v "$python")"
+  printf 'WARNING: "python3 -m venv" is unavailable; recording the system Python (%s).\n' "$python_bin"
+  printf '         Install its deps yourself:  %q -m pip install -r %q\n' "$python_bin" "$data_dir/requirements.txt"
 fi
 
 # ── Credentials file ─────────────────────────────────────────────────────────
@@ -73,7 +83,7 @@ fi
 # Merge into any existing file: never clobber active_provider / active_model /
 # soundfetch_interpreter_path that the in-plugin picker may already have written.
 config_file="$config_dir/config.json"
-CFG_FILE="$config_file" GEN_SCRIPT="$generate_script" PY_BIN="$python_bin" python3 - <<'PY'
+CFG_FILE="$config_file" GEN_SCRIPT="$generate_script" PY_BIN="$python_bin" "$python" - <<'PY'
 import json, os, pathlib
 
 path = pathlib.Path(os.environ["CFG_FILE"])

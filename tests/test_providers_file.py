@@ -61,6 +61,10 @@ def test_an_unmeasured_limit_falls_back_to_the_smallest(tmp_path, monkeypatch):
     ({"base_url": '"http://api.example.invalid/v1"'}, "base_url"),
     ({"base_url": '"http://localhost.example.invalid/v1"'}, "base_url"),
     ({"prompt_use": '"local"'}, "not on this machine"),
+    ({"default_model": '""'}, "default_model is empty"),
+    ({"env_var": None}, "needs env_var"),
+    ({"kind": '"anthropic"'}, "is paid"),
+    ({"request_token_budget_env": "3"}, "must be str"),
 ])
 def test_a_table_it_cannot_trust_is_refused(tmp_path, changes, why):
     with pytest.raises(providers.ProviderFileError, match=why):
@@ -82,3 +86,14 @@ def test_a_context_override_comes_from_the_environment(monkeypatch):
 
 def test_only_ollama_claims_prompts_stay_on_the_machine():
     assert [n for n, s in providers.PROVIDERS.items() if s.prompt_use == "local"] == ["ollama"]
+
+
+def test_the_shipped_file_says_what_each_vendor_does_with_prompts():
+    """The privacy rule reads this, so a change here should be deliberate."""
+    assert {name: spec.prompt_use for name, spec in providers.PROVIDERS.items()} == {
+        "gemini": "may_train", "groq": "unknown", "openrouter": "unknown",
+        "ollama": "local", "anthropic": "unknown"}
+
+
+def test_a_spec_built_in_code_is_paid_unless_it_says_otherwise():
+    assert providers.ProviderSpec(name="x", kind="gemini", default_model="m").free is False

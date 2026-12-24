@@ -457,6 +457,8 @@ def _spec_from(name: str, table: dict) -> ProviderSpec:
     for key in ("kind", "default_model", "free", "prompt_use"):
         if key not in table:
             fail(f"is missing {key}")
+    if not table["default_model"]:
+        fail("default_model is empty")
     if table["kind"] not in _KINDS:
         fail(f"kind must be one of {_KINDS}")
     if table["prompt_use"] not in _PROMPT_USES:
@@ -470,6 +472,10 @@ def _spec_from(name: str, table: dict) -> ProviderSpec:
             fail("needs a base_url that is https, or http on this machine")
     if table["prompt_use"] == "local" and host not in _LOCAL_HOSTS:
         fail("prompt_use is 'local' but its base_url is not on this machine")
+    if table["kind"] == "anthropic" and table["free"]:
+        fail("says it is free, but the Anthropic API is paid")
+    if table["prompt_use"] != "local" and not table.get("env_var"):
+        fail("needs env_var, the name of its API key (only a local provider has none)")
     for key in ("min_max_tokens", "request_token_budget"):
         if key in table and table[key] <= 0:
             fail(f"{key} must be above 0")

@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -92,6 +93,7 @@ def test_package_contains_both_products_runtime_and_legal_files(tmp_path):
     assert any(name.endswith("standalone/PluginForge Host") for name in names)
     assert any(name.endswith("standalone/PluginForge Synth") for name in names)
     assert any(name.endswith("runtime/llm/generate.py") for name in names)
+    assert any(name.endswith("runtime/llm/providers.toml") for name in names)
     assert any(name.endswith("LICENSE") for name in names)
     assert any(name.endswith("install.sh") for name in names)
 
@@ -120,6 +122,36 @@ def test_installer_uses_user_selected_destinations(tmp_path):
     assert (tmp_path / "bin/pluginforge-host").is_file()
     assert (tmp_path / "bin/pluginforge-synth").is_file()
     assert (tmp_path / "data/pluginforge/llm/generate.py").is_file()
+
+
+def _python_shims(tmp_path: Path, **versions: str) -> str:
+    """A PATH where each named interpreter reports an old Python, or is the real one."""
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    for name in ("python3", "python3.14", "python3.13", "python3.12", "python3.11"):
+        body = (f'exec "{sys.executable}" "$@"' if versions.get(name) == "real" else
+                'if [ "$1" = --version ]; then echo "Python 3.10.12"; else exit 1; fi')
+        (shims / name).write_text(f"#!/bin/sh\n{body}\n")
+        (shims / name).chmod(0o755)
+    return f"{shims}{os.pathsep}{os.environ['PATH']}"
+
+
+def test_installer_refuses_an_old_python_before_copying_anything(tmp_path):
+    package = _fake_package(tmp_path)
+    env = {**_install_env(tmp_path), "PATH": _python_shims(tmp_path)}
+    result = subprocess.run(["bash", str(package / "install.sh")], env=env, text=True,
+                            capture_output=True)
+    assert result.returncode == 1
+    assert "3.11 or newer" in result.stderr and "3.10.12" in result.stderr
+    assert not (tmp_path / "vst3").exists() and not (tmp_path / "data").exists()
+
+
+def test_installer_uses_a_newer_python_when_the_default_is_old(tmp_path):
+    package = _fake_package(tmp_path)
+    env = {**_install_env(tmp_path), "PATH": _python_shims(tmp_path, **{"python3.12": "real"})}
+    subprocess.run(["bash", str(package / "install.sh")], env=env, check=True, capture_output=True)
+    subprocess.run([str(tmp_path / "data/pluginforge/venv/bin/python3"), "-c", "import tomllib"],
+                   check=True)
 
 
 def test_installer_writes_a_config_the_plugin_can_read(tmp_path):
