@@ -62,15 +62,15 @@ static juce::String statusForReason(const juce::String& reason, double retryAfte
     if (reason == "timeout")
         return "Timed out before a valid patch — try a simpler prompt.";
     if (reason == "invalid_faust")
-        return "The model's Faust did not compile after 3 attempts (see errors below).";
+        return "The model's Faust did not compile after 3 attempts (details above).";
     // Deliberately NOT folded into invalid_faust: a truncated program never
     // reached the compiler, the model did nothing wrong, and the useful advice is
     // "ask for something simpler" rather than "the generator produced bad Faust".
     if (reason == "truncated")
         return "The plugin was too large to finish — try asking for something simpler.";
     if (reason == "no_credentials")
-        return "No API key for the selected provider (see errors below).";
-    return "LLM error (see errors below).";
+        return "No API key for the selected provider (details above).";
+    return "LLM error (details above).";
 }
 
 // ── generate.py resolution (PF-065) ─────────────────────────────────────────
@@ -435,33 +435,6 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     addChildComponent(progressLabel);
     progressLabel.setJustificationType(juce::Justification::centredLeft);
     progressLabel.setColour(juce::Label::textColourId, Theme::progress);
-
-    // Error region: read-only (juce_TextEditor.h:130), multi-line + word-wrapped
-    // (:78), with scrollbars (:156) and no caret (:140). Starts hidden; shown by
-    // setError() and kept populated across a later successful compile.
-    addChildComponent(errorBox);
-    errorBox.setMultiLine(true, true);
-    errorBox.setReadOnly(true);
-    errorBox.setScrollbarsShown(true);
-    errorBox.setCaretVisible(false);
-    errorBox.setColour(juce::TextEditor::backgroundColourId, Theme::surface);
-    errorBox.setColour(juce::TextEditor::textColourId,       Theme::danger);
-
-    // No resolveThemeFont() call here -- this panel isn't attached under
-    // PluginForgeEditor yet (constructed from its member-initialiser list),
-    // so getLookAndFeel() would walk off the top of the tree and resolve
-    // against the process-default LookAndFeel: guaranteed wrong, and (worse)
-    // that default's fallback substitution for an unrecognised name has been
-    // observed to hand back a Typeface with an empty name in this
-    // environment, which trips juce_Font.cpp:229's jassert on construction.
-    // errorBox keeps whatever plain default TextEditor font already gives it
-    // until parentHierarchyChanged() below runs the real resolution, once
-    // this panel is actually attached.
-}
-
-void PromptPanel::applyFonts()
-{
-    errorBox.setFont(resolveThemeFont(errorBox, Theme::Type::mono()));
 }
 
 // ── ADR-032 v1 items 2 & 7 ──────────────────────────────────────────────────
@@ -618,11 +591,6 @@ juce::String PromptPanel::runtimeTooltip() const
     return "generation runtime: " + where + "\n" + generateScript.getFullPathName() + tail;
 }
 
-void PromptPanel::parentHierarchyChanged()
-{
-    applyFonts();
-}
-
 PromptPanel::~PromptPanel()
 {
     // ORDER MATTERS. Join the generate worker FIRST (PF-006): it holds a raw
@@ -704,9 +672,8 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
 
     pushHistory(text);
 
-    // PF-021: clear the previous run's error BEFORE starting this one. setError()
-    // deliberately retains text across a later success so the user can scroll
-    // back, but nothing ever cleared it on submit — so a prior failure sat on
+    // PF-021: clear the previous run's error BEFORE starting this one. A good compile
+    // clears it too. Before that, nothing ever cleared it on submit — so a prior failure sat on
     // screen through the next generation, including a successful one, and read as
     // the current result. The human reported exactly this on 2026-07-24.
     clearError();
@@ -1573,24 +1540,14 @@ void PromptPanel::setStatus(const juce::String& text)
 
 void PromptPanel::setError(const juce::String& fullText)
 {
-    // Kept verbatim (no truncation) and retained across a later COMPILE success so
-    // the user can still scroll back through the last failure. It is cleared on
-    // the next SUBMIT — see clearError() and PF-021 for why that distinction is
-    // the whole bug.
-    errorBox.setText(fullText, juce::dontSendNotification);
-    errorBox.setVisible(true);
-    errorBox.moveCaretToTop(false);   // show the first line, not the tail
-    notifyIfHeightChanged();
+    errorText = fullText;
+    if (onErrorChanged)
+        onErrorChanged();
 }
 
 void PromptPanel::clearError()
 {
-    // PF-021. Retaining an error across a later success is a deliberate feature
-    // (the user may still want to read it); retaining it across a NEW RUN is the
-    // defect, because the stale text then reads as this run's result.
-    errorBox.setText({}, juce::dontSendNotification);
-    errorBox.setVisible(false);
-    notifyIfHeightChanged();
+    setError({});
 }
 
 void PromptPanel::setRefineModesAvailable(bool available)
@@ -1771,7 +1728,6 @@ int PromptPanel::collapsedHeight() const
 int PromptPanel::preferredHeight() const
 {
     return collapsedHeight() - Metrics::inputMinH + inputHeight()
-           + (errorBox.isVisible() ? Metrics::errorH + Metrics::gap : 0)
            + (optionsOpen ? Metrics::optionsH + Metrics::gap : 0);
 }
 
@@ -1818,8 +1774,8 @@ void PromptPanel::updateOptionsLabel()
 
 void PromptPanel::resized()
 {
-    // Carved from the bottom, so a bar squeezed by a tiny window loses the error
-    // and the options before it loses Generate.
+    // Carved from the bottom, so a bar squeezed by a tiny window loses the options
+    // before it loses Generate.
     const int gap = Metrics::gap;
     auto area = getLocalBounds().reduced(Metrics::padX, 0);
     area.removeFromBottom(gap);
@@ -1855,12 +1811,6 @@ void PromptPanel::resized()
         modelField.setBounds(opts);
     }
 
-    if (errorBox.isVisible())
-    {
-        area.removeFromBottom(gap);
-        errorBox.setBounds(area.removeFromBottom(Metrics::errorH));
-    }
-
     updateOptionsLabel();
 }
 
@@ -1871,7 +1821,7 @@ std::vector<std::pair<juce::String, juce::Rectangle<int>>> PromptPanel::partsFor
         { "prompt", &promptInput }, { "options button", &optionsButton }, { "generate", &generateButton },
         { "family", &familySelector }, { "mode", &refineSelector }, { "provider", &providerSelector },
         { "model", &modelField }, { "history", &historyButton }, { "paths", &pathsButton },
-        { "error", &errorBox }, { "status", &statusLabel }, { "progress", &progressLabel } };
+        { "status", &statusLabel }, { "progress", &progressLabel } };
     for (const auto& [name, c] : parts)
         if (c->isVisible()) out.push_back({ name, c->getBounds() });
     return out;

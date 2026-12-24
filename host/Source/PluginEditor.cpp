@@ -112,13 +112,15 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // exactly the patches it exists to serve.
     addChildComponent(sampleBrowserPanel);
 
-    // The read-only Faust view (ux_roadmap Phase 3a). Still an invisible child
-    // with no layout space UNTIL the user asks for it: this is a no-code tool and
-    // must not open on a wall of DSL. The band it takes when shown (Chrome::codeH)
-    // has been reserved in resized() and updateWindowSizeForParams() since the
-    // Task-0 split — the plumbing was finished long before the panel was.
-    addChildComponent(codeEditorPanel);
     addChildComponent(recommendationPanel);
+
+    // Last, so it covers the bands above. Hidden until something fails or the user
+    // asks: this is a no-code tool and must not open on a wall of DSL.
+    addChildComponent(codeEditorPanel);
+    codeEditorPanel.onClose = [this] { setCodeViewVisible(false); };
+    closeSheetOnEscape(promptPanel);
+    closeSheetOnEscape(sampleBrowserPanel);
+    promptPanel.onErrorChanged = [this] { showCurrentError(); };
 
     promptPanel.onRecommendationReady = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
         (const juce::var& plan, const juce::String& provider, const juce::String& model)
@@ -272,22 +274,12 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         juce::MessageManager::callAsync([safeThis, error, attemptedSource]
         {
             if (safeThis == nullptr) return;
-            safeThis->promptPanel.setStatus(
-                "Faust compile error: " + error.substring(0, 200));
-            // Full, untruncated stderr (C6) -- PromptPanel.h's setError() has
-            // documented "the shell can route Faust-compiler stderr here
-            // instead of truncating into the status label" since before this
-            // call existed; this is what actually wires it.
+            safeThis->promptPanel.setStatus("The new patch didn't compile.");
+            // What was ATTEMPTED, not the source of record: PF-022 keeps
+            // currentSource() at the last patch that compiled, and the marked line
+            // would point into unrelated code.
+            safeThis->codeEditorPanel.showFailedSource(attemptedSource, parseFaustErrorLine(error));
             safeThis->promptPanel.setError(error);
-            // Show what was actually ATTEMPTED, not the source of record --
-            // PF-022 means currentSource() still holds the last SUCCESSFUL
-            // compile, so without this the code view would keep showing old,
-            // unrelated code while highlightErrorLine() pointed at an
-            // arbitrary line inside it. attemptedSource is the same string
-            // FaustEngine just failed to compile, threaded through
-            // onFaustCompileFailure's second parameter for exactly this.
-            safeThis->codeEditorPanel.showSource(attemptedSource);
-            safeThis->codeEditorPanel.highlightErrorLine(parseFaustErrorLine(error));
         });
     };
 
@@ -399,6 +391,7 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             // just went live. Pushed unconditionally, even while the view is
             // hidden, so revealing it is instant and never shows a stale patch.
             safeThis->codeEditorPanel.showSource(safeThis->processor.currentSource());
+            safeThis->promptPanel.clearError();
             // Same "source of record already committed" reasoning as showSource()
             // above: a patch just went live, so Add/Redo now have something to
             // add to or redo from. The panel's OWN constructor already seeds this
@@ -528,14 +521,46 @@ void PluginForgeEditor::applyControlStyle(const juce::String& styleName)
 
 void PluginForgeEditor::setCodeViewVisible(bool shouldBeVisible)
 {
-    if (codeEditorPanel.isVisible() == shouldBeVisible)
-        return;
-
+    openedByError = false;
     if (shouldBeVisible)
-        codeEditorPanel.showSource(processor.currentSource());
+        codeEditorPanel.setCodeShown(true);
+    showSheet(shouldBeVisible);
+}
 
+void PluginForgeEditor::showCurrentError()
+{
+    const auto& error = promptPanel.currentError();
+    if (error.isEmpty())
+    {
+        // Back to the live patch. Only a sheet that a failure opened closes by itself.
+        codeEditorPanel.showSource(processor.currentSource());
+        codeEditorPanel.setError({});
+        if (openedByError)
+            showSheet(false);
+        openedByError = false;
+        return;
+    }
+
+    if (! codeEditorPanel.isVisible())
+        openedByError = true;
+    codeEditorPanel.setError(error);
+    showSheet(true);
+}
+
+void PluginForgeEditor::closeSheetOnEscape(juce::Component& root)
+{
+    for (auto* child : root.getChildren())
+        if (auto* box = dynamic_cast<juce::TextEditor*>(child))
+            box->onEscapeKey = [this] { keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)); };
+}
+
+void PluginForgeEditor::showSheet(bool shouldBeVisible)
+{
+    if (! shouldBeVisible)
+        codeEditorPanel.setCodeShown(false);   // the next failure may have no code to show
+    codeEditorPanel.setVisible(shouldBeVisible);
     codeToggle.setToggleState(shouldBeVisible, juce::dontSendNotification);
-    showBand(codeEditorPanel, chrome.codeH, shouldBeVisible);
+    resized();
 }
 
 void PluginForgeEditor::setSamplesVisible(bool shouldBeVisible)
@@ -596,7 +621,6 @@ int PluginForgeEditor::windowHeightForContent() const
                                      + promptPanel.collapsedHeight());
     const int winH  = baseH
                       + c.band(c.recommendationH, recommendationPanel.isVisible())
-                      + c.band(c.codeH,           codeEditorPanel.isVisible())
                       + c.band(c.samplesH,        sampleBrowserPanel.isVisible())
                       + c.band(c.keyboardH,       processor.isInstrumentForTest());
     return juce::jmin(winH, tallestWindow());
@@ -899,9 +923,16 @@ bool PluginForgeEditor::keyPressed(const juce::KeyPress& key)
     // getParentComponent() on a false return, juce_ComponentPeer.cpp:185-189,
     // the same walk C4's comment cites for keyStateChanged -- reaches this
     // override without this editor needing to compete with typing.
+    // Escape is different: a TextEditor keeps it (juce_TextEditor.cpp:2166), so each
+    // text box passes it on through closeSheetOnEscape().
     if (key == juce::KeyPress('c', juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier, 0))
     {
         setCodeViewVisible(! codeEditorPanel.isVisible());
+        return true;
+    }
+    if (key == juce::KeyPress::escapeKey && codeEditorPanel.isVisible())
+    {
+        setCodeViewVisible(false);
         return true;
     }
     return false;
@@ -993,6 +1024,8 @@ void PluginForgeEditor::resized()
     promptPanel.setBounds(area.removeFromBottom(promptPanel.preferredHeight()));
     meterBounds = promptPanel.meterSlot() + promptPanel.getPosition();
 
+    const auto aboveTheBar = area;
+
     // The knobs' inset, and what separates the lowest band from the prompt bar.
     area = area.reduced(c.padX, c.padY);
 
@@ -1009,10 +1042,18 @@ void PluginForgeEditor::resized()
     keyboardPanel.setVisible(processor.isInstrumentForTest());
     placeBand(keyboardPanel,       c.keyboardH);
     placeBand(sampleBrowserPanel,  c.samplesH);
-    placeBand(codeEditorPanel,     c.codeH);
     placeBand(recommendationPanel, c.recommendationH);
 
     paramGridPanel.setBounds(area);
+
+    // Over the knobs, so opening it moves nothing. The plan, the samples and the
+    // keyboard stay in reach, unless the window is too short to show both.
+    if (codeEditorPanel.isVisible())
+    {
+        const bool bands = keyboardPanel.isVisible() || sampleBrowserPanel.isVisible() || recommendationPanel.isVisible();
+        const auto knobs = aboveTheBar.withBottom(bands ? area.getBottom() : aboveTheBar.getBottom());
+        codeEditorPanel.placeIn(knobs.getHeight() >= CodeEditorPanel::kMinH ? knobs : aboveTheBar);
+    }
 }
 
 std::vector<std::pair<juce::String, juce::Rectangle<int>>> PluginForgeEditor::bandsForTest() const
@@ -1028,7 +1069,6 @@ std::vector<std::pair<juce::String, juce::Rectangle<int>>> PluginForgeEditor::ba
     add("code button", codeToggle);
     add("knobs", paramGridPanel);
     add("plan", recommendationPanel);
-    add("code", codeEditorPanel);
     add("samples", sampleBrowserPanel);
     add("keyboard", keyboardPanel);
     for (const auto& [name, r] : promptPanel.partsForTest())
