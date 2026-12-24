@@ -1,0 +1,9 @@
+title = "`currentFaustSource`/`currentPrompt` committed before compile success — a failed generate poisons the source-of-record and any later save/restore"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginProcessor.cpp:148,180-181`"
+found = 2026-07-24
+closed = 2026-07-25
+closed_by = ["4a84c1c"]
+detail = ["PF-022.md"]

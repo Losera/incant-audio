@@ -1,0 +1,8 @@
+title = "`run_efficacy_study.py` takes no PF-025 lock — it can run concurrently with `run_benchmark.py` and share one free-tier rate limit"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`bench/run_efficacy_study.py:299-322`"
+found = 2026-07-28
+closed = 2026-07-29
+closed_by = ["e867483"]

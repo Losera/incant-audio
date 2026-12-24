@@ -1,0 +1,7 @@
+title = "Generated envelopes convert ms→samples for `en.*`, whose time arguments are in **seconds** — a 1000 ms release becomes 48000 s, so the patch holds sustain forever as DC"
+severity = "medium"
+status = "open"
+lane = "S2 Prompting UX"
+where = "`bench/results/results.json` (sawtooth+ADSR record)"
+found = 2026-07-31
+detail = ["PF-045.md"]

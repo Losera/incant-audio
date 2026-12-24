@@ -1,0 +1,9 @@
+title = "`check_rt_safety.py` scopes only 2 functions; `pushToFaust` (now RT) uncovered"
+severity = "medium"
+status = "fixed"
+lane = "S1 Backend"
+where = "`.claude/hooks/check_rt_safety.py:57,65`"
+found = 2026-07-23
+closed = 2026-07-26
+closed_by = ["fed704e"]
+detail = ["PF-015.md"]

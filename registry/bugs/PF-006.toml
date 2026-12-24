@@ -1,0 +1,9 @@
+title = "Shutdown UAF on the editor's detached *generate* thread (raw `&proc`)"
+severity = "high"
+status = "fixed"
+lane = "S2 Prompting UX"
+where = "`PromptPanel.cpp:182,231`"
+found = 2026-07-21
+closed = 2026-07-25
+closed_by = ["18e862e"]
+detail = ["PF-006.md"]

@@ -61,6 +61,12 @@ jobs:
         # stdlib and compiler, which this job deliberately does not install. It is
         # run for real in the build-host job below, which already has both.
 
+      - name: Check the project records (ADR-047)
+        if: ${{ !cancelled() }}   # a failing unit test must not hide this, nor this the tests
+        run: |
+          cargo test --locked --manifest-path tools/forge/Cargo.toml
+          cargo run --locked --manifest-path tools/forge/Cargo.toml -- check
+
       - name: Reproduce the repair-loop A/B numbers (bench/repair_ab_repro/verify.py)
         run: |
           pip install -r bench/repair_ab_repro/requirements.txt

@@ -1,0 +1,9 @@
+title = "Editor exposes only 8 of 64 params; toggles render as rotaries"
+severity = "medium"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`ParamGridPanel.cpp:25`"
+found = 2026-07-21
+closed = 2026-07-23
+closed_by = ["2e129cd"]
+detail = ["PF-005.md"]

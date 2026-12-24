@@ -1,0 +1,9 @@
+title = "Benchmark harness has no concurrency guard and overwrites `results.json` unconditionally — two runs destroy each other's evidence and share one rate limit"
+severity = "high"
+status = "fixed"
+lane = "S4 Testing"
+where = "`bench/run_benchmark.py:32-115,296-322`"
+found = 2026-07-27
+closed = 2026-07-27
+closed_by = ["unrecorded"]
+detail = ["PF-025.md"]

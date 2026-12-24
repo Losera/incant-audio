@@ -3944,6 +3944,42 @@ remote sync or retirement of existing workflow machinery needs a new decision.
 
 ---
 
+## ADR-047 — Project facts are typed files, checked by code
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Date** | 2026-12-24 |
+
+**Context**
+`docs/BUGS.md`, this file and `STATUS.md` were used as databases: synced by hand and read by
+regex in at least five tools. They drifted. Ten bugs read `open` after their fixes had landed,
+two used a status no parser knew and vanished from every count, and 13 closed bugs say
+"pending commit" for commits that landed months ago.
+
+**Decision**
+- Each fact is one TOML file under `registry/`. Prose stays prose, in files the record names.
+- `tools/forge`, a small Rust program, checks the records and generates the documents people read.
+  Unknown words, missing fields, dead links and hand edits to a generated file all fail.
+- Python reads the records with `tomllib`, so no hook, skill or test needs a Rust build.
+- CI runs `forge check`. `tools/check.sh` runs it too, and says so when it can't.
+- Rust, Lean and clang 20 may be used for development and CI. The plugin ships none of them.
+
+**Why not**
+- **JSON:** no comments or dates, and awkward to edit by hand.
+- **SQLite:** a diff can't be reviewed, and two branches can't be merged.
+- **Python with schemas:** it would work. Rust makes an unhandled value a compile error in the
+  one program everything else trusts.
+
+**Consequences**
+- Rendering a document needs `cargo`. Reading or editing a record needs only a text editor.
+- Bugs moved first. Decisions, claims and status follow in their own pull requests, and the
+  regex parsers go once every reader uses the records.
+- 37 bugs closed before this have no recorded commit. They are marked `unrecorded`, on a list
+  in the checker that no new bug can join.
+
+---
+
 ## ADR-049 — Generation layer: many providers, two different models, the render oracle picks
 
 | | |

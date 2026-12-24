@@ -1,0 +1,9 @@
+title = "libfaust's JIT emits AVX-512 on CI runners that name the ISA but cannot execute it — SIGILL in `computemydsp`. It **was** the CPU; PF-027 closed that hypothesis wrongly"
+severity = "high"
+status = "fixed"
+lane = "S4 Testing"
+where = "`host/tools/pf_cpu_shim.cpp`, `.github/workflows/test.yml`"
+found = 2026-07-30
+closed = 2026-07-30
+closed_by = ["unrecorded"]
+detail = ["PF-036.md"]

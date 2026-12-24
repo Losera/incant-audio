@@ -25,7 +25,7 @@ of finishing a task.
 
 ⚠️ THIS HOOK DOES NOT STOP YOU DOCUMENTING WORK. Three routes stay fully open:
   - EDIT an existing document. The gate is on creation, never on editing, so
-    STATUS.md, CLAUDE.md, docs/BUGS.md and docs/decisions.md take updates freely.
+    STATUS.md, CLAUDE.md and docs/decisions.md take updates freely.
     Appending an ADR to docs/decisions.md is an edit, not a new file.
   - WRITE A POINT-IN-TIME RECORD under an allowlisted directory (ALLOWED_DIRS) --
     docs/records/, docs/sessions/. That is where a review, an audit or a
@@ -104,6 +104,7 @@ def repo_relative(file_path: str, cwd: str) -> str | None:
 ALLOWED_DIRS = (
     "docs/records/",      # point-in-time: reviews, audits, measurements, snapshots
     "docs/sessions/",     # numbered session records (COLLABORATION.md)
+    "registry/",          # the long stories behind typed records (ADR-047)
     "bench/results/",     # archived benchmark runs and their provenance notes
     "llm/prompts/",       # the generation prompts ARE .txt and are the product
     ".beads/",            # the beads tracker's own JSONL/markdown state (ADR-046)
@@ -125,7 +126,7 @@ GUIDANCE = (
     "1. THIS BELONGS IN A DOCUMENT THAT ALREADY EXISTS. Edit that instead -- the\n"
     "   gate is on creating files, not editing them:\n"
     "       STATUS.md            current state, rewritten each session\n"
-    "       docs/BUGS.md         a defect, as a PF-NNN registry row\n"
+    "       registry/bugs/       a defect, as a PF-NNN record (registry/README.md)\n"
     "       docs/decisions.md    an architectural decision, as a new ADR section\n"
     "       CLAUDE.md            a durable project invariant\n"
     "\n"

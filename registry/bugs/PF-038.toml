@@ -1,0 +1,9 @@
+title = "Knobs appear alphabetically, not in the order the source declares them"
+severity = "low"
+status = "wontfix"
+lane = "S3 Plugin UX"
+where = "`host/Source/FaustEngine.h:117-121`, `host/Source/FaustEngine.cpp` (`ParamCapture`), `host/Source/ParamIdentity.h` (`disambiguate` comment)"
+found = 2026-07-28
+closed = 2026-10-18
+closed_by = ["unrecorded"]
+detail = ["PF-038.md", "PF-037-038-039.md"]

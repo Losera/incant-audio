@@ -1,0 +1,8 @@
+title = "Add-mode refines were limited by groq's rate limit on every provider"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`providers.py:142,152` (was), `generate.py:520`"
+found = 2026-08-13
+closed_by = ["unrecorded"]
+detail = ["PF-060.md"]

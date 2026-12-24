@@ -1,0 +1,7 @@
+title = "On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits"
+severity = "high"
+status = "open"
+lane = "S4 Testing"
+where = "`.github/workflows/test.yml:85`, `host/tools/pf_cpu_shim.cpp`, `host/tests/JitTargetTest.cpp`"
+found = 2026-10-29
+detail = ["PF-086.md"]

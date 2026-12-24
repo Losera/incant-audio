@@ -1,0 +1,7 @@
+title = "The compile gate overstates success: 11 to 14 points fewer patches render safely than compile"
+severity = "high"
+status = "open"
+lane = "S1 Backend"
+where = "`bench/render_oracle.py`, `bench/score_efficacy_render.py`, `docs/records/efficacy-adversarial-review-2026-09-23.md` §B1, `/usr/share/faust/basics.lib:163,1888`, `/usr/share/faust/maths.lib:276`, `bench/results/oracle_20261014_session_kit.json`"
+found = 2026-09-23
+detail = ["PF-079.md"]

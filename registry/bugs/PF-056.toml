@@ -1,0 +1,8 @@
+title = "The configured Freesound API key is rejected (HTTP 403)"
+severity = "medium"
+status = "open"
+lane = "S1 Backend"
+where = "`SoundfetchClient.cpp`"
+found = 2026-08-13
+note = "needs a new key; PF-054/PF-055 fixes make the real 403 message reach the user once this is resolved externally. **2026-09-13 (soundfetch 0.4.0 upgrade):** the second half is now closed by code — `SoundfetchClient::status()` runs a non-network `<provider> status --json` preflight (`api_key.configured`) before a Freesound search, and a 403 that gets through is now named (\"Freesound rejected the configured API key...\") instead of showing the raw message unattributed. The revoked-key half is unchanged and still needs the external replacement. Freesound is also no longer the sample browser's default provider — Openverse (credential-free, `soundfetch/providers/openverse/provider.py:134`) is, so a first run needs no key at all"
+detail = ["PF-056.md"]

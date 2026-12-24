@@ -1,0 +1,9 @@
+title = "Every macro slot had only 100 positions, so a patch default usually could not be represented (800 Hz became 819 Hz)"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginProcessor.cpp` `createParameterLayout`"
+found = 2026-07-30
+closed = 2026-07-30
+closed_by = ["unrecorded"]
+detail = ["PF-040.md"]

@@ -33,26 +33,15 @@ what actually landed in that gap (check `git log --since=<stamped date>`).
 prints under *Broken*/*Assumed* should be treated as provisional until you've looked at
 what changed in the gap — this is COLLABORATION.md §5's own rule, not a new one.
 
-## T2 — Do the defect registries agree?
+## T2 — Do the bug records hold together?
 
-**Command:**
-```
-python3 -c "import sys; sys.path.insert(0,'tools'); import health_report as h; \
-import json; print(json.dumps(h._scan_bugs_registry()['counts'], indent=2))"
-```
-then compare the total against `grep -cE '^\| PF-' docs/BUGS.md` (the real row count).
+**Command:** `cargo run -q --manifest-path tools/forge/Cargo.toml -- check`
 
-**Passes when:** the counts sum to the row count. (They will not if `docs/BUGS.md`'s
-`Conventions` line names a status `tests/test_bugs_registry_integrity.py`'s
-`REGISTRY_STATUSES`/`health_report.py`'s parser doesn't recognize yet — this is exactly
-how PF-011 and PF-076 were silently dropped from every count until 2026-10-20, found by
-this audit's own first run.)
+**Passes when:** it exits 0. It fails on an unknown status, a missing record or commit, a dead
+link, and a `docs/BUGS.md` that doesn't match the records.
 
-**A failing answer means:** a row is using a status word the parser doesn't know, and is
-invisible to every tool that reuses that parser (not just this one — `_scan_bugs_registry`
-is also what `tools/health_report.py --lane product` reports). Check `docs/BUGS.md:29`'s
-own convention line against `tests/test_bugs_registry_integrity.py`'s
-`REGISTRY_STATUSES` first.
+**A failing answer means:** the message names the file and the field. Fix the record, then run
+the same command with `render`.
 
 ## F1 — Is any finished work unmerged?
 

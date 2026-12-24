@@ -1,0 +1,8 @@
+title = "A patch with more than two channels made `FaustEngine::process` read past JUCE's channel array on the audio thread"
+severity = "critical"
+status = "fixed"
+lane = "S1 Backend"
+where = "`FaustEngine.cpp` `process`/`runCompile`"
+found = 2026-07-31
+closed_by = ["6a3f5e7"]
+detail = ["PF-049.md"]

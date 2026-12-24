@@ -1,0 +1,8 @@
+title = "A generated instrument produced NaN/Inf during normal play"
+severity = "medium"
+status = "open"
+lane = "S1 Backend"
+where = "`host/Source/OutputGuard.{h,cpp}`, `host/Source/FaustEngine.cpp`, `bench/repro/pf074/`"
+found = 2026-08-28
+note = "— *(repro captured 2026-10-12, `bench/repro/pf074/`; root cause still OPEN. Corrected 2026-11-02: this cell held a bare date, the only `open` row in the registry to do so, which reads as a closure date. The repro falsified every internal hypothesis it was tested against — notably the obvious `Q=0` divide-by-zero does NOT reproduce through the real host path.)*"
+detail = ["PF-074.md", "PF-072-073-074-075.md"]

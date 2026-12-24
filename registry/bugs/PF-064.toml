@@ -1,0 +1,7 @@
+title = "The efficacy harness passed no generation budget, so a daily-quota `Retry-After` could suspend the process for hours before incremental results reached a recoverable checkpoint"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`bench/run_efficacy_study.py`"
+found = 2026-08-17
+closed_by = ["8c0d724"]

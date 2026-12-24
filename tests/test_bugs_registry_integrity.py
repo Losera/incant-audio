@@ -1,61 +1,13 @@
-"""Self-consistency check for docs/BUGS.md.
+"""A bug's record and its long story must agree on whether it is fixed.
 
-docs/BUGS.md is two documents wearing one file: a registry table near the top (the
-durable, IDed source of truth) and a set of prose "detail sections" further down, many
-of which restate a status in their own header. The file's own preamble (lines ~14-20 at
-the time this test was written) admits the two halves have drifted out of sync TWICE
-before and instructs a reader to "believe neither, read the code at HEAD" when they
-disagree.
+The record is registry/bugs/PF-NNN.toml, shown as a row of the generated docs/BUGS.md.
+The story is a .md file beside it, whose headings often state a status of their own, such
+as "*(open, found 2026-07-28)*". They have disagreed before: PF-029 and PF-031 were fixed
+while their headings said open.
 
-This test is deliberately narrow: it only checks BUGS.md against itself (registry row
-status vs. detail-section header status). It does NOT reach into STATUS.md or any other
-file — a registry-vs-STATUS.md cross-file drift (e.g. PF-041/PF-042, see
-docs/sessions or STATUS.md's "Broken - ranked") is a different, harder-to-automate
-question and is out of scope here on purpose.
-
-Status vocabulary and the bucket mapping
------------------------------------------
-The registry's `Status` column uses four values: open, in-progress, fixed, wontfix
-(docs/BUGS.md "Conventions"). Detail-section headers are much less disciplined: some
-carry no status at all, some use an italic parenthetical at the end of the header line
-("*(fixed 2026-07-28)*", "*(open, found 2026-07-28)*", "*(diagnosed 2026-07-28, not
-fixed)*"), and at least one (PF-012's second detail section) states its status inline
-in the header prose itself ("### PF-012 -- CLOSED 2026-07-30. ...") with no parenthetical
-at all.
-
-Rather than requiring an exact vocabulary match (which would make "in-progress" fight
-every detail section that still says "open" from before a partial fix landed -- see
-PF-032, where the registry is `in-progress` and one detail header says "open, found
-2026-07-28" from before the low-pass half was fixed), this test collapses both sides
-into two buckets:
-
-    resolved   = {fixed, wontfix}
-    unresolved = {open, in-progress}
-
-and asserts the buckets agree. This is a deliberate judgment call: it means a registry
-row that flips from `open` to `in-progress` (or vice versa) without a detail-header
-update will NOT be flagged, only a fixed/unresolved split will. That is the right
-trade-off for this test's job, which is catching "the row says fixed and the prose
-still says open" -- exactly the PF-029/PF-031 case this test was written to catch --
-not litigating open-vs-in-progress terminology drift.
-
-Evidence this test actually catches something (required by CLAUDE.md's "a control
-counts only once it has been seen failing"): run against docs/BUGS.md as of this
-writing, this test fails with two mismatches:
-
-    PF-029: registry=fixed  vs detail-section bucket=unresolved (header said
-            "*(open, found 2026-07-28)*")
-    PF-031: registry=fixed  vs detail-section bucket=unresolved (header said
-            "*(open, found 2026-07-28)*", despite the section's own body later saying
-            "CLOSED 2026-07-30" -- the header was never updated)
-
-PF-032 (registry `in-progress`) has two detail sections, one headed "*(open, found
-2026-07-28)*" and one headed "*(diagnosed 2026-07-28, not fixed)*". Both bucket to
-`unresolved`, which matches `in-progress`'s bucket, so PF-032 does NOT fail under this
-mapping -- consistent with the substance (the registry row itself says the fix is
-half-done), even though the header vocabulary ("open") is stale relative to
-"in-progress". That staleness is a real (smaller) inconsistency this test chooses not
-to flag; see the module docstring above for why.
+Only "resolved" against "unresolved" is compared, because stories are looser with words
+than records. A heading that states no status is skipped. `forge check` covers everything
+about the records themselves.
 """
 import re
 from pathlib import Path
@@ -64,6 +16,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 BUGS_MD = REPO / "docs" / "BUGS.md"
+STORIES = REPO / "registry" / "bugs"
 
 REGISTRY_STATUSES = {"open", "in-progress", "fixed", "wontfix", "closed"}
 
@@ -200,11 +153,12 @@ def registry(bugs_text: str) -> dict[str, str]:
 
 
 @pytest.fixture(scope="module")
-def details(bugs_text: str) -> list[tuple[str, str, str | None]]:
-    d = parse_detail_sections(bugs_text)
+def details() -> list[tuple[str, str, str | None]]:
+    d = [found for story in sorted(STORIES.glob("*.md"))
+         for found in parse_detail_sections(story.read_text(encoding="utf-8"))]
     assert len(d) > 10, (
         f"only parsed {len(d)} detail-section headers -- _DETAIL_HEADER_RE probably "
-        "no longer matches docs/BUGS.md's '### PF-NNN' section headers"
+        "no longer matches the '### PF-NNN' headings in registry/bugs/*.md"
     )
     return d
 
@@ -272,15 +226,6 @@ class TestDetailHeaderClassifier:
 
 
 class TestRegistryAgreesWithDetailSections:
-    """The actual self-consistency check.
-
-    RED EVIDENCE (recorded 2026-08-11, before the docs/BUGS.md header fix landed):
-    running this test against docs/BUGS.md as-is produced exactly two failures,
-    naming PF-029 and PF-031 -- see the module docstring for the full mismatch
-    detail. PF-032 did not fail, because its "open"/"not fixed" detail headers both
-    bucket to `unresolved`, which matches its registry status of `in-progress`.
-    """
-
     def test_every_detail_section_agrees_with_its_registry_row(self, registry, details):
         mismatches = []
         for pf_id, header, bucket in details:
@@ -297,6 +242,6 @@ class TestRegistryAgreesWithDetailSections:
                 )
 
         assert not mismatches, (
-            "docs/BUGS.md registry table and detail-section headers disagree for "
+            "registry/bugs/ records and the headings of their stories disagree for "
             f"{len(mismatches)} ID(s):\n" + "\n".join(mismatches)
         )

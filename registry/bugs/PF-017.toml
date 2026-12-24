@@ -1,0 +1,10 @@
+title = "Stray `ParamPool::pushToFaust()` definition in `FaustEngine.cpp`"
+severity = "medium"
+status = "fixed"
+lane = "S1 Backend"
+where = "`FaustEngine.cpp` (removed)"
+found = 2026-07-16
+closed = 2026-07-16
+closed_by = ["unrecorded"]
+note = "pre-history (see detail)"
+detail = ["PF-017.md"]

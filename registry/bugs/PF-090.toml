@@ -1,0 +1,10 @@
+title = "Generator, UI-face and Soundfetch runs closed one file descriptor twice"
+severity = "medium"
+status = "fixed"
+lane = "S1 Backend"
+where = "`host/Source/Subprocess.h`"
+found = 2026-12-21
+closed = 2026-12-21
+closed_by = ["98209f0"]
+note = "#130"
+detail = ["PF-090.md"]

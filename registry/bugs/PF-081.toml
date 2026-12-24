@@ -1,0 +1,7 @@
+title = "Showing the model its failed program on a retry is not proven to rescue more patches"
+severity = "high"
+status = "open"
+lane = "S1 Backend"
+where = "`bench/repair_ab_core.py:107`, `llm/generate.py:297-302,560,568`"
+found = 2026-09-24
+detail = ["PF-081.md"]
