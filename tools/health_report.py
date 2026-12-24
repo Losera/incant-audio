@@ -34,7 +34,7 @@ LANES AND WHY THEY ARE SEPARATE. `--lane dsp|ui|ai|product|all`:
   ai      SPENDS PROVIDER QUOTA and holds the PF-025 lock at bench/results/.run.lock.
           STRICTLY ONE AT A TIME, ever. Requires --i-authorize-spend.
   product $0, no network, no display, no build, no lock. Pure document parsing
-          (docs/BUGS.md, registry/adr/, STATUS.md, PLUGIN_HEALTH_PLAN.md) —
+          (registry/, PLUGIN_HEALTH_PLAN.md) —
           see docs/HEALTH_SCHEMA.md for what it measures and why. Always safe to
           run alongside any other lane, including during a build.
 
@@ -315,56 +315,25 @@ def lane_ui() -> dict:
     return res
 
 
-def _scan_bugs_registry(root: Path = ROOT) -> dict:
-    """docs/BUGS.md's PF-NNN registry, bucketed by status.
+def _scan_bugs(root: Path = ROOT) -> dict:
+    """The bugs in registry/bugs/: how many per status, and every open one, worst first.
 
-    Reuses tests/test_bugs_registry_integrity.py's own `parse_registry()` and
-    `_REGISTRY_ROW_RE` rather than writing a third parser for the same table
-    (see docs/HEALTH_SCHEMA.md's "reuse, don't reimplement" rule) -- that
-    module's regex is also what `tests/test_bugs_registry_integrity.py`
-    enforces BUGS.md against, so this lane and that test can never disagree
-    about what a row says.
+    A record that can't be read counts as `unreadable` and is listed with the open ones: it
+    may be hiding one.
     """
-    path = root / "docs" / "BUGS.md"
-    if not path.exists():
-        return {"status": "absent", "reason": "docs/BUGS.md missing"}
-    # The sys.path insert targets THIS module's own repo root (ROOT, not
-    # `root`) -- tests/test_bugs_registry_integrity.py always lives beside
-    # this file regardless of which docs/BUGS.md a caller wants scanned, so a
-    # test substituting `root` with a tmp fixture tree must still be able to
-    # import the real parser.
-    sys.path.insert(0, str(ROOT))
-    try:
-        from tests.test_bugs_registry_integrity import parse_registry  # type: ignore
-    except Exception as exc:
-        return {"status": "absent", "reason": f"cannot import parser: {exc}"}
-
-    text = path.read_text()
-    statuses = parse_registry(text)
-    # Title + severity for open/in-progress rows only -- a full dump of 80+
-    # fixed rows belongs in BUGS.md, not in a health report. Severity is
-    # column 1 of `rest` (see parse_registry's own comment on column indices);
-    # re-split rather than re-deriving it with a second regex.
-    row_re = re.compile(r"^\|\s*(PF-\d{3,})\s*\|(?P<rest>.*)\|\s*$")
-    open_rows = []
-    for line in text.splitlines():
-        m = row_re.match(line.strip())
-        if not m:
-            continue
-        pf_id = m.group(1)
-        st = statuses.get(pf_id)
-        if st not in ("open", "in-progress"):
-            continue
-        cols = [c.strip() for c in m.group("rest").split("|")]
-        sev = cols[1].strip("*`").lower() if len(cols) > 1 else "?"
-        title = cols[0].strip("*").split(".")[0][:140] if cols else "?"
-        open_rows.append({"id": pf_id, "status": st, "sev": sev, "title": title})
-
+    bugs = registry.load_bugs(root)
+    if not bugs:
+        return {"status": "absent", "reason": f"no records in {registry.BUG_DIR}/"}
     counts: dict[str, int] = {}
-    for st in statuses.values():
-        counts[st] = counts.get(st, 0) + 1
-    open_rows.sort(key=lambda r: (
-        {"critical": 0, "high": 1, "medium": 2, "low": 3}.get(r["sev"], 9), r["id"]))
+    open_rows = []
+    for pf_id, bug in bugs.items():
+        status = bug.get("status", "unreadable")
+        counts[status] = counts.get(status, 0) + 1
+        if status in registry.OPEN or status == "unreadable":
+            open_rows.append({"id": pf_id, "status": status, "sev": bug.get("severity", "?"),
+                              "title": bug.get("title") or bug.get("error", "?")})
+    worst = ("?", "critical", "high", "medium", "low", "none")
+    open_rows.sort(key=lambda r: (worst.index(r["sev"]) if r["sev"] in worst else 0, r["id"]))
     return {"status": "ran", "counts": counts, "open": open_rows}
 
 
@@ -399,78 +368,27 @@ def _scan_adrs(root: Path = ROOT) -> dict:
             "nonconforming": nonconforming}
 
 
-def _scan_status_next_three(root: Path = ROOT) -> dict:
-    """STATUS.md's "## Next three things" section, verbatim bullet starts.
-
-    Mirrors tools/check.sh's level_assumed() -- the same "find the ##
-    section, stop at the next ## heading" regex shape -- rather than shelling
-    into tools/status_digest.sh, which mixes in a CI banner and git-log calls
-    this $0 lane should not depend on. See docs/HEALTH_SCHEMA.md.
-    """
-    path = root / "STATUS.md"
-    if not path.exists():
-        return {"status": "absent", "reason": "STATUS.md missing"}
-    text = path.read_text()
-    m = re.search(r"^##+\s*Next three.*?$(.*?)(?=^##\s|\Z)", text, re.S | re.M)
-    if not m:
-        return {"status": "absent", "reason": '"Next three things" section not found'}
-    items = re.findall(r"^\s*\d+\.\s+(.*)$", m.group(1), re.M)
-    return {"status": "ran", "count": len(items),
-           "items": [it.strip()[:200] for it in items]}
+def _scan_next_three(root: Path = ROOT) -> dict:
+    """The three items in registry/next.toml that come next."""
+    steps = registry.load_next(root)
+    if "error" in steps:
+        return {"status": "absent", "reason": f"{registry.NEXT}: {steps['error']}"}
+    items = [step.get("title", "?") for step in steps.get("next", [])]
+    return {"status": "ran", "count": len(items), "items": items}
 
 
-def _check_assumed_drift(root: Path = ROOT) -> dict:
-    """Does `tools/check.sh assumed`'s counter agree with STATUS.md's prose?
-
-    The counter (tools/check.sh:level_assumed) only counts bulleted,
-    bold-led lines ("- **...**") under "## Assumed, never checked". This
-    project's own history has already produced one real mismatch: the
-    section was rewritten to lead with plain prose (a bolded SENTENCE, not a
-    bulleted one) describing a live unverified claim, and the counter read 0
-    against it. This check re-runs that exact regex and separately counts
-    bolded SENTENCES that open their own line (bulleted or not) in the same
-    section, then reports a drift if the counter says fewer than the prose
-    actually names -- it does NOT silently "fix" STATUS.md's formatting to
-    make the counter agree, because the drift itself is the finding (see
-    docs/HEALTH_SCHEMA.md).
-
-    The "opens its own line" anchor is load-bearing, not cosmetic (found
-    2026-10-20, workflow audit): an earlier version of this check matched a
-    bold-text pattern anywhere in the body, so ordinary inline emphasis inside a
-    claim's own supporting prose -- "the `--resume` next-action... was a
-    **no-op**", "the **dynamics** category" -- was counted as a second,
-    unbulleted claim. That inflated `bold_claims_in_prose` even when every
-    real claim was already correctly bulleted, which would have made this
-    check cry wolf permanently once the live STATUS.md drift it was built to
-    catch was fixed. Anchoring at line-start (after an optional bullet
-    marker) keeps counting a bold sentence that opens a paragraph -- exactly
-    the shape the real incident had -- while excluding emphasis mid-sentence.
-    """
-    path = root / "STATUS.md"
-    if not path.exists():
-        return {"status": "absent", "reason": "STATUS.md missing"}
-    text = path.read_text()
-    m = re.search(r"^##+\s*Assumed.*?$(.*?)(?=^##\s|\Z)", text, re.S | re.M)
-    if not m:
-        return {"status": "absent", "reason": '"Assumed" section not found'}
-    body = m.group(1)
-    counted_claims = re.findall(r"^\s*[-*]\s+\*\*", body, re.M)
-    # A bolded run of text that OPENS its own line, list-prefixed or not --
-    # what a human reading the section would call "a claim this section is
-    # naming". See the docstring above for why this is anchored rather than
-    # a bare `\*\*[^*]+\*\*` search anywhere in the body.
-    bold_claims = re.findall(r"^\s*(?:[-*]\s+)?\*\*[^*]+\*\*", body, re.M)
-    drifted = len(counted_claims) < len(bold_claims)
-    return {"status": "ran", "counter_value": len(counted_claims),
-           "bold_claims_in_prose": len(bold_claims), "drifted": drifted,
-           "note": ("tools/check.sh assumed's regex requires a leading "
-                    "'- **' bullet; a bolded claim written as plain prose "
-                    "is invisible to it even though a human reading the "
-                    "section sees it immediately.") if drifted else None}
+def _scan_claims(root: Path = ROOT) -> dict:
+    """The claims in registry/claims/ per state, naming what was never checked."""
+    claims = registry.load_claims(root)
+    if not claims:
+        return {"status": "absent", "reason": f"no records in {registry.CLAIM_DIR}/"}
+    works, assumed, broken = (registry.claims_in(claims, state) for state in registry.STATES)
+    return {"status": "ran", "works": len(works), "broken": len(broken),
+            "assumed": [c["claim"] for c in assumed.values()], "unreadable": registry.unreadable(root)}
 
 
 def lane_product(root: Path = ROOT) -> dict:
-    """Document-derived health: defect burden, planned work, known drifts.
+    """Health read from the records: defect burden, planned work, unchecked claims.
 
     $0, no network, no display, no build, no lock -- see docs/HEALTH_SCHEMA.md
     for the full rubric this lane's fields are scored against. Deliberately
@@ -479,10 +397,10 @@ def lane_product(root: Path = ROOT) -> dict:
     source document itself went missing.
     """
     res: dict = {"lane": "product", "started": _now()}
-    res["bugs"] = _scan_bugs_registry(root)
+    res["bugs"] = _scan_bugs(root)
     res["adrs"] = _scan_adrs(root)
-    res["status_next_three"] = _scan_status_next_three(root)
-    res["assumed_drift"] = _check_assumed_drift(root)
+    res["next_three"] = _scan_next_three(root)
+    res["claims"] = _scan_claims(root)
     res["finished"] = _now()
     return res
 
@@ -680,7 +598,7 @@ def _absences(report: dict) -> list[str]:
             if isinstance(k, dict) and k.get("status") not in (None, "ran"):
                 out.append(f"{lane}/{key}: {k.get('status')} — {k.get('reason','')}")
         if lane == "product":
-            for key in ("bugs", "adrs", "status_next_three", "assumed_drift"):
+            for key in ("bugs", "adrs", "next_three", "claims"):
                 k = data.get(key)
                 if isinstance(k, dict) and k.get("status") not in (None, "ran"):
                     out.append(f"product/{key}: {k.get('status')} — {k.get('reason','')}")
@@ -805,7 +723,7 @@ def render_markdown(r: dict) -> str:
         bugs = prod.get("bugs") or {}
         if bugs.get("status") == "ran":
             counts = bugs.get("counts", {})
-            L.append(f"**Defect registry (docs/BUGS.md):** "
+            L.append(f"**Defect registry (registry/bugs/):** "
                      f"{counts.get('open', 0)} open, "
                      f"{counts.get('in-progress', 0)} in-progress, "
                      f"{counts.get('fixed', 0)} fixed, "
@@ -834,25 +752,25 @@ def render_markdown(r: dict) -> str:
         else:
             L += [f"**ADRs: ABSENT** — {adrs.get('reason')}", ""]
 
-        nxt = prod.get("status_next_three") or {}
+        nxt = prod.get("next_three") or {}
         if nxt.get("status") == "ran":
-            L.append("**STATUS.md \"Next three things\":**")
+            L.append("**Next three things:**")
             L.append("")
             for idx, item in enumerate(nxt.get("items", []), start=1):
                 L.append(f"{idx}. {item}")
             L.append("")
+        else:
+            L += [f"**Next three things: ABSENT** — {nxt.get('reason')}", ""]
 
-        drift = prod.get("assumed_drift") or {}
-        if drift.get("status") == "ran":
-            if drift.get("drifted"):
-                L += ["**⚠ `assumed` metric drift.** `tools/check.sh assumed` counts "
-                      f"**{drift['counter_value']}**, but STATUS.md's \"Assumed, never "
-                      f"checked\" section names **{drift['bold_claims_in_prose']}** "
-                      "bolded claim(s) in prose. " + (drift.get("note") or ""), ""]
-            else:
-                L.append(f"`assumed` metric: counter and prose agree "
-                         f"({drift['counter_value']} claim(s)).")
-                L.append("")
+        claims = prod.get("claims") or {}
+        if claims.get("status") == "ran":
+            L.append(f"**Assumed, never checked: {len(claims['assumed'])}**")
+            L.append("")
+            L += [f"- {c}" for c in claims["assumed"]]
+            L += [f"- **UNREADABLE:** {u}" for u in claims["unreadable"]]
+            L.append("")
+        else:
+            L += [f"**Claims: ABSENT** — {claims.get('reason')}", ""]
 
     L += ["## What this pass did NOT measure", ""]
     L += [f"- {x}" for x in r["no_instrument"]]

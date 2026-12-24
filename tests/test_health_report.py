@@ -431,7 +431,7 @@ class TestMalformedJsonInputs:
         assert out["errored"] + out["unsupported"] + out["passed"] + out["failed"] == 1
 
 
-# ── Product lane: document-derived (docs/BUGS.md, registry/adr/, STATUS.md) ──
+# ── Product lane: read from registry/ ──
 
 
 def _write(path: Path, text: str) -> None:
@@ -439,42 +439,31 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text)
 
 
-class TestScanBugsRegistry:
-    """_scan_bugs_registry() reuses tests/test_bugs_registry_integrity.py's own
-    parse_registry()/_REGISTRY_ROW_RE rather than a second parser (see
-    docs/HEALTH_SCHEMA.md's "reuse, don't reimplement"), so these fixtures are
-    shaped exactly like that module's own: 8-column registry rows."""
+class TestScanBugs:
+    def _bug(self, root: Path, number: str, facts: str) -> None:
+        _write(root / "registry" / "bugs" / f"PF-{number}.toml", facts)
 
-    def _bugs_md(self, root: Path, rows: str) -> None:
-        _write(root / "docs" / "BUGS.md", "# Bug Registry\n\n## Registry\n\n"
-               "| ID | Title | Sev | Status | Lane | File:line | Discovered | Closed |\n"
-               "|---|---|---|---|---|---|---|---|\n" + rows)
+    def test_counts_every_status_and_lists_the_open_ones_worst_first(self, tmp_path):
+        for number, severity, status in (("001", "high", "fixed"), ("002", "low", "in-progress"),
+                                         ("003", "high", "open"), ("004", "medium", "closed")):
+            self._bug(tmp_path, number,
+                      f'title = "t{number}"\nseverity = "{severity}"\nstatus = "{status}"\n')
+        out = hr._scan_bugs(tmp_path)
+        assert out["counts"] == {"fixed": 1, "in-progress": 1, "open": 1, "closed": 1}
+        assert out["open"] == [
+            {"id": "PF-003", "status": "open", "sev": "high", "title": "t003"},
+            {"id": "PF-002", "status": "in-progress", "sev": "low", "title": "t002"}]
 
-    def test_counts_and_open_rows(self, tmp_path):
-        self._bugs_md(tmp_path, (
-            "| PF-001 | A fixed defect | high | fixed | S1 | `a.cpp:1` | 2026-01-01 | 2026-01-02 |\n"
-            "| PF-002 | An open high-severity defect | high | open | S1 | `b.cpp:2` | 2026-01-01 | — |\n"
-            "| PF-003 | An in-progress low defect | low | in-progress | S2 | `c.cpp:3` | 2026-01-01 | — |\n"
-        ))
-        out = hr._scan_bugs_registry(tmp_path)
-        assert out["status"] == "ran"
-        assert out["counts"] == {"fixed": 1, "open": 1, "in-progress": 1}
-        ids = {r["id"] for r in out["open"]}
-        assert ids == {"PF-002", "PF-003"}
-        # Severity-ranked: high before low.
-        assert [r["id"] for r in out["open"]] == ["PF-002", "PF-003"]
+    @pytest.mark.parametrize("facts", ["status = open", 'title = "no status"'])
+    def test_a_record_it_cannot_read_is_listed_as_open(self, tmp_path, facts):
+        self._bug(tmp_path, "001", 'title = "x"\nseverity = "critical"\nstatus = "open"\n')
+        self._bug(tmp_path, "009", facts)
+        out = hr._scan_bugs(tmp_path)
+        assert [r["id"] for r in out["open"]] == ["PF-009", "PF-001"]
+        assert out["counts"] == {"open": 1, "unreadable": 1}
 
-    def test_fixed_rows_are_not_in_the_open_list(self, tmp_path):
-        self._bugs_md(tmp_path, (
-            "| PF-010 | Closed long ago | medium | wontfix | S1 | `x.cpp:1` | 2026-01-01 | 2026-01-02 |\n"
-        ))
-        out = hr._scan_bugs_registry(tmp_path)
-        assert out["open"] == []
-        assert out["counts"] == {"wontfix": 1}
-
-    def test_missing_file_is_absent(self, tmp_path):
-        out = hr._scan_bugs_registry(tmp_path)
-        assert out == {"status": "absent", "reason": "docs/BUGS.md missing"}
+    def test_no_records_is_absent(self, tmp_path):
+        assert hr._scan_bugs(tmp_path)["status"] == "absent"
 
 
 class TestScanAdrs:
@@ -518,133 +507,65 @@ class TestScanAdrs:
         assert hr._scan_adrs(tmp_path)["status"] == "absent"
 
 
-class TestScanStatusNextThree:
-    def test_extracts_numbered_items_and_stops_at_next_heading(self, tmp_path):
-        _write(tmp_path / "STATUS.md", (
-            "## Broken — ranked\n\nsome other section\n\n"
-            "## Next three things\n\n"
-            "1. First thing.\n"
-            "2. Second thing.\n"
-            "3. Third thing.\n\n"
-            "## Waiting on you\n\n"
-            "1. Not part of Next three -- must not be captured.\n"
-        ))
-        out = hr._scan_status_next_three(tmp_path)
-        assert out["status"] == "ran"
-        assert out["count"] == 3
-        assert out["items"][0] == "First thing."
-        assert "Not part of" not in " ".join(out["items"])
-
-    def test_section_absent_when_heading_missing(self, tmp_path):
-        _write(tmp_path / "STATUS.md", "## Something else\n\nno next-three here\n")
-        out = hr._scan_status_next_three(tmp_path)
-        assert out["status"] == "absent"
-
-    def test_missing_file_is_absent(self, tmp_path):
-        out = hr._scan_status_next_three(tmp_path)
-        assert out == {"status": "absent", "reason": "STATUS.md missing"}
+NEXT = """reviewed = 2026-01-01
+[[next]]
+title = "First thing"
+[[next]]
+title = "Second thing"
+[[waiting]]
+title = "Not one of the three"
+"""
 
 
-class TestCheckAssumedDrift:
-    """The known, previously-real drift: tools/check.sh's level_assumed() only
-    counts '- **bolded**' LIST bullets; a section rewritten to lead with a
-    bolded SENTENCE in plain prose undercounts against what a human reading
-    it would call a named claim."""
+class TestScanNextThree:
+    def test_lists_what_comes_next_and_nothing_else(self, tmp_path):
+        _write(tmp_path / "registry" / "next.toml", NEXT)
+        assert hr._scan_next_three(tmp_path) == {
+            "status": "ran", "count": 2, "items": ["First thing", "Second thing"]}
 
-    def test_bulleted_claims_agree_with_the_counter(self, tmp_path):
-        _write(tmp_path / "STATUS.md", (
-            "## Assumed, never checked\n\n"
-            "- **A bulleted claim.** Some detail.\n"
-            "- **Another bulleted claim.** More detail.\n\n"
-            "## Next three things\n\nnothing here\n"
-        ))
-        out = hr._check_assumed_drift(tmp_path)
-        assert out["status"] == "ran"
-        assert out["counter_value"] == 2
-        assert out["bold_claims_in_prose"] == 2
-        assert out["drifted"] is False
+    def test_a_missing_or_unreadable_file_is_absent(self, tmp_path):
+        assert hr._scan_next_three(tmp_path)["status"] == "absent"
+        _write(tmp_path / "registry" / "next.toml", "next =")
+        assert hr._scan_next_three(tmp_path)["status"] == "absent"
 
-    def test_a_prose_only_bold_claim_drifts(self, tmp_path):
-        """This is the real historical shape (PF-079's claim): the section
-        opens with a bolded sentence that is NOT a '- ' bullet."""
-        _write(tmp_path / "STATUS.md", (
-            "## Assumed, never checked\n\n"
-            "**A claim written as plain prose, not a bullet.** Supporting detail "
-            "follows in the same paragraph.\n\n"
-            "## Next three things\n\nnothing here\n"
-        ))
-        out = hr._check_assumed_drift(tmp_path)
-        assert out["status"] == "ran"
-        assert out["counter_value"] == 0
-        assert out["bold_claims_in_prose"] == 1
-        assert out["drifted"] is True
-        assert out["note"] is not None
 
-    def test_no_claims_at_all_is_not_a_drift(self, tmp_path):
-        _write(tmp_path / "STATUS.md", (
-            "## Assumed, never checked\n\n*(none.)*\n\n## Next three things\n\nx\n"
-        ))
-        out = hr._check_assumed_drift(tmp_path)
-        assert out["counter_value"] == 0
-        assert out["bold_claims_in_prose"] == 0
-        assert out["drifted"] is False
+class TestScanClaims:
+    def _claim(self, root: Path, name: str, facts: str) -> None:
+        _write(root / "registry" / "claims" / f"{name}.md", f"+++\n{facts}\n+++\n\nWhy.\n")
 
-    def test_missing_file_is_absent(self, tmp_path):
-        out = hr._check_assumed_drift(tmp_path)
-        assert out == {"status": "absent", "reason": "STATUS.md missing"}
+    def test_names_what_was_never_checked(self, tmp_path):
+        _write(tmp_path / "registry" / "next.toml", NEXT)
+        for name, state in (("a", "works"), ("b", "assumed"), ("c", "broken"), ("d", "assumed")):
+            self._claim(tmp_path, name, f'claim = "{name}"\nstate = "{state}"')
+        assert hr._scan_claims(tmp_path) == {
+            "status": "ran", "works": 1, "broken": 1, "assumed": ["b", "d"], "unreadable": []}
 
-    def test_inline_emphasis_inside_supporting_prose_is_not_a_second_claim(
-        self, tmp_path
-    ):
-        """Regression for a real false-positive found 2026-10-20 (workflow
-        audit): the original regex counted **no-op** and **dynamics** --
-        inline emphasis inside a claim's own supporting prose, not
-        line-leading -- as separate 'bold claims', which would have kept this
-        check reporting drift forever even after STATUS.md's bulleting was
-        fixed."""
-        _write(tmp_path / "STATUS.md", (
-            "## Assumed, never checked\n\n"
-            "- **A properly bulleted claim.** Supporting prose calls out a "
-            "**no-op** and the **dynamics** category inline, neither of "
-            "which is a separate claim.\n\n"
-            "## Next three things\n\nnothing here\n"
-        ))
-        out = hr._check_assumed_drift(tmp_path)
-        assert out["counter_value"] == 1
-        assert out["bold_claims_in_prose"] == 1
-        assert out["drifted"] is False
+    @pytest.mark.parametrize("facts", ['claim = "x"', 'claim = "x"\nstate = "maybe"',
+                                       'state = "assumed"', 'state = "assumed"\nclaim = ""', "claim = x"])
+    def test_a_claim_it_cannot_read_is_named(self, tmp_path, facts):
+        _write(tmp_path / "registry" / "next.toml", NEXT)
+        self._claim(tmp_path, "odd", facts)
+        found = hr._scan_claims(tmp_path)["unreadable"]
+        assert len(found) == 1 and found[0].startswith("registry/claims/odd.md: "), found
+
+    def test_no_claims_is_absent(self, tmp_path):
+        assert hr._scan_claims(tmp_path)["status"] == "absent"
 
 
 class TestLaneProduct:
-    """lane_product() wires the four scans together; this just confirms the
-    wiring, not the scans' own logic (covered above)."""
+    """lane_product() wires the four scans together."""
 
-    def test_all_four_fields_present_and_ran(self, tmp_path):
-        _write(tmp_path / "docs" / "BUGS.md", "# Bugs\n\n## Registry\n\n"
-               "| ID | Title | Sev | Status | Lane | File:line | Discovered | Closed |\n"
-               "|---|---|---|---|---|---|---|---|\n"
-               "| PF-001 | x | high | open | S1 | `a:1` | 2026-01-01 | — |\n")
-        _write(tmp_path / "registry" / "adr" / "ADR-001.md",
-               '+++\ntitle = "x"\nstatus = "proposed"\ndate = 2026-01-01\n+++\n\nWhy.\n')
-        _write(tmp_path / "STATUS.md", (
-            "## Assumed, never checked\n\n*(none.)*\n\n"
-            "## Next three things\n\n1. Do a thing.\n\n## Waiting on you\n\nx\n"
-        ))
+    FIELDS = ("bugs", "adrs", "next_three", "claims")
 
-        out = hr.lane_product(tmp_path)
+    def test_the_real_records_are_all_read(self):
+        out = hr.lane_product(hr.ROOT)
         assert out["lane"] == "product"
-        assert out["bugs"]["status"] == "ran"
-        assert out["adrs"]["status"] == "ran"
-        assert out["status_next_three"]["status"] == "ran"
-        assert out["assumed_drift"]["status"] == "ran"
+        assert {f: out[f]["status"] for f in self.FIELDS} == dict.fromkeys(self.FIELDS, "ran")
         assert "started" in out and "finished" in out
 
-    def test_missing_docs_report_absent_per_field_not_a_crash(self, tmp_path):
+    def test_missing_records_are_absent_per_field_not_a_crash(self, tmp_path):
         out = hr.lane_product(tmp_path)
-        assert out["bugs"]["status"] == "absent"
-        assert out["adrs"]["status"] == "absent"
-        assert out["status_next_three"]["status"] == "absent"
-        assert out["assumed_drift"]["status"] == "absent"
+        assert {f: out[f]["status"] for f in self.FIELDS} == dict.fromkeys(self.FIELDS, "absent")
 
 
 class TestCollectIncludesProductLane:

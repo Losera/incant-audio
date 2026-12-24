@@ -454,10 +454,9 @@ class TestIdReferencesResolve:
             for pf in refs.pf - valid
         )
         assert not broken, (
-            "Document(s) cite a PF-NNN with no row in docs/BUGS.md's registry "
-            "table:\n  " + "\n  ".join(broken)
-            + "\nPF IDs are never deleted (docs/BUGS.md's own rule), so even a "
-              "historical doc's reference must resolve. File the row. ADR-031."
+            "Document(s) cite a PF-NNN with no record in registry/bugs/:\n  " + "\n  ".join(broken)
+            + "\nPF IDs are never deleted (registry/README.md), so even a "
+              "historical doc's reference must resolve. File the record. ADR-031."
         )
 
 
@@ -1456,7 +1455,7 @@ class TestDigestReportsCI:
         )
 
     def test_unknown_ci_does_not_claim_the_digest_is_incomplete(self):
-        """Exit codes mean one thing here: STATUS.md no longer has the shape we read.
+        """Exit codes mean one thing here: a record can't be read.
 
         Overloading them with `you are not logged into gh` would make the real signal
         ignorable on any machine without the CLI.
@@ -1464,7 +1463,7 @@ class TestDigestReportsCI:
         out = _digest("[]").stdout
         assert "DIGEST INCOMPLETE" not in out, (
             "An unknown CI status was escalated to DIGEST INCOMPLETE, which instructs "
-            "the reader to go read STATUS.md directly — a different and wrong remedy."
+            "the reader to fix a record — a different and wrong remedy."
         )
 
     # ----------------------------------------------------------- delivery path
@@ -1485,6 +1484,21 @@ class TestDigestReportsCI:
             "The orient skill references the digest but no longer injects its output "
             "with !`...`, so the CI status is described rather than computed."
         )
+
+    @pytest.mark.parametrize("skill, uses", [("orient", 2), ("recap", 2), ("brief", 1)])
+    def test_the_skill_finds_the_script_from_a_parent_folder(self, skill, uses, tmp_path):
+        """CLAUDE_PROJECT_DIR is where the session started. That may be a folder above the
+        repository, which has no tools/."""
+        folder = ROOT / ".claude/skills" / skill
+        body = (folder / "SKILL.md").read_text()
+        assert "CLAUDE_PROJECT_DIR" not in body
+        paths = re.findall(r"[^`(\s]*/tools/\w+\.sh", body)
+        assert len(paths) == uses and len(set(paths)) == 1, paths
+        script = paths[0].replace("${CLAUDE_SKILL_DIR}", str(folder))
+        run = subprocess.run([script], cwd=tmp_path, capture_output=True, text=True,
+                             timeout=120, env={**os.environ, "PLUGINFORGE_CI_RUNS_JSON": "[]"})
+        assert run.returncode == 0, run.stderr
+        assert run.stdout.strip()
 
     def test_orient_skill_declares_its_own_name(self):
         """A frontmatter-less or misnamed skill can be silently shadowed.
@@ -1518,7 +1532,6 @@ class TestDigestReportsCI:
 
 
 COLLAB = ROOT / "COLLABORATION.md"
-STATUS = ROOT / "STATUS.md"
 
 
 class TestHookTableMatchesReality:
@@ -1589,52 +1602,6 @@ class TestHookTableMatchesReality:
         assert not (on_disk - tabled), (
             f"Hook script(s) {sorted(on_disk - tabled)} exist but are absent from "
             "COLLABORATION.md §7's table."
-        )
-
-
-class TestStatusReservesAnEvidenceSlot:
-    """`Next three things` must keep one slot that only a measurement can fill.
-
-    Found 2026-07-28. All 18 closed defects were code defects, most closed within one to
-    three days. All six *evidence* defects -- PF-009 through PF-014, filed 2026-07-23 --
-    were still open five days later, and those six ARE the "Assumed, never checked" list.
-    The project's one metric was made entirely of the work that never won a slot, because
-    a list ranked by urgency will never schedule work whose defining property is that it
-    is not urgent.
-
-    So one of the three carries the literal tag `*(evidence)*` (COLLABORATION.md §5).
-
-    NOT COVERED: that the tagged item is genuinely an evidence item rather than a code
-    task wearing the tag. Nothing mechanical can tell the difference -- this test makes
-    the slot exist, not honest.
-    """
-
-    @staticmethod
-    def _next_three() -> str:
-        m = re.search(
-            r"^##+\s*Next three.*?$(.*?)(?=^##\s|\Z)", STATUS.read_text(), re.S | re.M
-        )
-        assert m, "STATUS.md has no `## Next three things` section"
-        return m.group(1)
-
-    def test_there_are_exactly_three(self):
-        # Top-level items only: no leading whitespace, so a numbered sub-list inside an
-        # item is not counted. The tag may precede the bold title, so do not require `**`.
-        body = self._next_three()
-        items = re.findall(r"^(\d+)\.\s+\S", body, re.M)
-        assert len(items) == 3, (
-            f"`Next three things` lists {len(items)} items, not three. It is not a "
-            "backlog (COLLABORATION.md §5)."
-        )
-
-    def test_one_slot_is_reserved_for_evidence(self):
-        body = self._next_three()
-        tagged = [ln for ln in body.splitlines() if "*(evidence)*" in ln]
-        assert tagged, (
-            "None of the `Next three things` carries the `*(evidence)*` tag. One of the "
-            "three is reserved for work that moves a claim out of 'Assumed, never "
-            "checked' — the metric closed 0 of 6 such items in the five days before this "
-            "rule existed (COLLABORATION.md §5)."
         )
 
 
@@ -1818,70 +1785,52 @@ class TestLadderOnlyStepsAreDeliberate:
 
 # ---------------------------------------------------------------------------
 class TestAssumedCounterHasTeeth:
-    """`tools/check.sh assumed` must never report a real claim as zero.
+    """`tools/check.sh assumed` must never lose a claim quietly.
 
-    Found 2026-10-18, fixed 2026-10-20 (workflow audit): STATUS.md's "Assumed,
-    never checked" section was rewritten to lead with a bolded SENTENCE, not a
-    bulleted one, and both `tools/check.sh`'s counter and
-    `tools/status_digest.sh`'s digest silently reported 0 claims while a real
-    one (PF-079) sat in the section. "A control counts only once it has been
-    seen failing" (CLAUDE.md) -- this is that control's own metric, and it
-    had never had a red case until now.
-
-    Exercises the REAL STATUS.md on disk (same precedent as
-    TestStatusReservesAnEvidenceSlot above), not a fixture -- `tools/check.sh`
-    hard-`cd`s to $ROOT and always reads the real file, so there is no
-    injection seam. The drift case backs up the real file, de-bullets the
-    first claim under "## Assumed, never checked", runs the real script, and
-    restores the original content in a `finally`, so a crash mid-test cannot
-    leave STATUS.md damaged.
-
-    NOT COVERED here: the three-way missing/drifted/genuinely-empty split's
-    unit-level correctness -- that lives in
-    tests/test_health_report.py::TestCheckAssumedDrift, which this script's
-    counter now delegates to. This class only proves the wiring fires
-    end-to-end through the real script against the real file.
+    It once printed 0 while a real claim sat in STATUS.md in a shape it didn't parse. It
+    reads registry/claims/ now, so what is left to go wrong is a record nobody can read.
+    Runs in a copy, because the script always reads the repository it stands in.
     """
 
+    @pytest.fixture
+    def copy(self, tmp_path):
+        repo = tmp_path / "repo"
+        shutil.copytree(ROOT / "registry", repo / "registry")
+        (repo / "tools").mkdir()
+        for rel in ("tools/check.sh", "tools/registry.py"):
+            shutil.copy(ROOT / rel, repo / rel)
+        return repo
+
     @staticmethod
-    def _run_assumed() -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [str(CHECK_SH), "assumed"], cwd=ROOT,
-            capture_output=True, text=True, timeout=15,
-        )
+    def _assumed(repo: Path) -> subprocess.CompletedProcess:
+        return subprocess.run([str(repo / "tools/check.sh"), "assumed"], cwd=repo,
+                              capture_output=True, text=True, timeout=15)
 
-    def test_the_real_file_reports_a_nonzero_count(self):
-        out = self._run_assumed()
+    def _count(self, repo: Path) -> int:
+        out = self._assumed(repo)
         assert out.returncode == 0, out.stdout + out.stderr
-        m = re.search(r"Assumed, never checked: (\d+) claims", out.stdout)
-        assert m, f"unexpected output shape: {out.stdout!r}"
-        assert int(m.group(1)) > 0, (
-            "The real STATUS.md reports 0 assumed claims. Either the project "
-            "genuinely has none right now (check by eye first) or the "
-            "counter has drifted from the prose again."
-        )
-        assert "FORMAT DRIFT" not in out.stdout
+        return int(re.search(r"Assumed, never checked: (\d+) claims", out.stdout).group(1))
 
-    def test_a_bare_bold_paragraph_is_caught_not_silenced(self):
-        """The actual historical shape: a claim's headline loses its leading
-        '- ' bullet. Must exit non-zero and say so loudly -- never silently
-        print 0, which is the exact failure this test exists to prevent."""
-        original = STATUS.read_text()
-        m = re.search(r"^##+\s*Assumed.*?$(.*?)(?=^##\s|\Z)", original, re.S | re.M)
-        assert m, "STATUS.md has no '## Assumed, never checked' section"
-        body = m.group(1)
-        corrupted_body, n = re.subn(r"(?m)^(\s*)-(\s+\*\*)", r"\1\2", body, count=1)
-        assert n == 1, "no '- **' bulleted claim found in the Assumed section"
-        corrupted = original[: m.start(1)] + corrupted_body + original[m.end(1):]
-        assert corrupted != original
-        try:
-            STATUS.write_text(corrupted)
-            out = self._run_assumed()
-        finally:
-            STATUS.write_text(original)
+    def test_it_counts_the_assumed_claims_and_no_others(self, copy):
+        before = self._count(copy)
+        for state in ("assumed", "works"):
+            (copy / f"registry/claims/new-{state}.md").write_text(
+                f'+++\nclaim = "New"\nstate = "{state}"\n+++\n\nWhy.\n')
+        assert self._count(copy) == before + 1
+
+    @pytest.mark.parametrize("text", [
+        "**A claim written as plain prose.**\n", '+++\nclaim = "x"\nstate = "asumed"\n+++\n\nWhy.\n',
+        "+++\nclaim = x\n+++\n\nWhy.\n", '+++\nstate = "assumed"\n+++\n\nWhy.\n',
+    ], ids=["no-facts", "unknown-state", "bad-toml", "no-claim"])
+    def test_a_claim_it_cannot_read_fails_and_is_named(self, copy, text):
+        (copy / "registry/claims/new.md").write_text(text)
+        out = self._assumed(copy)
         assert out.returncode != 0
-        assert "FORMAT DRIFT" in out.stdout
-        assert "0 claims" not in out.stdout
+        assert "registry/claims/new.md" in out.stdout
+
+    def test_no_claims_at_all_is_not_zero(self, copy):
+        shutil.rmtree(copy / "registry/claims")
+        assert self._assumed(copy).returncode != 0
 
 
 class TestToolchainDocDrift:
@@ -2082,13 +2031,14 @@ class TestDigestStalenessIsMeasuredAgainstOriginMain:
 
         HEAD has one commit on 2026-06-01. origin/main adds two on 2026-06-10, both
         just after midnight, so "the same day" always means "earlier in that day".
-        The real STATUS.md is copied, never edited: a killed run cannot corrupt it.
+        The real records are copied, never edited: a killed run cannot corrupt them.
         """
         repo = tmp_path / "repo"
         (repo / "tools").mkdir(parents=True)
         for rel in ("tools/status_digest.sh", "tools/check_toolchain_doc.py",
-                    "STATUS.md", "CLAUDE.md"):
+                    "tools/registry.py", "CLAUDE.md"):
             shutil.copy(ROOT / rel, repo / rel)
+        shutil.copytree(ROOT / "registry", repo / "registry")
         self._git(repo, "init", "-q", "-b", "work")
         self._git(repo, "add", ".")
         self._git(repo, "commit", "-qm", "base")
@@ -2102,14 +2052,12 @@ class TestDigestStalenessIsMeasuredAgainstOriginMain:
 
     @staticmethod
     def _digest_in(repo: Path, stamp: str, **env) -> str:
-        """Stamp the scratch STATUS.md and run the scratch digest."""
-        status = repo / "STATUS.md"
-        swapped, n = re.subn(
-            r"^(#\s*PluginForge\s*—\s*Status\s*\()\d{4}-\d{2}-\d{2}(\))",
-            rf"\g<1>{stamp}\g<2>", status.read_text(), count=1, flags=re.M,
-        )
-        assert n == 1, "STATUS.md has no dated '# PluginForge — Status (…)' title"
-        status.write_text(swapped)
+        """Set the scratch review date and run the scratch digest."""
+        steps = repo / "registry/next.toml"
+        swapped, n = re.subn(r"^reviewed = \S+$", f"reviewed = {stamp}", steps.read_text(),
+                             count=1, flags=re.M)
+        assert n == 1, "registry/next.toml has no `reviewed` date"
+        steps.write_text(swapped)
         return subprocess.run(
             ["bash", "tools/status_digest.sh"], cwd=repo, capture_output=True, text=True,
             timeout=120, env={**os.environ, "PLUGINFORGE_CI_RUNS_JSON": "[]", **env},
@@ -2188,11 +2136,32 @@ class TestDigestStalenessIsMeasuredAgainstOriginMain:
     # -------------------------------------------------------------- no overreach
 
     def test_the_real_file_still_produces_a_readable_digest(self):
-        """Whatever STATUS.md currently says, the digest must not crash or lose
+        """Whatever the records currently say, the digest must not crash or lose
         its other sections to the staleness block."""
         out = _digest("[]").stdout
         assert "### STATUS.md" in out
         assert "DIGEST INCOMPLETE" not in out, out
+
+    @pytest.mark.parametrize("rel, text", [
+        ("registry/claims/compile-gate-overstates-success.md", "no facts"),
+        ("registry/next.toml", "reviewed = "),
+        ("registry/next.toml", "reviewed = 2026-06-01"),
+        ("registry/next.toml", '[[next]]\ntitle = "x"'),
+    ])
+    def test_a_record_it_cannot_read_is_named_and_fails(self, scratch, rel, text):
+        (scratch / rel).write_text(text + "\n")
+        out = subprocess.run(["bash", "tools/status_digest.sh"], cwd=scratch, text=True,
+                             capture_output=True, timeout=120,
+                             env={**os.environ, "PLUGINFORGE_CI_RUNS_JSON": "[]"})
+        assert out.returncode == 1
+        assert "DIGEST INCOMPLETE" in out.stdout and f"- {rel}: " in out.stdout, out.stdout
+        assert "### Broken — 1" in out.stdout, "the readable records are still shown"
+
+    def test_what_is_open_reaches_the_digest(self, scratch):
+        out = self._digest_in(scratch, "2026-06-10")
+        for text in ("**1. The compile gate systematically overstates success.** *(PF-079, high, ",
+                     "- Other open bugs: ", "1. *(evidence)* **", "### Waiting on you\n1. **"):
+            assert text in out, out
 
 
 # ---------------------------------------------------------------------------

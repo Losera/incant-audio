@@ -108,8 +108,8 @@ Broken, Assumed, Next three, Waiting on you — at about a fifth of the tokens, 
 the rest rather than recalling it. `STATUS.md` is
 generated from `registry/claims/` and `registry/next.toml`: change those, then run
 `forge render` (`registry/README.md`). The evidence behind a claim is in its record. Read it
-before repeating the claim, and read `STATUS.md` directly whenever the digest prints
-**DIGEST INCOMPLETE**.
+before repeating the claim. If the digest prints **DIGEST INCOMPLETE**, fix the records it
+names first.
 
 The per-file narrative that used to live here was deleted on 2026-07-25, completing a
 migration this file had already announced. It had become actively wrong — it still said
