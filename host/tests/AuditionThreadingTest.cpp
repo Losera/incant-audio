@@ -85,6 +85,7 @@
 // WavAudioFormat / AudioFormatWriter for writing the test WAV.
 // PluginProcessor.h pulls in juce_audio_processors, which does NOT
 // transitively expose juce_audio_formats (OfflineRenderTest.cpp:60-62).
+#include <unistd.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <atomic>
@@ -198,7 +199,7 @@ int main()
 
     // ── 3. Write the test WAV ────────────────────────────────────────────────
     auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                   .getChildFile("pluginforge_audition_thread_test");
+                   .getChildFile("pluginforge_audition_thread_test_" + juce::String(::getpid()));
     tmp.createDirectory();
     const auto wav = writeTestWav(tmp);
     if (! wav.existsAsFile())

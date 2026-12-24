@@ -1,6 +1,5 @@
 #pragma once
 #include "ForgeLookAndFeel.h"
-#include "GKnobGeometry.h"
 #include "ThemeValidate.h"
 #include "UiIr.h"
 #include <cmath>
@@ -16,8 +15,7 @@
 // ForgeLookAndFeel already proved (by reading every candidate virtual's real
 // JUCE 7.0.9 body — see its header) that LookAndFeel_V4's draw* methods are
 // flat and entirely findColour()-driven, so a themed `ColourScheme` is the
-// whole job for colour: no bespoke drawRotarySlider/drawLinearSlider is needed
-// to change a face's palette (the arc-knob GEOMETRY is a separate step, A3d).
+// whole job for colour. ForgeLookAndFeel draws the knobs and sliders for both.
 // Subclassing inherits that ColourScheme-first result plus the three real
 // overrides ForgeLookAndFeel carries (getTextButtonFont, createSliderTextBox,
 // getTypefaceForFont) and its five embedded typefaces, and this class re-runs
@@ -95,8 +93,8 @@ public:
         themeReadoutEnum = t.readout;
 
         const juce::Colour surface = toColour(t.surface, Theme::surface);
-        const juce::Colour line    = toColour(t.line,    Theme::outline);
         const juce::Colour text    = toColour(t.text,    Theme::textPrimary);
+        const juce::Colour line    = readable(toColour(t.line, Theme::outline), surface, text);
         const juce::Colour accent  = toColour(t.accent,  Theme::accent);
 
         // Same nine-slot order and same role assignments ForgeLookAndFeel
@@ -105,21 +103,21 @@ public:
         // highlightedFill, menuText — juce_LookAndFeel_V4.h:46-56; position,
         // not name, decides which is which).
         //
-        // ONE ACCENT, exactly as ForgeLookAndFeel argues: both fill slots are
-        // the theme accent, so a control's VALUE and FOCUS are the only things
-        // wearing it.
+        // The accent marks a value, as in ForgeLookAndFeel, so the slider colours are
+        // set by name below and the scrollbar gets the outline colour.
         //
         // highlightedText sits ON TOP of highlightedFill (the accent) — button
         // text-on, popup highlight. ForgeLookAndFeel hard-codes Theme::background
         // there because its surface is always near-black; a generated face can
         // be light (Iron Strip), so pick whichever of surface / text reads
         // better against the accent rather than assuming a dark ground.
-        const juce::Colour onAccent =
-            ThemeValidate::contrastRatio(ThemeValidate::parseColour(t.surface),
-                                         ThemeValidate::parseColour(t.accent))
-          >= ThemeValidate::contrastRatio(ThemeValidate::parseColour(t.text),
-                                          ThemeValidate::parseColour(t.accent))
-                ? surface : text;
+        // Black or white when neither does: one of those always reaches 4.5:1.
+        const juce::Colour fill = surface.overlaidWith(accent);
+        const auto onFill = [fill](juce::Colour c) { return contrast(fill.overlaidWith(c), fill); };
+        const auto better = [&onFill](juce::Colour a, juce::Colour b) { return onFill(a) >= onFill(b) ? a : b; };
+        juce::Colour onAccent = better(surface, text);
+        if (onFill(onAccent) < 4.5)
+            onAccent = better(juce::Colours::black, juce::Colours::white);
 
         setColourScheme ({
             surface,   // windowBackground
@@ -127,26 +125,20 @@ public:
             surface,   // menuBackground
             line,      // outline
             text,      // defaultText
-            accent,    // defaultFill      -- slider thumb
+            line,      // defaultFill      -- scrollbar, caret, selected text
             onAccent,  // highlightedText
-            accent,    // highlightedFill  -- slider track + rotary fill
+            accent,    // highlightedFill  -- a pressed button
             text       // menuText
         });
+        setColour(juce::Slider::thumbColourId,            accent);
+        setColour(juce::Slider::trackColourId,            accent);
+        setColour(juce::Slider::rotarySliderFillColourId, accent);
+        setColour(juce::TextEditor::highlightedTextColourId, text);
+        titleColour = toColour(t.textDim, Theme::textSecondary);
 
-        // A3d: the rotary TRACK cannot be a ColourScheme slot -- see
-        // drawRotarySlider's own comment below for why -- so it is computed
-        // and stored here instead, from the same validated `text` ink this
-        // constructor already resolved. README.md:253's "hairlines at 7-10%
-        // ink alpha" is the rule; 10% is GKnob.dc.html's own default
-        // (`rgba(255,255,255,.10)` on its dark reference, `text` there being
-        // near-white) and is used uniformly for both dark and light themes
-        // rather than the two distinct literals the mockups hand-tuned per
-        // face (Iron Strip: `rgba(28,27,24,.18)`) -- an 18% light-theme value
-        // is not derivable from "text at some alpha" without a second
-        // per-theme constant, so this is a deliberate simplification, not an
-        // oversight; a light face's track will read slightly fainter than its
-        // own mockup until that is revisited.
-        trackColour = text.withAlpha(0.10f);
+        // The part of a control's range it hasn't reached. The design's 10% ink
+        // could not be seen, so it is as strong as the outline.
+        trackColour = line;
 
         // ADR-038 F2: chip-styled ToggleButton colours, stored for the same
         // reason trackColour is -- drawToggleButton() below needs them on
@@ -163,7 +155,7 @@ public:
         chipOnFill  = accent;
         chipOnText  = onAccent;
         chipOffLine = line;
-        chipOffText = text.withAlpha(0.6f);
+        chipOffText = toColour(t.textDim, Theme::textSecondary);
     }
 
     // The SAME validated accent this constructor just built its ColourScheme
@@ -230,6 +222,8 @@ public:
     // Theme::Type::label()/sectionTitle() already fixed for that role -- only
     // the FAMILY changes, the size scale this codebase already tuned per
     // role does not.
+    juce::Colour titleColour;   // section titles (UiIr.h: textDim)
+
     juce::Font displayFont(float height)
     {
         return namedFont(displayFamilyFor(themeDisplayEnum), height);
@@ -261,108 +255,6 @@ public:
     {
         if (readout == "condensed-sans")  return "Barlow Condensed SemiBold";
         return "IBM Plex Mono";   // "mono", and any value this build predates
-    }
-
-    // A3d (ADR-035 Step 3 cont'd): the arc-knob GEOMETRY, per
-    // docs/design/incant-ui/GKnob.dc.html -- the exact SVG this class's own
-    // header comment named as "a separate step" when A3a shipped colour only.
-    // Ported formula-for-formula from that file's renderVals(): angle 0 is
-    // top-centre, increasing clockwise (GKnob's own
-    // `pt(a,r) = (cx + r*sin(a), cy - r*cos(a))`), which is the SAME
-    // convention juce::Path::addCentredArc documents (JUCE 7.0.9,
-    // juce_Path.h:462-464: "0 is the top-centre of the ellipse... clockwise"),
-    // so `rotaryStartAngle`/`rotaryEndAngle` need no rotation offset to reuse
-    // directly -- they already arrive in this convention from
-    // ParamGridPanel.cpp's `setRotaryParameters(pi*1.2f, pi*2.8f)` call,
-    // confirmed by reading that call site rather than assumed.
-    //
-    // WHY THIS CANNOT BE setColourScheme() ALONE, unlike every other widget
-    // this file touches only through colour: LookAndFeel_V4's own
-    // initialiseColours() (juce_LookAndFeel_V4.cpp:1401,
-    // `Slider::rotarySliderOutlineColourId` <- `ColourScheme::widgetBackground`)
-    // wires the TRACK to the same slot this class fills with `surface` -- the
-    // panel's own fill. The default drawRotarySlider (juce_LookAndFeel_V4.cpp
-    // :1064-1112) would therefore paint every rotary's track in the exact
-    // colour of the panel behind it: invisible by construction, on both
-    // ForgeLookAndFeel and this class, until this override exists. There is
-    // no UIColour slot for "ink at reduced alpha" (trackColour above), so
-    // recolouring alone cannot reach the mockups' faint-but-visible hairline
-    // track (README.md:253).
-    //
-    // The default implementation also draws the thumb as a filled ELLIPSE at
-    // the value angle (`g.fillEllipse`, juce_LookAndFeel_V4.cpp:1110-1111);
-    // GKnob draws a 2px LINE from 34% radius to just inside the arc instead.
-    // That geometry difference, not only the missing track colour, is why
-    // this overrides the whole method rather than layering a recolour on top
-    // of the inherited one.
-    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
-                          float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
-                          juce::Slider& slider) override
-    {
-        // Same 10px inset the default implementation uses
-        // (juce_LookAndFeel_V4.cpp:1070) -- kept so a face knob occupies the
-        // same footprint inside its cell as an un-faced one did.
-        const auto bounds = juce::Rectangle<int>(x, y, width, height).toFloat().reduced(10.0f);
-        const float diameter = juce::jmin(bounds.getWidth(), bounds.getHeight());
-        const float cx = bounds.getCentreX();
-        const float cy = bounds.getCentreY();
-
-        // GKnob.dc.html's own words: "stroke 4px at 52px diameter, scale with
-        // size" -- thickness is a proportion of diameter (4/52), not a fixed
-        // 4px regardless of the control's own sm/md/lg size, clamped to a
-        // sane range so a very small or very large knob never gets a
-        // hairline-thin or track-swallowing stroke.
-        const float strokeW = juce::jlimit(2.0f, 6.0f, diameter * (4.0f / 52.0f));
-        const float r = diameter / 2.0f - strokeW / 2.0f - 1.0f;
-
-        const float toAngle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
-
-        juce::Path track;
-        track.addCentredArc(cx, cy, r, r, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
-        g.setColour(trackColour);
-        g.strokePath(track, juce::PathStrokeType(strokeW, juce::PathStrokeType::curved,
-                                                  juce::PathStrokeType::rounded));
-
-        if (slider.isEnabled())
-        {
-            const auto fill = slider.findColour(juce::Slider::rotarySliderFillColourId);
-
-            // ADR-038 F1: ParamGridPanel::applyPresentation() tags a bipolar
-            // control (its REAL Faust range straddles zero -- Detune, Pan)
-            // with a "bipolarDetent" Component property: the NORMALISED
-            // position of real zero on that control's own range
-            // (-min/(max-min) -- never assumed to be 0.5, a symmetric range
-            // is not guaranteed). See that call site's own comment for why
-            // the tag exists at all rather than reading
-            // slider.getMinimum()/getMaximum() here directly. Absent for a
-            // unipolar control (NamedValueSet::operator[] on a missing key
-            // returns a void var). The angle arithmetic itself lives in
-            // GKnobGeometry.h, tested there without a JUCE dependency.
-            const juce::var detentVar   = slider.getProperties()["bipolarDetent"];
-            const bool      hasDetent   = ! detentVar.isVoid();
-            const float     detent      = hasDetent ? static_cast<float>(detentVar) : 0.0f;
-            const float arcStart =
-                GKnobGeometry::arcStartAngle(hasDetent, detent, rotaryStartAngle, rotaryEndAngle);
-
-            if (GKnobGeometry::arcHasFill(hasDetent, detent, sliderPos))
-            {
-                juce::Path value;
-                value.addCentredArc(cx, cy, r, r, 0.0f, arcStart, toAngle, true);
-                g.setColour(fill);
-                g.strokePath(value, juce::PathStrokeType(strokeW, juce::PathStrokeType::curved,
-                                                          juce::PathStrokeType::rounded));
-            }
-
-            // Pointer: a 2px line from 34% radius to just inside the arc
-            // (GKnob.dc.html: `pt(a, r*0.34)` to `pt(a, r - w - 1)`).
-            const auto atRadius = [&](float radius)
-            {
-                return juce::Point<float>(cx + radius * std::sin(toAngle),
-                                          cy - radius * std::cos(toAngle));
-            };
-            g.setColour(fill);
-            g.drawLine(juce::Line<float>(atRadius(r * 0.34f), atRadius(r - strokeW - 1.0f)), 2.0f);
-        }
     }
 
     // ADR-038 F2 (docs/sessions/020-generated-faces-v2.md, Track F): chip-
@@ -410,11 +302,6 @@ public:
     }
 
 private:
-    // A3d: see drawRotarySlider() above. Not a ColourScheme UIColour --
-    // computed once in the constructor, reused on every paint of every
-    // rotary this LookAndFeel draws.
-    juce::Colour trackColour = Theme::outline;
-
     // ADR-038 F2: see drawToggleButton() above. Same "computed once in the
     // constructor, not a ColourScheme slot" shape as trackColour.
     juce::Colour chipOnFill  = Theme::accent;
@@ -446,6 +333,25 @@ private:
     {
         return juce::Font(getTypefaceForFont(juce::Font(family, height, juce::Font::plain)))
                    .withHeight(height);
+    }
+
+    // `line` outlines this face's controls, and designs often pick one too faint to
+    // see. Move it towards the text colour until it reaches 3:1 on the surface.
+    static juce::Colour readable(juce::Colour line, juce::Colour surface, juce::Colour text)
+    {
+        const auto start = surface.overlaidWith(line), end = surface.overlaidWith(text);
+        auto c = start;
+        for (float t = 0.0f; t < 1.0f && contrast(c, surface) < 3.0; t += 0.05f)
+            c = start.interpolatedWith(end, t);
+        return c;
+    }
+
+    static double contrast(juce::Colour a, juce::Colour b)
+    {
+        const auto rgb = [](juce::Colour c) {
+            return ThemeValidate::parseColour("#" + c.toDisplayString(false).toStdString());
+        };
+        return ThemeValidate::contrastRatio(rgb(a), rgb(b));
     }
 
     // ThemeValidate returns colour strings and no juce type by design (its test

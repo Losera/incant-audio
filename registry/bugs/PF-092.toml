@@ -1,0 +1,9 @@
+title = "Two controls with the same name in different groups: one had no place in the window, the other could sit under the wrong heading"
+severity = "medium"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`host/Source/ParamGridPanel.cpp`"
+found = 2026-12-24
+closed = 2026-12-24
+closed_by = ["b237e4f", "test:host/tests/EditorSessionTest.cpp::scenario66_sameNameInTwoSections"]
+note = "#140"

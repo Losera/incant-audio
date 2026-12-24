@@ -228,8 +228,8 @@ bool renderFixture(const juce::File& dsp, const juce::File& outDir, Record& rec,
     rec.controls = s.editor.gridControlCountForTest();
     rec.windowW  = s.editor.getWidth();
     rec.windowH  = s.editor.getHeight();
-    rec.cols     = ParamGridLayout::columnsFor(rec.controls);
-    rec.rows     = ParamGridLayout::rowsFor(rec.controls);
+    rec.cols     = s.editor.gridColumnsForTest();
+    rec.rows     = rec.cols > 0 ? (rec.controls + rec.cols - 1) / rec.cols : 0;
 
     for (int i = 0; i < rec.controls; ++i)
     {

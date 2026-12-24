@@ -62,15 +62,15 @@ static juce::String statusForReason(const juce::String& reason, double retryAfte
     if (reason == "timeout")
         return "Timed out before a valid patch — try a simpler prompt.";
     if (reason == "invalid_faust")
-        return "The model's Faust did not compile after 3 attempts (see errors below).";
+        return "The model's Faust did not compile after 3 attempts (details above).";
     // Deliberately NOT folded into invalid_faust: a truncated program never
     // reached the compiler, the model did nothing wrong, and the useful advice is
     // "ask for something simpler" rather than "the generator produced bad Faust".
     if (reason == "truncated")
         return "The plugin was too large to finish — try asking for something simpler.";
     if (reason == "no_credentials")
-        return "No API key for the selected provider (see errors below).";
-    return "LLM error (see errors below).";
+        return "No API key for the selected provider (details above).";
+    return "LLM error (details above).";
 }
 
 // ── generate.py resolution (PF-065) ─────────────────────────────────────────
@@ -232,7 +232,12 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     promptInput.setScrollbarsShown(true);
     promptInput.setTextToShowWhenEmpty(
         juce::String(juce::CharPointer_UTF8(
-            "Describe your plugin\xe2\x80\xa6  (\xe2\x8c\x98/Ctrl+Enter to generate)")),
+           #if JUCE_MAC
+            "Describe your plugin\xe2\x80\xa6  (Cmd+Enter to generate)"
+           #else
+            "Describe your plugin\xe2\x80\xa6  (Ctrl+Enter to generate)"
+           #endif
+            )),
         Theme::textSecondary);
     promptInput.onSubmit        = [this] { submitPrompt(); };
     promptInput.onRecallHistory = [this]
@@ -264,6 +269,7 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
         historyBrowseIndex = -1;
         promptInput.setBrowsingHistory(false);
         if (onRecommendationInvalidated) onRecommendationInvalidated();
+        notifyIfHeightChanged();
     };
 
     // Seed from the processor -- the persisted source of truth since C6, same
@@ -300,6 +306,8 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
 
     addAndMakeVisible(generateButton);
     generateButton.onClick = [this] { submitPrompt(); };
+    generateButton.setColour(juce::TextButton::buttonColourId,  Theme::accent);
+    generateButton.setColour(juce::TextButton::textColourOffId, Theme::background);
 
     addAndMakeVisible(historyButton);
     historyButton.onClick = [this] { showHistoryMenu(); };
@@ -398,6 +406,7 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     addAndMakeVisible(providerSelector);
 
     modelField.setMultiLine(false);
+    modelField.setJustification(juce::Justification::centredLeft);
     modelField.setTextToShowWhenEmpty("model (blank = provider default)", Theme::textSecondary);
     modelField.setText(activeModel, juce::dontSendNotification);
     modelField.setTooltip(
@@ -407,6 +416,21 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     modelField.onReturnKey  = [this] { writeConfigFromPickers(); };
     modelField.onFocusLost  = [this] { writeConfigFromPickers(); };
     addAndMakeVisible(modelField);
+
+    optionsButton.setTooltip("Plugin type, new or changed patch, provider, model, history and paths.");
+    optionsButton.setToggleable(true);
+    optionsButton.setColour(juce::TextButton::buttonOnColourId, Theme::surfaceRaised);
+    optionsButton.setColour(juce::TextButton::textColourOnId, Theme::textPrimary);
+    optionsButton.onClick = [this] { setOptionsOpen(! optionsOpen); };
+    addAndMakeVisible(optionsButton);
+    setOptionsOpen(false);
+
+    // What a screen reader calls the parts that have no caption.
+    promptInput.setTitle("Prompt");
+    familySelector.setTitle("Plugin type");
+    refineSelector.setTitle("New or changed patch");
+    providerSelector.setTitle("Provider");
+    modelField.setTitle("Model");
 
     addAndMakeVisible(statusLabel);
     statusLabel.setText("Ready.", juce::dontSendNotification);
@@ -419,33 +443,6 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     addChildComponent(progressLabel);
     progressLabel.setJustificationType(juce::Justification::centredLeft);
     progressLabel.setColour(juce::Label::textColourId, Theme::progress);
-
-    // Error region: read-only (juce_TextEditor.h:130), multi-line + word-wrapped
-    // (:78), with scrollbars (:156) and no caret (:140). Starts hidden; shown by
-    // setError() and kept populated across a later successful compile.
-    addChildComponent(errorBox);
-    errorBox.setMultiLine(true, true);
-    errorBox.setReadOnly(true);
-    errorBox.setScrollbarsShown(true);
-    errorBox.setCaretVisible(false);
-    errorBox.setColour(juce::TextEditor::backgroundColourId, Theme::surface);
-    errorBox.setColour(juce::TextEditor::textColourId,       Theme::danger);
-
-    // No resolveThemeFont() call here -- this panel isn't attached under
-    // PluginForgeEditor yet (constructed from its member-initialiser list),
-    // so getLookAndFeel() would walk off the top of the tree and resolve
-    // against the process-default LookAndFeel: guaranteed wrong, and (worse)
-    // that default's fallback substitution for an unrecognised name has been
-    // observed to hand back a Typeface with an empty name in this
-    // environment, which trips juce_Font.cpp:229's jassert on construction.
-    // errorBox keeps whatever plain default TextEditor font already gives it
-    // until parentHierarchyChanged() below runs the real resolution, once
-    // this panel is actually attached.
-}
-
-void PromptPanel::applyFonts()
-{
-    errorBox.setFont(resolveThemeFont(errorBox, Theme::Type::mono()));
 }
 
 // ── ADR-032 v1 items 2 & 7 ──────────────────────────────────────────────────
@@ -514,7 +511,7 @@ void PromptPanel::openPathsCallout()
 {
     const PluginConfig cfg = PluginConfig::load();
 
-    struct PathsContent : juce::Component
+    struct PathsContent : juce::Component, juce::ComponentListener
     {
         juce::Label   scriptLabel { {}, "llm/generate.py" };
         juce::TextEditor scriptField;
@@ -522,6 +519,21 @@ void PromptPanel::openPathsCallout()
         juce::TextEditor pyField;
         juce::Label   resolvedLine;
         juce::TextButton saveButton { "Save" };
+        juce::String savedScript, savedPy;
+        juce::Component::SafePointer<juce::Component> editor;
+
+        // Escape: leave without saving what was typed. Leaving a field saves it, so put the
+        // old text back first.
+        void cancel()
+        {
+            scriptField.setText(savedScript, juce::dontSendNotification);
+            pyField.setText(savedPy, juce::dontSendNotification);
+            if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+            {
+                box->setVisible(false);
+                box->dismiss();
+            }
+        }
 
         PathsContent()
         {
@@ -531,6 +543,7 @@ void PromptPanel::openPathsCallout()
             {
                 addAndMakeVisible(e);
                 e->setMultiLine(false);
+                e->onEscapeKey = [this] { cancel(); };
             }
             addAndMakeVisible(saveButton);
             scriptField.setTextToShowWhenEmpty("blank = auto (dev walk / XDG install)",
@@ -539,7 +552,37 @@ void PromptPanel::openPathsCallout()
                                            Theme::textSecondary);
             resolvedLine.setColour(juce::Label::textColourId, Theme::textSecondary);
             resolvedLine.setJustificationType(juce::Justification::topLeft);
-            setSize(460, 176);
+            setSize(460, 226);   // five lines: a long path can take two
+        }
+
+        ~PathsContent() override
+        {
+            if (editor != nullptr)
+                editor->removeComponentListener(this);
+        }
+
+        // This window keeps its place, which a smaller editor would cut off.
+        void componentMovedOrResized(juce::Component&, bool, bool wasResized) override
+        {
+            if (wasResized)
+                cancel();
+        }
+
+        void parentHierarchyChanged() override
+        {
+            auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>();
+            if (e == nullptr)
+                return;   // no look to take them from yet
+            if (editor == nullptr)
+            {
+                editor = e;
+                e->addComponentListener(this);
+            }
+            for (auto* field : { &scriptField, &pyField })
+            {
+                applyThemeFont(*field, Theme::Type::body());
+                field->applyColourToAllText(field->findColour(juce::TextEditor::textColourId));
+            }
         }
 
         void resized() override
@@ -559,6 +602,8 @@ void PromptPanel::openPathsCallout()
     auto content = std::make_unique<PathsContent>();
     content->scriptField.setText(cfg.generateScriptPath, juce::dontSendNotification);
     content->pyField.setText(cfg.pythonPath, juce::dontSendNotification);
+    content->savedScript = cfg.generateScriptPath;
+    content->savedPy     = cfg.pythonPath;
     content->resolvedLine.setText(runtimeTooltip(), juce::dontSendNotification);
 
     auto* raw = content.get();
@@ -567,7 +612,9 @@ void PromptPanel::openPathsCallout()
     {
         if (safeThis != nullptr)
         {
-            safeThis->applyRuntimePaths(raw->scriptField.getText(), raw->pyField.getText());
+            raw->savedScript = raw->scriptField.getText();
+            raw->savedPy     = raw->pyField.getText();
+            safeThis->applyRuntimePaths(raw->savedScript, raw->savedPy);
             raw->resolvedLine.setText(safeThis->runtimeTooltip(), juce::dontSendNotification);
         }
     };
@@ -578,10 +625,13 @@ void PromptPanel::openPathsCallout()
     raw->scriptField.onFocusLost = commit;
     raw->pyField.onFocusLost = commit;
 
+    // Inside the plugin's window, so it has the plugin's look and closes with it.
+    auto* window = findParentComponentOfClass<juce::AudioProcessorEditor>();
     juce::CallOutBox::launchAsynchronously(
         std::move(content),
-        pathsButton.getScreenBounds(),
-        nullptr);
+        window != nullptr ? window->getLocalArea(&pathsButton, pathsButton.getLocalBounds())
+                          : pathsButton.getScreenBounds(),
+        window);
 }
 
 juce::String PromptPanel::runtimeTooltip() const
@@ -600,11 +650,6 @@ juce::String PromptPanel::runtimeTooltip() const
     if (! generateScript.existsAsFile())
         return "generation runtime: " + where + tail;
     return "generation runtime: " + where + "\n" + generateScript.getFullPathName() + tail;
-}
-
-void PromptPanel::parentHierarchyChanged()
-{
-    applyFonts();
 }
 
 PromptPanel::~PromptPanel()
@@ -628,11 +673,13 @@ void PromptPanel::shutdownWorker()
         stopping = true;
         hasJob   = false;               // drop anything queued but not started
         hasUiFaceJob = false;           // ditto for a pending ui_face job
+        hasSecondJob = false;
     }
 
     // Bump first, so a run that is mid-flight discards its result rather than
     // touching the processor on the way out.
     generation.fetch_add(1, std::memory_order_acq_rel);
+    secondStamp.fetch_add(1, std::memory_order_acq_rel);
 
     // Don't wait out a 180s subprocess cap on plugin teardown — the DAW is
     // closing. SIGKILL makes waitForProcessToFinish return promptly.
@@ -676,6 +723,7 @@ void PromptPanel::generateDirect() { queueRequest("generate"); }
 void PromptPanel::updateActionButton()
 {
     generateButton.setButtonText(refineSelector.getSelectedId() == 4 ? "Plan" : "Generate");
+    updateOptionsLabel();
 }
 
 void PromptPanel::queueRequest(const juce::String& action, const juce::var& designPlan,
@@ -687,9 +735,8 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
 
     pushHistory(text);
 
-    // PF-021: clear the previous run's error BEFORE starting this one. setError()
-    // deliberately retains text across a later success so the user can scroll
-    // back, but nothing ever cleared it on submit — so a prior failure sat on
+    // PF-021: clear the previous run's error BEFORE starting this one. A good compile
+    // clears it too. Before that, nothing ever cleared it on submit — so a prior failure sat on
     // screen through the next generation, including a successful one, and read as
     // the current result. The human reported exactly this on 2026-07-24.
     clearError();
@@ -699,6 +746,8 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
     // republishes them on success.
     lastPriorSourceDropped = false;
     lastPriorSourceRefused = false;
+
+    firstPatch = juce::var();   // a new prompt: no second version of the old one
 
     // Prevent double-submit. Re-enabled once the subprocess returns.
     generateButton.setEnabled(false);
@@ -764,6 +813,8 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
         // to produce its own newer compile and its own newer ui_face
         // request anyway.
         hasUiFaceJob      = false;
+        hasSecondJob      = false;
+        secondStamp.fetch_add(1, std::memory_order_acq_rel);
 
         if (! worker.joinable())        // started lazily, on first use
             worker = std::thread([this] { workerLoop(); });
@@ -784,7 +835,7 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
 // PromptPanel's user-facing "a generation is in flight" state, which is the
 // whole point of this being invisible when it works and silent when it
 // doesn't.
-void PromptPanel::requestUiFace(const juce::var& requestBody)
+void PromptPanel::requestUiFace(const juce::var& requestBody, const juce::String& key)
 {
     if (uiFaceSuppressed)
         return;   // PF-078: env-disabled (the snapshot harness). Same
@@ -798,6 +849,7 @@ void PromptPanel::requestUiFace(const juce::var& requestBody)
         if (stopping)
             return;                     // tearing down: drop the request
         pendingUiFaceBody = requestBody;
+        pendingUiFaceKey  = key;
         hasUiFaceJob      = true;
 
         if (! worker.joinable())        // started lazily, same as queueRequest
@@ -811,6 +863,25 @@ void PromptPanel::requestUiFace(const juce::var& requestBody)
     // (bounded by its own timeout) is simpler than adding a second kill path
     // and costs nothing observable, since only the LATEST pendingUiFaceBody
     // survives to run next regardless.
+    jobCv.notify_one();
+}
+
+void PromptPanel::patchIsLive(const juce::String& source)
+{
+    const auto body = std::exchange(firstPatch, juce::var());
+    const bool ask  = body.getProperty("faust_code", {}).toString() == source && source.isNotEmpty();
+    // Read now and not when the window opened: turning this off has to work at once.
+    if (ask)
+        if (const auto second = PluginConfig::load().secondProvider; second.isNotEmpty())
+            body.getDynamicObject()->setProperty("second_provider", second);
+    {
+        std::lock_guard<std::mutex> lock(jobMutex);
+        secondStamp.fetch_add(1, std::memory_order_acq_rel);
+        hasSecondJob = ask && ! stopping;
+        pendingSecondBody = hasSecondJob ? body : juce::var();
+    }
+    // The worker exists: it wrote the patch. A second version already being written
+    // sees the new stamp and stops.
     jobCv.notify_one();
 }
 
@@ -913,6 +984,7 @@ void PromptPanel::updateAutoFamilyLabel()
                              ? juce::String(activeProfile->promptBrief)
                              : "Generation family. Auto resolves deterministically from the prompt.";
     familySelector.setTooltip(currentFamilyHint);
+    updateOptionsLabel();
 }
 
 // ── Generation worker ───────────────────────────────────────────────────────
@@ -928,14 +1000,16 @@ void PromptPanel::workerLoop()
         juce::String family;
         juce::String refineMode, action, provider, model;
         juce::var designPlan;
-        juce::var uiFaceBody;
-        bool runReal = false;
+        juce::var uiFaceBody, secondBody;
+        juce::String uiFaceKey;
+        juce::uint64 stamp = 0;
+        bool runReal = false, runSecond = false;
         {
             std::unique_lock<std::mutex> lock(jobMutex);
             // ADR-035 §5/A3b: a ui_face job alone is also enough to wake this
             // loop, but a real job (checked first below) always takes
             // priority — see requestUiFace()'s header comment.
-            jobCv.wait(lock, [this] { return hasJob || hasUiFaceJob || stopping; });
+            jobCv.wait(lock, [this] { return hasJob || hasUiFaceJob || hasSecondJob || stopping; });
             if (stopping)
                 return;
 
@@ -955,18 +1029,28 @@ void PromptPanel::workerLoop()
                 hasJob       = false;
                 runReal      = true;
             }
-            else
+            else if (hasUiFaceJob)
             {
                 uiFaceBody   = pendingUiFaceBody;
+                uiFaceKey    = pendingUiFaceKey;
                 hasUiFaceJob = false;
+            }
+            else
+            {
+                secondBody   = pendingSecondBody;
+                stamp        = secondStamp.load(std::memory_order_acquire);
+                hasSecondJob = false;
+                runSecond    = true;
             }
         }
 
         if (runReal)
             runGeneration(prompt, myGeneration, mode, priorSource, kind, family,
                           refineMode, action, designPlan, provider, model);
+        else if (runSecond)
+            runSecondVersion(secondBody, stamp);
         else
-            runUiFace(uiFaceBody);
+            runUiFace(uiFaceBody, uiFaceKey);
     }
 }
 
@@ -990,19 +1074,45 @@ void PromptPanel::workerLoop()
 // function's own bounded wait already treats as an ordinary early return
 // (empty/partial output -> onUiFaceResult delivers a harmless non-object
 // var, same as any other failure).
-void PromptPanel::runUiFace(const juce::var& requestBody)
+void PromptPanel::runUiFace(const juce::var& requestBody, const juce::String& key)
 {
-    juce::Component::SafePointer<PromptPanel> safeThis(this);
-
-    const auto deliver = [safeThis](juce::var result)
+    // One bounded LLM call (llm/ui_face.py: max_tokens=1100, no compile-retry loop), so
+    // a shorter wait than a generation's.
+    static constexpr int kUiFaceTimeoutMs = 45 * 1000;
+    const auto result = runQuietly(requestBody, kUiFaceTimeoutMs, [this]
     {
-        juce::MessageManager::callAsync([safeThis, result]
-        {
-            if (safeThis == nullptr) return;
-            if (safeThis->onUiFaceResult) safeThis->onUiFaceResult(result);
-        });
-    };
+        std::lock_guard<std::mutex> lock(jobMutex);
+        return hasJob || stopping;
+    });
 
+    juce::Component::SafePointer<PromptPanel> safeThis(this);
+    juce::MessageManager::callAsync([safeThis, key, result]
+    {
+        if (safeThis != nullptr && safeThis->onUiFaceResult)
+            safeThis->onUiFaceResult(key, result);
+    });
+}
+
+void PromptPanel::runSecondVersion(const juce::var& requestBody, juce::uint64 stamp)
+{
+    static constexpr int kSecondVersionTimeoutMs = 300 * 1000;   // llm/CONTRACT.md
+    const auto cancelled = [this, stamp]
+    { return secondStamp.load(std::memory_order_acquire) != stamp; };
+    const auto result = runQuietly(requestBody, kSecondVersionTimeoutMs, cancelled);
+
+    juce::Component::SafePointer<PromptPanel> safeThis(this);
+    juce::MessageManager::callAsync([safeThis, requestBody, result, stamp]
+    {
+        // Checked here as well: a submit can land while this message is queued.
+        if (safeThis != nullptr && safeThis->onSecondVersion
+            && safeThis->secondStamp.load(std::memory_order_acquire) == stamp)
+            safeThis->onSecondVersion(requestBody, result);
+    });
+}
+
+juce::var PromptPanel::runQuietly(const juce::var& requestBody, int timeoutMs,
+                                  const std::function<bool()>& unwanted)
+{
     // A4-style request file (see runGeneration below): one JSON escaping
     // layer via juce::JSON::toString, not a hand-assembled payload — the
     // params array can contain arbitrary Faust label text.
@@ -1014,10 +1124,7 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
         juce::JSON::toString(requestBody, /* allOnOneLine */ true), false, false, "\n");
 
     if (! wroteRequest)
-    {
-        deliver(juce::var());
-        return;
-    }
+        return {};
 
     Subprocess child;
 
@@ -1045,22 +1152,15 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
     // is invisible to queueRequest()'s activeChild->kill() -- killing a
     // null activeChild does nothing.
     // Without this check, the ui_face subprocess starts anyway and the real
-    // job sits behind it for as long as this one takes to finish (up to
-    // kUiFaceTimeoutMs) -- caught by EditorSessionTest scenario 9's 30s-sleep
+    // job sits behind it for as long as this one takes to finish -- caught by EditorSessionTest scenario 9's 30s-sleep
     // teardown probe timing out at ~30s instead of returning promptly.
     // runGeneration below closes the exact same window the exact same way:
     // register activeChild FIRST (so a kill reaching it once it registers
     // can still succeed), THEN check "am I still wanted" before start().
     // hasJob is the read that matters (a real job always wins -- see
     // requestUiFace()'s header comment); `stopping` covers teardown.
-    {
-        std::lock_guard<std::mutex> lock(jobMutex);
-        if (hasJob || stopping)
-        {
-            deliver(juce::var());
-            return;
-        }
-    }
+    if (unwanted())
+        return {};
 
     const auto pythonExeCopy = this->pythonExe;
     juce::StringArray argv { pythonExeCopy, generateScript.getFullPathName(),
@@ -1070,21 +1170,18 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
         argv, Subprocess::wantStdOut | Subprocess::wantStdErr);
 
     if (! started)
-    {
-        deliver(juce::var());
-        return;
-    }
+        return {};
 
-    // Bounded wait, kill on expiry — same reasoning as runGeneration's own
-    // 180s cap, sized down: one bounded LLM call (llm/ui_face.py:
-    // max_tokens=1100, no compile-retry loop), not up to three attempts
-    // through a compile loop.
-    static constexpr int kUiFaceTimeoutMs = 45 * 1000;
-    if (! child.waitForProcessToFinish(kUiFaceTimeoutMs))
+    // Bounded wait, kill on expiry. In short steps, because a kill() that lands between
+    // the check above and start() reaches nothing, and this wait can be minutes long.
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + timeoutMs;
+    while (! child.waitForProcessToFinish(100))
     {
-        child.kill();
-        deliver(juce::var());
-        return;
+        if (unwanted() || juce::Time::getMillisecondCounterHiRes() >= deadline)
+        {
+            child.kill();
+            return {};
+        }
     }
 
     // FOUND THE HARD WAY, same investigation as the pre-start() check above:
@@ -1105,14 +1202,8 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
     // present (full EditorSessionTest run: 428/0 in ~60s, down from
     // 4-5 minutes with recurring stalls before this and the pre-start()
     // check above both existed).
-    {
-        std::lock_guard<std::mutex> lock(jobMutex);
-        if (hasJob || stopping)
-        {
-            deliver(juce::var());
-            return;
-        }
-    }
+    if (unwanted())
+        return {};
 
     const auto raw = child.readAllProcessOutput();
 
@@ -1125,12 +1216,9 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
     }
 
     if (jsonLine.isEmpty())
-    {
-        deliver(juce::var());
-        return;
-    }
+        return {};
 
-    deliver(juce::JSON::parse(jsonLine));
+    return juce::JSON::parse(jsonLine);
 }
 
 void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myGeneration,
@@ -1233,10 +1321,12 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
                                    || priorSource.isNotEmpty() || kind.isNotEmpty()
                                    || refineMode.isNotEmpty()
                                    || provider.isNotEmpty() || model.isNotEmpty();
+        juce::var request;
         if (needsRequestFile)
         {
             requestFile.emplace(".json");
             auto* obj = new juce::DynamicObject();
+            request = juce::var(obj);
             obj->setProperty("prompt", promptText);
             obj->setProperty("action", action);
             obj->setProperty("prior_source", priorSource);
@@ -1259,7 +1349,7 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
             // other write in this codebase already avoids it, for no reason to
             // be the one exception.
             usedRequestFile = requestFile->getFile().replaceWithText(
-                juce::JSON::toString(juce::var(obj), /* allOnOneLine */ true),
+                juce::JSON::toString(request, /* allOnOneLine */ true),
                 false, false, "\n");
         }
 
@@ -1524,6 +1614,27 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         // DAW-saved session persists what was asked for, not just the code.
         // `mode` is the one captured at submit (see submitPrompt), not a fresh
         // read of the toggle.
+        //
+        // A new patch can have a second version, so its request is kept, with what the
+        // answer added. Add and Redo change a patch the user already has: those get none.
+        // Posted first, so it is there before the compile reports back.
+        const auto author = parsed.getProperty("provider", {}).toString();
+        if (mode == PluginForgeProcessor::LoadMode::Fresh && author.isNotEmpty() && request.isObject())
+        {
+            auto* body = request.getDynamicObject();
+            body->setProperty("action", "alternate");
+            body->setProperty("faust_code", faustCode);
+            body->setProperty("provider", author);
+            body->setProperty("model", parsed.getProperty("model", {}).toString());
+            juce::MessageManager::callAsync([safeThis, request, myGeneration]
+            {
+                if (safeThis == nullptr
+                    || safeThis->generation.load(std::memory_order_acquire) != myGeneration)
+                    return;
+                safeThis->firstPatch = request;
+            });
+        }
+
         proc.loadFaustCode(faustCode, juce::String(prompt), mode,
                            resolvedFamily, familySource);
 
@@ -1555,22 +1666,14 @@ void PromptPanel::setStatus(const juce::String& text)
 
 void PromptPanel::setError(const juce::String& fullText)
 {
-    // Kept verbatim (no truncation) and retained across a later COMPILE success so
-    // the user can still scroll back through the last failure. It is cleared on
-    // the next SUBMIT — see clearError() and PF-021 for why that distinction is
-    // the whole bug.
-    errorBox.setText(fullText, juce::dontSendNotification);
-    errorBox.setVisible(true);
-    errorBox.moveCaretToTop(false);   // show the first line, not the tail
+    errorText = fullText;
+    if (onErrorChanged)
+        onErrorChanged();
 }
 
 void PromptPanel::clearError()
 {
-    // PF-021. Retaining an error across a later success is a deliberate feature
-    // (the user may still want to read it); retaining it across a NEW RUN is the
-    // defect, because the stale text then reads as this run's result.
-    errorBox.setText({}, juce::dontSendNotification);
-    errorBox.setVisible(false);
+    setError({});
 }
 
 void PromptPanel::setRefineModesAvailable(bool available)
@@ -1584,7 +1687,10 @@ void PromptPanel::setRefineModesAvailable(bool available)
     // actually drives today, but cheap enough to make correct rather than
     // merely likely-fine.
     if (! available && refineSelector.getSelectedId() != 1)
+    {
         refineSelector.setSelectedId(1, juce::dontSendNotification);
+        updateActionButton();
+    }
 }
 
 // ── Progress animation ──────────────────────────────────────────────────────
@@ -1663,6 +1769,7 @@ void PromptPanel::pushHistory(const juce::String& prompt)
 void PromptPanel::showHistoryMenu()
 {
     juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());   // a menu is its own window and inherits nothing
 
     if (promptHistory.isEmpty())
     {
@@ -1705,79 +1812,150 @@ void PromptPanel::restoreFromHistory(const juce::String& prompt)
 {
     promptInput.setText(prompt, juce::dontSendNotification);
     promptInput.moveCaretToEnd();
-    promptInput.grabKeyboardFocus();
+    notifyIfHeightChanged();
+    focusPrompt();
     promptInput.setBrowsingHistory(true);   // C6: lets up-arrow keep cycling
 }
 
 // ── Layout ──────────────────────────────────────────────────────────────────
+void PromptPanel::OptionsButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
+{
+    auto& lf = getLookAndFeel();
+    lf.drawButtonBackground(g, *this, findColour(getToggleState() ? buttonOnColourId : buttonColourId),
+                            highlighted, down);
+
+    auto r = getLocalBounds().reduced(10, 0);
+    const auto arrow = r.removeFromRight(10).toFloat().withSizeKeepingCentre(9.0f, 5.0f);
+    r.removeFromRight(6);
+
+    g.setColour(findColour(textColourOffId));
+    g.setFont(lf.getTextButtonFont(*this, getHeight()));
+    g.drawFittedText(getButtonText(), r, juce::Justification::centredLeft, 1);
+
+    // Points the way the options will move: up to open, down to close.
+    const bool up = ! getToggleState();
+    juce::Path p;
+    p.startNewSubPath(arrow.getX(), up ? arrow.getBottom() : arrow.getY());
+    p.lineTo(arrow.getCentreX(), up ? arrow.getY() : arrow.getBottom());
+    p.lineTo(arrow.getRight(), up ? arrow.getBottom() : arrow.getY());
+    g.strokePath(p, juce::PathStrokeType(1.5f));
+}
+
+void PromptPanel::parentHierarchyChanged()
+{
+    applyThemeFont(promptInput, Theme::Type::body().withHeight(14.0f));
+    applyThemeFont(modelField, Theme::Type::body());
+}
+
+int PromptPanel::inputHeight() const
+{
+    // Grows with the prompt, then scrolls.
+    return juce::jlimit(Metrics::inputMinH, Metrics::inputMaxH, promptInput.getTextHeight() + 16);
+}
+
+int PromptPanel::collapsedHeight() const
+{
+    return Metrics::padTop + Metrics::inputMinH + Metrics::gap + Metrics::statusH + Metrics::gap;
+}
+
+int PromptPanel::preferredHeight() const
+{
+    return collapsedHeight() - Metrics::inputMinH + inputHeight()
+           + (optionsOpen ? Metrics::optionsH + Metrics::gap : 0);
+}
+
+juce::Rectangle<int> PromptPanel::meterSlot() const
+{
+    return juce::Rectangle<int>(getWidth() - Metrics::padX - Metrics::meterW,
+                                getHeight() - Metrics::gap - Metrics::statusH,
+                                Metrics::meterW, Metrics::statusH)
+        .withSizeKeepingCentre(Metrics::meterW, Metrics::meterH);
+}
+
+void PromptPanel::notifyIfHeightChanged()
+{
+    if (preferredHeight() != getHeight() && onHeightChanged)
+        onHeightChanged();
+}
+
+void PromptPanel::setOptionsOpen(bool shouldBeOpen)
+{
+    optionsOpen = shouldBeOpen;
+    optionsButton.setToggleState(optionsOpen, juce::dontSendNotification);
+    for (auto* c : optionWidgets())
+        c->setVisible(optionsOpen);
+    notifyIfHeightChanged();
+}
+
+std::array<juce::Component*, 6> PromptPanel::optionWidgets()
+{
+    return { &familySelector, &refineSelector, &providerSelector, &modelField,
+             &historyButton, &pathsButton };
+}
+
+void PromptPanel::updateOptionsLabel()
+{
+    // The two choices that decide what Generate will do stay readable while the
+    // options are closed. A narrow bar has room for one: the mode, unless it is New.
+    const auto family = selectedFamilyId() == "auto"
+        ? juce::String(GenerationProfiles::resolveAuto(promptInput.getText(), PF_IS_SYNTH != 0).displayName)
+        : familySelector.getText();
+    const auto mode = refineSelector.getSelectedId();
+    optionsButton.setButtonText(getWidth() < Metrics::narrowW ? (mode == 1 ? juce::String("Options") : refineSelector.getText())
+        : family + (mode == 2 ? ", add" : mode == 3 ? ", redo" : mode == 4 ? ", plan" : ", new patch"));
+}
+
 void PromptPanel::resized()
 {
-    // Bounds-robust: the panel lays its children out inside whatever rectangle the
-    // shell hands it (Chrome::promptH -- 220px as of 2026-08-12, not the 108px this
-    // comment named when it was written pre-split). In a shallow band the error
-    // region and progress row simply collapse to zero height rather than overflow.
-    // juce::Rectangle::removeFrom* clamps to the space available, so nothing
-    // overruns or asserts.
-    auto area = getLocalBounds();
-    const int gap = 6, buttonH = 28, progressH = 18, statusH = 20;
-
-    // Reserve the fixed control rows from the BOTTOM so the prompt + error region
-    // absorb the slack and the controls stay visible even in a shallow band.
-    auto statusR = area.removeFromBottom(statusH);
-    auto progressR = area.removeFromBottom(progressH);
+    // Carved from the bottom, so a bar squeezed by a tiny window loses the options
+    // before it loses Generate.
+    const int gap = Metrics::gap;
+    auto area = getLocalBounds().reduced(Metrics::padX, 0);
     area.removeFromBottom(gap);
 
-    // Three control rows, bottom-up: actions (generateButton/historyButton),
-    // generation options (familySelector/refineSelector), and — since ADR-032 v1
-    // — the provider/model picker. Was one row until 2026-08-12 (split when 65/35
-    // narrowed the right column and refineSelector dropped to 0px, session 010 §3);
-    // the picker row is the third. Chrome::promptH funds all three.
-    auto actionRow = area.removeFromBottom(buttonH);   // generateButton, historyButton
-    area.removeFromBottom(gap);
-    auto genRow = area.removeFromBottom(buttonH);       // familySelector, refineSelector
-    area.removeFromBottom(gap);
-    // Third control row (ADR-032 item 2): providerSelector + modelField. The
-    // Chrome::promptH budget grew by (buttonH + gap) to fund it; in a shallow
-    // band it collapses the same way genRow's widgets do — the picker is a
-    // set-once preference, not needed to generate.
-    auto optRow = area.removeFromBottom(buttonH);
-    area.removeFromBottom(gap);
-
-    // Remaining top area splits between the prompt (min 60px per Prompt B, growing
-    // to ~half the slack) and the error region (everything left over).
-    const int promptH = juce::jlimit(60,
-                                     juce::jmax(60, area.getHeight() - 24),
-                                     juce::jmax(60, area.getHeight() / 2));
-    promptInput.setBounds(area.removeFromTop(promptH));
-    area.removeFromTop(gap);
-    errorBox.setBounds(area);   // may be zero-height until S3 widens the band
-
-    generateButton.setBounds(actionRow.removeFromLeft(110));
-    actionRow.removeFromLeft(gap);
-    historyButton.setBounds(actionRow.removeFromLeft(90));
-    // "Paths…" is right-aligned so it never crowds Generate; in a band too
-    // narrow for it the ComboBoxes below already collapse the same way.
-    pathsButton.setBounds(actionRow.removeFromRight(juce::jmin(72, actionRow.getWidth())));
-
-    // Family selector: generation-time family override, replacing the old
-    // Instrument/Effect kind selector (main, "deterministic plugin families";
-    // kind is now fixed to the build target, PluginEditor.h's kindForTest()).
-    // Wider than kindSelector was (150 vs 90) -- "Drum Synth"/"Granular Effect"
-    // and the "Auto -> <resolved>" label both need more room than "Effect" did.
-    // Fixed-ish width; if the band is too narrow the ComboBox collapses below
-    // its text and the user still has History + Generate.
-    familySelector.setBounds(genRow.removeFromLeft(150));
-    genRow.removeFromLeft(gap);
-    // Takes whatever is left rather than a fixed width, so the selector simply
-    // disappears in a band too narrow for it instead of overlapping familySelector.
-    refineSelector.setBounds(genRow);
-
-    // Provider picker: fixed-ish, same width as familySelector; model field takes
-    // the rest (same collapse-gracefully contract as refineSelector above).
-    providerSelector.setBounds(optRow.removeFromLeft(150));
-    optRow.removeFromLeft(gap);
-    modelField.setBounds(optRow);
-
-    progressLabel.setBounds(progressR);
+    auto statusR = area.removeFromBottom(Metrics::statusH);
+    statusR.removeFromRight(Metrics::meterW + 12);
+    progressLabel.setBounds(statusR.removeFromRight(juce::jmin(240, statusR.getWidth() / 2)));
     statusLabel.setBounds(statusR);
+    area.removeFromBottom(gap);
+
+    auto row = area.removeFromBottom(inputHeight());
+    generateButton.setBounds(row.removeFromRight(110).removeFromBottom(Metrics::inputMinH));
+    row.removeFromRight(gap);
+    optionsButton.setBounds(row.removeFromRight(getWidth() < Metrics::narrowW ? 84 : 170)
+                                .removeFromBottom(Metrics::inputMinH));
+    row.removeFromRight(gap);
+    promptInput.setBounds(row);
+
+    if (optionsOpen)
+    {
+        area.removeFromBottom(gap);
+        auto opts = area.removeFromBottom(Metrics::optionsH);
+        familySelector.setBounds(opts.removeFromLeft(150));
+        opts.removeFromLeft(gap);
+        refineSelector.setBounds(opts.removeFromLeft(80));
+        opts.removeFromLeft(gap);
+        pathsButton.setBounds(opts.removeFromRight(64));
+        opts.removeFromRight(gap);
+        historyButton.setBounds(opts.removeFromRight(68));
+        opts.removeFromRight(gap);
+        providerSelector.setBounds(opts.removeFromLeft(112));
+        opts.removeFromLeft(gap);
+        modelField.setBounds(opts);
+    }
+
+    updateOptionsLabel();
+}
+
+std::vector<std::pair<juce::String, juce::Rectangle<int>>> PromptPanel::partsForTest() const
+{
+    std::vector<std::pair<juce::String, juce::Rectangle<int>>> out;
+    const std::pair<const char*, const juce::Component*> parts[] = {
+        { "prompt", &promptInput }, { "options button", &optionsButton }, { "generate", &generateButton },
+        { "family", &familySelector }, { "mode", &refineSelector }, { "provider", &providerSelector },
+        { "model", &modelField }, { "history", &historyButton }, { "paths", &pathsButton },
+        { "status", &statusLabel }, { "progress", &progressLabel } };
+    for (const auto& [name, c] : parts)
+        if (c->isVisible()) out.push_back({ name, c->getBounds() });
+    return out;
 }

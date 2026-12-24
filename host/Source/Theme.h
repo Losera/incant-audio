@@ -41,7 +41,7 @@ namespace Theme
 // Why: pure black + a single warm ember accent is a deliberate departure from
 // "conventional pro-audio blue" toward something more distinctive -- the
 // stated goal of the design review that chose it. Ember also reads as one
-// family with `progress`/`meterHot` (both warm), rather than pairing a cool
+// family with `progress` (also warm), rather than pairing a cool
 // accent against warm status colours the way Tokyo Night did.
 //
 // Contrast against `background`, measured with the WCAG relative-luminance
@@ -52,11 +52,14 @@ namespace Theme
 //   accent        #ff4b1f on background   6.09:1  AA
 //   progress      #ffb03d on background  11.19:1  AAA
 //   danger        #ec3b52 on background   5.16:1  AA
-//   meterHot      #ff8f4d on background   9.01:1  AAA
-//   outline       #383838 on background   1.74:1  FAILS AA for body text. It
-//                 is for disabled states and hairline outlines, never
-//                 required text -- same role and same failing status the
-//                 Tokyo Night outline token carried.
+//   meter         #3ecf8e on background  10.18:1  AAA
+//   outline       #6b665e on background   3.58:1  enough for the edge of a control
+//                 (WCAG 1.4.11 asks 3:1), not for text. It also holds on surface and
+//                 surfaceRaised: EditorSessionTest scenario 67.
+//   hairline      #383838 on background   1.74:1  decoration only: dividers and grooves.
+//
+// Orange marks a value, and Generate. Nothing else is orange, so it always means
+// "this is what you set" (ADR-036, amended 2026-12-24).
 //
 // ONE DELIBERATE DEVIATION from the design review's concept 05 table: it
 // specifies danger as #e0263f, which computes to 4.39:1 -- below the 4.5
@@ -69,13 +72,14 @@ inline const juce::Colour background    { 0xff050505 };  // window background
 inline const juce::Colour surface       { 0xff0c0c0c };  // panel/code-editor background
 inline const juce::Colour surfaceSunken { 0xff000000 };  // meter track and line-number wells
 inline const juce::Colour surfaceRaised { 0xff131313 };  // cards and raised controls
-inline const juce::Colour outline       { 0xff383838 };  // hairlines and disabled states
+inline const juce::Colour outline       { 0xff6b665e };  // the edge of a control
+inline const juce::Colour hairline      { 0xff383838 };  // dividers and grooves, decoration only
 inline const juce::Colour textPrimary   { 0xfff5f0e6 };  // primary text
 inline const juce::Colour textSecondary { 0xff8a8378 };  // panel headers and supporting text
-inline const juce::Colour accent        { 0xffff4b1f };  // values, focus, and meter cool end
-inline const juce::Colour progress      { 0xffffb03d };  // in-progress / working state
+inline const juce::Colour accent        { 0xffff4b1f };  // values and Generate
+inline const juce::Colour progress      { 0xffffb03d };  // working state, and the loud end of the meter
 inline const juce::Colour danger        { 0xffec3b52 };  // error-region text
-inline const juce::Colour meterHot      { 0xffff8f4d };  // clipping-proximity signal only
+inline const juce::Colour meter         { 0xff3ecf8e };  // sound: the level meter and a held key
 
 // ── Generated-plugin accent swatches (ADR-022 §3, T7) ──────────────────────
 // A small, fixed set of alternative accents ParamGridPanel::derivePalette

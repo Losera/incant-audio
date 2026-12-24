@@ -1,5 +1,7 @@
 #include "RecommendationPanel.h"
 #include "Theme.h"
+#include "ForgeLookAndFeel.h"
+#include <juce_audio_processors/juce_audio_processors.h>
 
 namespace
 {
@@ -12,9 +14,33 @@ juce::String property(const juce::var& value, const juce::Identifier& name)
 {
     return value.isObject() ? value.getProperty(name, {}).toString() : juce::String();
 }
+
+struct Row : juce::Component
+{
+    // The look is known only once the row is in the window.
+    void parentHierarchyChanged() override
+    {
+        if (findParentComponentOfClass<juce::AudioProcessorEditor>() == nullptr)
+            return;
+        for (auto* child : getChildren())
+            if (auto* box = dynamic_cast<juce::TextEditor*>(child))
+                applyThemeFont(*box, Theme::Type::body());
+    }
+};
+
+// A text box keeps Escape to itself (juce_TextEditor.cpp:2166). Hand it to the window,
+// which closes the error sheet with it.
+void passEscapeOn(juce::TextEditor& box)
+{
+    box.onEscapeKey = [&box]
+    {
+        if (auto* window = box.findParentComponentOfClass<juce::AudioProcessorEditor>())
+            window->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+    };
+}
 }
 
-struct RecommendationPanel::ModuleRow : juce::Component
+struct RecommendationPanel::ModuleRow : Row
 {
     juce::TextEditor name, purpose;
     juce::TextButton up { "Up" }, down { "Dn" }, remove { "X" };
@@ -25,6 +51,8 @@ struct RecommendationPanel::ModuleRow : juce::Component
             addAndMakeVisible(c);
         name.setTextToShowWhenEmpty("Module", juce::Colours::grey);
         purpose.setTextToShowWhenEmpty("Purpose", juce::Colours::grey);
+        passEscapeOn(name);
+        passEscapeOn(purpose);
     }
     void resized() override
     {
@@ -37,7 +65,7 @@ struct RecommendationPanel::ModuleRow : juce::Component
     }
 };
 
-struct RecommendationPanel::ControlRow : juce::Component
+struct RecommendationPanel::ControlRow : Row
 {
     juce::TextEditor name, purpose;
     juce::ComboBox module;
@@ -52,6 +80,8 @@ struct RecommendationPanel::ControlRow : juce::Component
             addAndMakeVisible(c);
         name.setTextToShowWhenEmpty("Control", juce::Colours::grey);
         purpose.setTextToShowWhenEmpty("Audible purpose", juce::Colours::grey);
+        passEscapeOn(name);
+        passEscapeOn(purpose);
         hints.setColour(juce::Label::textColourId, Theme::textSecondary);
         hints.setJustificationType(juce::Justification::centredLeft);
     }
