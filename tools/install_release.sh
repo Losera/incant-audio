@@ -52,24 +52,31 @@ generate_script="$data_dir/llm/generate.py"
 # not on whatever python3 (if any) a launcher-started DAW inherits.
 venv_dir="$data_dir/venv"
 python_bin=""
-has_packages() { "$1" -c 'import tomllib, httpx, dotenv' >/dev/null 2>&1; }
-# A venv made by another tool can lack pip and still hold every package. Add pip to it
-# instead of replacing it: offline, the new one would stay empty.
-venv_works() {
+has_packages() {
+  "$1" -c 'import tomllib, httpx, dotenv, anthropic; from google import genai' >/dev/null 2>&1
+}
+venv_has_pip() {
   local py="$venv_dir/bin/python3"
-  { "$py" -c 'import tomllib' && { "$py" -c 'import pip' || "$py" -m ensurepip; }; } >/dev/null 2>&1 \
-    || has_packages "$py"
+  { "$py" -c 'import tomllib' && { "$py" -c 'import pip' || "$py" -m ensurepip; }; } >/dev/null 2>&1
+}
+install_packages() {
+  "$venv_dir/bin/python3" -m pip install --quiet -r "$data_dir/requirements.txt"
 }
 
-if ! venv_works; then
+if ! venv_has_pip; then
   # Whatever is there keeps an old Python through an upgrade, or was left half built.
   # Move it aside instead of clearing it: it can be a link, or hold the user's files.
   old_venv=""
+  old_has_packages=false
   if [[ -e "$venv_dir" || -L "$venv_dir" ]]; then
+    has_packages "$venv_dir/bin/python3" && old_has_packages=true
     old_venv="$(mktemp -u "$venv_dir.old-XXXXXX")"
     mv -T "$venv_dir" "$old_venv"
   fi
-  if "$python" -m venv "$venv_dir" && venv_works; then
+  # Offline the new one stays empty, so one that has every package is only given up once
+  # the new one has them too.
+  if "$python" -m venv "$venv_dir" && venv_has_pip \
+     && { [[ "$old_has_packages" == false ]] || install_packages; }; then
     [[ -z "$old_venv" ]] || \
       printf 'Moved the old Python venv to %s. Nothing uses it now. Look for files of yours before you delete it.\n' "$old_venv"
   else
@@ -78,15 +85,19 @@ if ! venv_works; then
   fi
 fi
 
-if venv_works; then
+if venv_has_pip; then
   python_bin="$venv_dir/bin/python3"
-  if "$python_bin" -m pip install --quiet -r "$data_dir/requirements.txt"; then
+  if install_packages; then
     printf 'The generation dependencies are in the Python venv at %s\n' "$venv_dir"
   else
     printf 'WARNING: pip install failed (offline?). The venv interpreter is recorded;\n'
     printf '         finish it later:  %q -m pip install -r %q\n' \
            "$python_bin" "$data_dir/requirements.txt"
   fi
+elif has_packages "$venv_dir/bin/python3"; then
+  python_bin="$venv_dir/bin/python3"
+  printf 'WARNING: the Python venv at %s has no pip, and a new one could not be filled (offline?).\n' "$venv_dir"
+  printf '         It has the packages, so it is still used, but they were not updated. Run this again when online.\n'
 else
   # Any of them can already have the packages, not only the first one that is new enough.
   system="$python"

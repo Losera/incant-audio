@@ -212,18 +212,29 @@ def _shim(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
-@pytest.mark.parametrize("pip, kept", [
-    ('*ensurepip*) exit 0;; *"pip install"*) exit 1;;', True),   # pip can be added; offline
-    ("*pip*) exit 1;;", True),                                   # it can't, the packages are there
-    ("*pip*|*httpx*) exit 1;;", False),                          # nothing to keep
+@pytest.mark.parametrize("old, online, kept, says", [
+    # pip can be added
+    ('*ensurepip*) exit 0;; *"pip install"*) exit 1;;', False, True, "pip install failed"),
+    # it can't, and the packages are there: replaced only by a venv that has them too
+    ("*pip*) exit 1;;", False, True, "were not updated"),
+    ("*pip*) exit 1;;", True, False, "Moved the old Python venv"),
+    # some packages are missing, or all of them: nothing to keep
+    ("*pip*|*genai*) exit 1;;", False, False, "Moved the old Python venv"),
+    ("*pip*|*anthropic*) exit 1;;", False, False, "Moved the old Python venv"),
+    ("*pip*|*httpx*) exit 1;;", False, False, "Moved the old Python venv"),
 ])
-def test_a_venv_without_pip_is_replaced_only_if_it_has_no_packages(tmp_path, pip, kept):
+def test_a_venv_without_pip_is_only_given_up_for_a_better_one(tmp_path, old, online, kept, says):
     package = _fake_package(tmp_path)
     venv = tmp_path / "data/pluginforge/venv"
-    _shim(venv / "bin/python3", f'case "$*" in {pip} *import*pip*) exit 1;; esac')
-    out = subprocess.run(["bash", str(package / "install.sh")], env=_install_env(tmp_path),
+    _shim(venv / "bin/python3", f'case "$*" in {old} *import*pip*) exit 1;; esac')
+    (venv / "old").touch()
+    if not online:
+        (package / "runtime/requirements.txt").write_text("not-a-real-package\n")
+    env = {**_install_env(tmp_path), "PIP_NO_INDEX": "1"}
+    out = subprocess.run(["bash", str(package / "install.sh")], env=env,
                          text=True, check=True, capture_output=True).stdout
-    assert ("Moved the old Python venv" not in out) == kept
+    assert (venv / "old").exists() == kept and says in out, out
+    assert len(list(venv.parent.glob("venv.old-*"))) == (not kept)
     config = json.loads((tmp_path / "config/pluginforge/config.json").read_text())
     assert config["python_path"] == str(venv / "bin/python3")
 
