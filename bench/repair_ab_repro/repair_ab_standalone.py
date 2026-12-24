@@ -46,7 +46,7 @@ EXAMPLES
         --out run_local.json
     python3 ../score_repair_ab.py run_local.json --screen ../corpora/repair_corpus_20260830.json
 
-    # a hosted OpenAI-compatible endpoint (Groq shown; any works)
+    # a free hosted endpoint (Groq shown; see FREE-ONLY below)
     GROQ_API_KEY=... python3 repair_ab_standalone.py \
         --corpus ../corpora/repair_corpus_20260830.json \
         --arms A,B --backend openai \
@@ -56,6 +56,13 @@ EXAMPLES
 
     macOS: ollama binds 127.0.0.1 by default and a container / a different host
     can't reach it. Start it with  OLLAMA_HOST=0.0.0.0 ollama serve.
+
+FREE-ONLY
+    A model on this machine (localhost, 127.0.0.1, ::1) always runs. So does any
+    model on Groq, and an OpenRouter model whose name ends in ":free". Everything
+    else might cost money and is refused before the first request, unless you set
+    PLUGINFORGE_ALLOW_PAID=1. From inside a container, a model on the host counts
+    as "everything else" too.
 
 TRANSPORT FAILURES ARE NOT REPAIR FAILURES
     A 429 / 5xx / timeout / truncated response is retried (exp backoff,
@@ -97,6 +104,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 # ── locate the shared PluginForge modules ────────────────────────────────────
@@ -173,6 +181,31 @@ def strip_code_fences(text: str) -> str:
     body = after_open.split("\n", 1)[1] if "\n" in after_open else ""
     body = body.split("```", 1)[0].strip()
     return body or stripped
+
+
+# ── the free-only rule — vendored from llm/providers.py::assert_free ──────────
+# (same reason as above, and the repro image has no llm/providers.py.) The free
+# hosted endpoints, each with the ending a model name needs to be free there.
+# tests/test_repair_ab_standalone.py pins both tables to the provider registry.
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+FREE_HOSTED = {
+    "https://api.groq.com/openai/v1": "",
+    "https://openrouter.ai/api/v1": ":free",
+}
+
+
+def may_run(endpoint: str, model: str) -> bool:
+    """True when this can't cost money, or PLUGINFORGE_ALLOW_PAID=1 is set."""
+    if os.environ.get("PLUGINFORGE_ALLOW_PAID") == "1":
+        return True
+    try:
+        if urlsplit(endpoint).hostname in LOCAL_HOSTS:
+            return True
+    except ValueError:  # not a URL
+        return False
+    suffix = FREE_HOSTED.get(endpoint.rstrip("/"))
+    return suffix is not None and model.endswith(suffix)
 
 
 # ── generation backends ─────────────────────────────────────────────────────
@@ -485,6 +518,11 @@ def main() -> int:
         return 2
     if not Path(args.system_prompt).is_file():
         print(f"[!] --system-prompt not found: {args.system_prompt}", file=sys.stderr)
+        return 2
+    if not may_run(args.endpoint, args.model):
+        print(f"[!] {args.model!r} at {args.endpoint} is not on this machine or on the "
+              f"free list, so it might cost money. Set PLUGINFORGE_ALLOW_PAID=1 to run "
+              f"it anyway.", file=sys.stderr)
         return 2
     return run(args)
 
