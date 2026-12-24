@@ -1,7 +1,9 @@
 //! `forge check` validates registry/. `forge render` writes the documents made from it.
 //! The file format is described in registry/README.md, the reasons in ADR-047.
 
+mod adr;
 mod bugs;
+mod records;
 
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
@@ -38,7 +40,7 @@ fn main() -> ExitCode {
         eprintln!("forge: no registry/ folder here or in any parent folder");
         return ExitCode::from(2);
     };
-    let (count, problems) = run(&root, &cli.command);
+    let ((bugs, adrs), problems) = run(&root, &cli.command);
     for problem in &problems {
         eprintln!("{problem}");
     }
@@ -46,38 +48,54 @@ fn main() -> ExitCode {
         eprintln!("forge: {} problem(s)", problems.len());
         return ExitCode::FAILURE;
     }
-    println!("forge: {count} bugs, no problems");
+    println!("forge: {bugs} bugs and {adrs} decisions, no problems");
     ExitCode::SUCCESS
 }
 
-/// The number of bugs, and everything wrong with them. Anything wrong fails the command.
-fn run(root: &Path, command: &Command) -> (usize, Vec<String>) {
-    let loaded = bugs::load(root);
-    let mut problems = loaded.problems;
-    problems.extend(bugs::check(root, &loaded.bugs));
+/// How many bugs and decisions there are, and everything wrong with them. Anything wrong
+/// fails the command.
+fn run(root: &Path, command: &Command) -> ((usize, usize), Vec<String>) {
+    let bugs::Loaded { bugs, mut problems } = bugs::load(root);
+    problems.extend(bugs::check(root, &bugs));
+    let bugs_page = read(root, bugs::PAGE);
+    problems.extend(bugs::check_none_lost(&bugs_page, &bugs));
 
-    let page = root.join(bugs::PAGE);
-    let current = std::fs::read_to_string(&page).unwrap_or_default();
-    problems.extend(bugs::check_none_lost(&current, &loaded.bugs));
-    let rendered = bugs::render(&loaded.bugs);
+    let adrs = adr::load(root);
+    problems.extend(adrs.problems);
+    let adrs = adrs.adrs;
+    problems.extend(adr::check(&adrs));
+    let adr_page = read(root, adr::PAGE);
+    problems.extend(adr::check_none_lost(&adr_page, &adrs));
+
+    let pages = [
+        (bugs::PAGE, bugs::DIR, bugs_page, bugs::render(&bugs)),
+        (adr::PAGE, adr::DIR, adr_page, adr::render(&adrs)),
+    ];
     match command {
         Command::Check => {
-            if current != rendered {
-                problems.push(format!(
-                    "{}: out of date or edited by hand. Edit registry/bugs/ and run `forge render`",
-                    bugs::PAGE
-                ));
+            for (page, dir, current, rendered) in pages {
+                if current != rendered {
+                    problems.push(format!(
+                        "{page}: out of date or edited by hand. Edit {dir}/ and run `forge render`"
+                    ));
+                }
             }
         }
         // Rendering bad records would hide them behind a page that looks fine.
         Command::Render if problems.is_empty() => {
-            if let Err(e) = std::fs::write(&page, rendered) {
-                problems.push(format!("{}: {e}", bugs::PAGE));
+            for (page, _, _, rendered) in pages {
+                if let Err(e) = std::fs::write(root.join(page), rendered) {
+                    problems.push(format!("{page}: {e}"));
+                }
             }
         }
         Command::Render => {}
     }
-    (loaded.bugs.len(), problems)
+    ((bugs.len(), adrs.len()), problems)
+}
+
+fn read(root: &Path, page: &str) -> String {
+    std::fs::read_to_string(root.join(page)).unwrap_or_default()
 }
 
 #[cfg(test)]

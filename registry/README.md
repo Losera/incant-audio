@@ -1,6 +1,6 @@
 # Project records
 
-One small TOML file per fact, so code can check them. Why: ADR-047 in `docs/decisions.md`.
+Small typed files that code can check. Why: `adr/ADR-047.md`.
 
 ```
 cargo run --manifest-path tools/forge/Cargo.toml -- check     what CI and tools/check.sh run
@@ -32,3 +32,33 @@ detail = ["PF-073.md"]        # optional, the long story, in the same folder
 - `closed_by = ["unrecorded"]` marks bugs closed before this was required. No new bug can use it.
 - A detail file may cover several bugs. Its headings may state a status, and a test checks
   that they agree with the record.
+
+## Decisions: `adr/ADR-NNN.md`
+
+The facts are TOML between two `+++` lines. The reasoning follows as ordinary Markdown.
+
+```
++++
+title = "Keep the prompt bar at the bottom"
+status = "accepted"           # proposed, accepted, rejected or superseded
+date = 2026-12-24
+decided = 2026-12-25          # optional, if it was accepted or rejected later
+superseded_by = ["ADR-050"]   # only when superseded
+note = "one short line"       # optional
+
+[[amendment]]                 # optional, one for each later change
+date = 2026-12-30
+title = "The bar grows with the text"
+status = "proposed"           # leave it out once accepted
++++
+
+**Context:** why this needs deciding.
+**Decision:** what was decided.
+**Reasons:** why this and not something else.
+**Consequences:** what it costs and what follows from it.
+```
+
+- **`proposed` means it waits for the owner.** `/orient` lists every one, amendments too.
+- **To change a decision,** add an `[[amendment]]` and a section in the text, or write a new
+  decision and mark the old one superseded. Don't rewrite the old reasoning.
+- State the status only in the facts, never again in the text.

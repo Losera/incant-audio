@@ -58,8 +58,7 @@ the hook script inline in this conversation — it owns the settings.json
 registration safety and the red/green self-test discipline.
 
 **(b) Does this need an ADR?**
-If the decision belongs in `docs/decisions.md`, draft it using the existing
-Status/Context/Decision/Reasons/Consequences template at the bottom of that file.
+If so, draft it as a `registry/adr/ADR-NNN.md` file, in the form `registry/README.md` gives.
 Present the draft in your response for the human to paste in — do not write it to
 the file yourself (see Step 2's hard constraint).
 
@@ -101,7 +100,7 @@ Narrative history lives in git.
 
 ## Hard prohibitions (restated, not optional)
 
-This skill must never, itself, Write or Edit: `docs/decisions.md`, anything under
+This skill must never, itself, Write or Edit: `registry/adr/`, anything under
 `llm/prompts/`, or the RT-scoped bodies of `FaustEngine::process()` /
 `PluginForgeProcessor::processBlock()`. It drafts text or hook specs for a human or
 the `invariant-hook-writer` subagent to land — it is not the author of record for

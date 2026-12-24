@@ -25,8 +25,7 @@ of finishing a task.
 
 ⚠️ THIS HOOK DOES NOT STOP YOU DOCUMENTING WORK. Three routes stay fully open:
   - EDIT an existing document. The gate is on creation, never on editing, so
-    STATUS.md, CLAUDE.md and docs/decisions.md take updates freely.
-    Appending an ADR to docs/decisions.md is an edit, not a new file.
+    STATUS.md and CLAUDE.md take updates freely.
   - WRITE A POINT-IN-TIME RECORD under an allowlisted directory (ALLOWED_DIRS) --
     docs/records/, docs/sessions/. That is where a review, an audit or a
     measurement belongs, and it is where the reader expects dated content.
@@ -127,7 +126,7 @@ GUIDANCE = (
     "   gate is on creating files, not editing them:\n"
     "       STATUS.md            current state, rewritten each session\n"
     "       registry/bugs/       a defect, as a PF-NNN record (registry/README.md)\n"
-    "       docs/decisions.md    an architectural decision, as a new ADR section\n"
+    "       registry/adr/        an architectural decision, as an ADR-NNN file (registry/README.md)\n"
     "       CLAUDE.md            a durable project invariant\n"
     "\n"
     "2. THIS IS A POINT-IN-TIME RECORD -- a review, an audit, a measurement. Put it\n"

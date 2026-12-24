@@ -812,7 +812,7 @@ clock — no host transport in Standalone).
    not deleted blind:**
    - `feat/f2-f3-face-ladder` — **kept, pushed to origin.** ADR-038 F2/F3 (chip rows,
      bespoke archetype geometry) is still "Authorized, parallel" per this file's own §Next-three
-     note and unsuperseded by ADR-044 (`docs/decisions.md:3544`, still `Proposed`). Its two
+     note and unsuperseded by ADR-044 (`registry/adr/ADR-044.md`, still `Proposed`). Its two
      uncommitted files were not scratch work — a **finished** F3 implementation (column
      height-balancing, a `transport-display` `VisualRegion`, a new `testColumnsBalanceHeight`)
      that existed in no git object at all. Committed as-is (`0d067f2`,
@@ -821,7 +821,7 @@ clock — no host transport in Standalone).
      branch and PR #96 (PF-082) appended a test named `scenario58_...` at EOF — renumber this
      branch's to 59.
    - `feat/shell-command-bar` — **kept, pushed to origin.** ADR-036's "B0" disclosure-square
-     prep, direction-neutral per `docs/decisions.md:2259`, so it survives even if shell
+     prep, direction-neutral per `registry/adr/ADR-036.md`, so it survives even if shell
      direction 2a is abandoned. Merges against today's `main` with **zero conflicts**
      (verified via `git merge-tree`). Correction to this file's own prior framing: the apparent
      "−362 test lines" was a diff-direction artifact of being 58 commits stale, not the branch
@@ -837,12 +837,12 @@ clock — no host transport in Standalone).
      `main`, independently and later: the provider picker (ADR-032, PRs #42/#43) and the
      per-request credential precheck (PR #72 — `tests/test_generate_unit.py`'s own docstring
      records the identical correction one day after this branch's snapshot). The third piece —
-     a cloud↔cloud provider fallback chain — is the design `docs/decisions.md:2788` (ADR-039)
+     a cloud↔cloud provider fallback chain — is the design `registry/adr/ADR-039.md` (ADR-039)
      explicitly rejects on prompt-disclosure and cost grounds; ADR-039 asks for cloud→local
      only. **Salvage pointer, not yet acted on:** this branch's typed `QuotaExhausted`
      (subclasses `RateLimited`, carries `.scope`) and `ProviderUnavailable` exceptions are a
      complete, test-covered implementation of **ADR-039 Decision step 1**
-     (`docs/decisions.md:2698-2703`, *"a prerequisite bugfix, independent of failover"*), which
+     (`registry/adr/ADR-039.md`, *"a prerequisite bugfix, independent of failover"*), which
      `main` still lacks — `llm/providers.py` has `_is_daily_quota` but still raises a bare
      `RuntimeError` at the end of `_post_with_backoff`/`_call_with_retry`. Cherry-pick from
      `archive/provider-resilience-snapshot-2026-10-12:llm/providers.py` +

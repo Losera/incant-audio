@@ -47,7 +47,7 @@ historical color on how each item was originally scoped, not as live process.
 - No API-key UX: a missing `ANTHROPIC_API_KEY` surfaces as a Python traceback caught by
   the "no JSON in output" branch (`PluginEditor.cpp:155-165`) — accurate but hostile.
 - No model selection UI, even though `generate_json()` already accepts a `model` key
-  (`llm/generate.py:92`). Ties to ADR-008 (Under evaluation) — see `docs/ux_roadmap.md`
+  (`llm/generate.py:92`). Ties to ADR-008 (superseded by ADR-012) — see `docs/ux_roadmap.md`
   Phase 4.
 
 **UI surface**

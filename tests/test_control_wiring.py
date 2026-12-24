@@ -293,7 +293,7 @@ class TestExtensionsDoNotReferenceDeletedFiles:
 # `bench/prompts/system_faust.txt` pointers went unnoticed until the 2026-08-19 audit
 # (docs/records/doc-purge-2026-08-19.md). This widens the same two checks to a curated
 # list of documents this project keeps continuously live -- deliberately NOT a blanket
-# docs/ rglob: `docs/decisions.md`, `docs/architectural_decisions/ADR-*.md`,
+# docs/ rglob: `registry/adr/ADR-*.md`,
 # `docs/sessions/*.md`, and `docs/research/*.md` are append-only or point-in-time by
 # design (COLLABORATION.md §8) and are allowed to cite things that later got deleted,
 # same as git history. Add a file here only if it is meant to always be current.
@@ -306,7 +306,8 @@ LIVE_DOC_FILES = [
     ROOT / "INTERFACE.md",
     ROOT / "README.md",
 ] + sorted((ROOT / "docs" / "phases").glob("*.md")) \
-  + sorted((ROOT / "registry").rglob("*.md"))
+  + sorted((ROOT / "registry" / "bugs").glob("*.md")) \
+  + [ROOT / "registry" / "README.md", ROOT / "docs" / "decisions.md"]
 
 
 class TestLiveDocsDoNotReferenceDeletedFiles:
@@ -435,8 +436,8 @@ class TestIdReferencesResolve:
             for adr in refs.adr - valid
         )
         assert not broken, (
-            "Live document(s) cite an ADR that resolves to no heading in "
-            "docs/decisions.md and no file in docs/architectural_decisions/:\n  "
+            "Live document(s) cite an ADR that has no record in "
+            "registry/adr/:\n  "
             + "\n  ".join(broken)
             + "\nEither the ADR was never written (fix the prose or write a stub) "
               "or the reference is a typo. ADR-031."
@@ -491,15 +492,8 @@ class TestIdResolutionHasTeeth:
         assert not (refs.adr - id_graph.valid_adr_ids())
         assert not (refs.pf - id_graph.valid_pf_ids())
 
-    def test_adr_sources_names_the_real_definition_site(self):
-        # ADR-011 has both a decisions.md heading and a standalone file; the
-        # graph's defined-in edges must point at the file too, not only at
-        # docs/decisions.md. (No `set(adr_sources()) == valid_adr_ids()` check
-        # here -- valid_adr_ids() literally returns set(adr_sources()), so it
-        # could never fail.)
-        srcs = id_graph.adr_sources()["ADR-011"]
-        assert srcs[0] == "docs/decisions.md", "decisions.md heading comes first"
-        assert "docs/architectural_decisions/ADR-011-ipc-argv-subprocess.md" in srcs
+    def test_adr_sources_names_the_file_that_defines_it(self):
+        assert id_graph.adr_sources()["ADR-011"] == ["registry/adr/ADR-011.md"]
 
 
 # --------------------------------------------------------------------------- teeth
@@ -728,6 +722,7 @@ class TestHooksDoNotOverreach:
     @pytest.mark.parametrize("rel", [
         "docs/records/some-audit.md",        # the sanctioned point-in-time route
         "registry/bugs/PF-999.md",           # the story behind a bug record
+        "registry/adr/ADR-999.md",           # a decision
         "docs/sessions/022-deck-adoption.md",
         "llm/prompts/new_prompt.txt",        # the generation prompts ARE .txt
         ".github/ISSUE_TEMPLATE/deck-task.md",

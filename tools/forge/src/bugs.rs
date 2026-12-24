@@ -1,5 +1,6 @@
 //! Bug records: registry/bugs/PF-NNN.toml, with the long stories in .md files beside them.
 
+use crate::records::{is_date, mentions, names, parse_id};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -88,38 +89,20 @@ fn id(n: u32) -> String {
     format!("PF-{n:03}")
 }
 
-/// "PF-081" -> 81. Rejects "PF-81" and "PF-0081", which would be a second name for one bug,
-/// and a number so large that it can only be a typo.
-fn parse_id(name: &str) -> Option<u32> {
-    let n = name.strip_prefix("PF-")?.parse().ok()?;
-    (id(n) == name && (1..=9999).contains(&n)).then_some(n)
-}
-
 pub fn load(root: &Path) -> Loaded {
-    let mut out = Loaded::default();
-    let entries = match std::fs::read_dir(root.join(DIR)) {
-        Ok(entries) => entries,
-        Err(e) => {
-            out.problems.push(format!("{DIR}: {e}"));
-            return out;
-        }
+    let (names, problems) = names(root, DIR);
+    let mut out = Loaded {
+        problems,
+        ..Loaded::default()
     };
-    let mut names: Vec<String> = Vec::new();
-    for entry in entries {
-        match entry.map(|e| e.file_name().into_string()) {
-            Ok(Ok(name)) => names.push(name),
-            Ok(Err(name)) => out
-                .problems
-                .push(format!("{DIR}: unreadable name {name:?}")),
-            Err(e) => out.problems.push(format!("{DIR}: {e}")),
-        }
-    }
-    names.sort();
     for name in names {
         if name.ends_with(".md") {
             continue;
         }
-        let Some(n) = name.strip_suffix(".toml").and_then(parse_id) else {
+        let Some(n) = name
+            .strip_suffix(".toml")
+            .and_then(|stem| parse_id("PF", stem))
+        else {
             out.problems
                 .push(format!("{DIR}/{name}: expected PF-NNN.toml or a .md file"));
             continue;
@@ -178,18 +161,6 @@ fn inside(path: &str) -> bool {
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
-/// Every PF-NNN written in `text`.
-fn mentions(text: &str) -> impl Iterator<Item = u32> + '_ {
-    text.split("PF-").skip(1).filter_map(|rest| {
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        (digits.len() >= 3).then(|| digits.parse().ok())?
-    })
-}
-
-fn is_date(d: &Datetime) -> bool {
-    d.date.is_some() && d.time.is_none() && d.offset.is_none()
-}
-
 pub fn check(root: &Path, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
     let mut problems = Vec::new();
     let mut linked: BTreeSet<&str> = BTreeSet::new();
@@ -217,7 +188,7 @@ pub fn check(root: &Path, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
             if text.contains(['|', '\n', '\r']) {
                 say(format!("{name} can't contain | or a line break"));
             }
-            for other in mentions(text) {
+            for other in mentions("PF", text) {
                 if !bugs.contains_key(&other) {
                     say(format!(
                         "{name} mentions {}, which does not exist",
@@ -287,16 +258,9 @@ pub fn check(root: &Path, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
             ));
         }
     }
-    if let Ok(entries) = std::fs::read_dir(root.join(DIR)) {
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        names.sort();
-        for name in names
-            .iter()
-            .filter(|n| n.ends_with(".md") && !linked.contains(n.as_str()))
-        {
+    // load() has already reported a folder that can't be read.
+    for name in names(root, DIR).0 {
+        if name.ends_with(".md") && !linked.contains(name.as_str()) {
             problems.push(format!("{DIR}/{name}: no bug lists it under detail"));
         }
     }
@@ -307,7 +271,7 @@ pub fn check(root: &Path, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
 /// newest one was deleted, which leaves no gap in the numbers.
 pub fn check_none_lost(page: &str, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
     page.lines()
-        .filter_map(|line| parse_id(line.strip_prefix("| ")?.split(' ').next()?))
+        .filter_map(|line| parse_id("PF", line.strip_prefix("| ")?.split(' ').next()?))
         .filter(|n| !bugs.contains_key(n))
         .map(|n| {
             format!(

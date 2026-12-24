@@ -34,7 +34,7 @@ LANES AND WHY THEY ARE SEPARATE. `--lane dsp|ui|ai|product|all`:
   ai      SPENDS PROVIDER QUOTA and holds the PF-025 lock at bench/results/.run.lock.
           STRICTLY ONE AT A TIME, ever. Requires --i-authorize-spend.
   product $0, no network, no display, no build, no lock. Pure document parsing
-          (docs/BUGS.md, docs/decisions.md, STATUS.md, PLUGIN_HEALTH_PLAN.md) —
+          (docs/BUGS.md, registry/adr/, STATUS.md, PLUGIN_HEALTH_PLAN.md) —
           see docs/HEALTH_SCHEMA.md for what it measures and why. Always safe to
           run alongside any other lane, including during a build.
 
@@ -73,6 +73,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import registry  # noqa: E402  (tools/registry.py, next to this file)
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "host" / "build"
@@ -365,102 +368,35 @@ def _scan_bugs_registry(root: Path = ROOT) -> dict:
     return {"status": "ran", "counts": counts, "open": open_rows}
 
 
-_ADR_HEADER_RE = re.compile(r"^##\s+(ADR-\d{3,})\s+—\s+(.*)$")
-_ADR_STATUS_ROW_RE = re.compile(r"^\|\s*\*\*Status\*\*\s*\|\s*(.*?)\s*\|\s*$")
-_ADR_DATE_ROW_RE = re.compile(r"^\|\s*\*\*Date\*\*\s*\|\s*(.*?)\s*\|\s*$")
-
-# Not every ADR uses the table form. ADR-021 (docs/decisions.md:619-622) writes
-# its metadata as bare lines:
-#
-#     ## ADR-021 — PluginSpec is not built
-#
-#     Date: 2026-08-04
-#     Status: Accepted
-#
-# Before 2026-11-02 only the table regexes existed, so ADR-021's status parsed
-# as "?" and this scan reported it as NONCONFORMING -- which `/orient`'s decision
-# queue then printed as "ADR-021: status reads '?'" for weeks. The document was
-# right the whole time; the parser was wrong. Worth stating plainly because the
-# failure mode is the expensive one: a tool reporting a document defect that does
-# not exist costs a reader the time to go and verify it, every single session.
-_ADR_STATUS_BARE_RE = re.compile(r"^Status:\s*(.+?)\s*$")
-_ADR_DATE_BARE_RE = re.compile(r"^Date:\s*(.+?)\s*$")
+_ADR_STATUSES = ("proposed", "accepted", "rejected", "superseded")
 
 
 def _scan_adrs(root: Path = ROOT) -> dict:
-    """docs/decisions.md's ADRs, flagging every one still `Proposed`.
+    """The decisions in registry/adr/, naming every one still `proposed`.
 
-    A Proposed ADR IS planned-but-unbuilt work (COLLABORATION.md §2 trigger 2:
-    the decision needs a human before it can move), and nothing currently
-    aggregates them -- the project's own ADR index
-    (docs/architectural_decisions/README.md) is stale and says so.
-
-    Parsing note: a `**Status**` cell can itself read "Proposed" even after an
-    amendment partially supersedes it (ADR-036's row literally says "Proposed
-    (2026-09-03). Amended 2026-09-04: ... §1/§2 superseded."). This scan reports
-    the word, not the nuance -- the amendment prose is exactly what a reader
-    should go read in docs/decisions.md, not what a health report should try
-    to compress further.
-
-    `nonconforming` (added 2026-10-20, workflow audit): ADRs whose Status cell
-    does not start with one of the four legal values stated in
-    docs/decisions.md's own template ("Proposed / Accepted / Rejected /
-    Superseded by ADR-YYY") or carry no parseable Status row at all. This is
-    not the same thing as `proposed` -- it exists because ADR-008 reads
-    "Under evaluation", a fifth, undocumented value that is also, in effect,
-    undecided, but would otherwise be invisible to anything that only reads
-    `proposed`.
+    A proposed ADR is planned work that needs a human before it can move
+    (COLLABORATION.md §2 trigger 2). An amendment can be proposed on its own, and is then
+    listed under its ADR. `nonconforming` holds the records that can't be read or use a status
+    outside the four: they may be hiding an undecided one.
     """
-    path = root / "docs" / "decisions.md"
-    if not path.exists():
-        return {"status": "absent", "reason": "docs/decisions.md missing"}
-
-    lines = path.read_text().splitlines()
-    adrs = []
-    i = 0
-    while i < len(lines):
-        m = _ADR_HEADER_RE.match(lines[i])
-        if m:
-            adr_id, title = m.group(1), m.group(2)
-            status_text = None
-            date_text = None
-            # The status/date rows are within the first table block after the
-            # header, well short of the next "## ADR-" -- cap the lookahead
-            # so a malformed file can't walk to EOF.
-            for j in range(i + 1, min(i + 20, len(lines))):
-                if _ADR_HEADER_RE.match(lines[j]):
-                    break
-                if status_text is None:
-                    sm = (_ADR_STATUS_ROW_RE.match(lines[j])
-                          or _ADR_STATUS_BARE_RE.match(lines[j]))
-                    if sm:
-                        status_text = sm.group(1)
-                        continue
-                if date_text is None:
-                    dm = (_ADR_DATE_ROW_RE.match(lines[j])
-                          or _ADR_DATE_BARE_RE.match(lines[j]))
-                    if dm:
-                        date_text = dm.group(1)
-                if status_text is not None and date_text is not None:
-                    break
-            adrs.append({"id": adr_id, "title": title.strip(),
-                        "status_text": status_text or "?",
-                        "date_text": date_text or "?"})
-        i += 1
-
-    # Several real rows wrap the cell's own text in markdown emphasis --
-    # "**Accepted -- 2026-09-09, by explicit user decision.**" -- so the
-    # legality check normalizes past leading `*`/whitespace first, or every
-    # bolded-Accepted row would misreport as nonconforming.
-    def _bare(status_text: str) -> str:
-        return status_text.lstrip("*").strip().lower()
-
-    proposed = [a for a in adrs if _bare(a["status_text"]).startswith("proposed")]
-    legal_prefixes = ("proposed", "accepted", "rejected", "superseded")
-    nonconforming = [a for a in adrs
-                     if not _bare(a["status_text"]).startswith(legal_prefixes)]
+    adrs = registry.load_adrs(root)
+    if not adrs:
+        return {"status": "absent", "reason": f"no records in {registry.ADR_DIR}/"}
+    proposed, nonconforming = [], []
+    for adr_id, adr in adrs.items():
+        parts = [(adr.get("title", "?"), adr)]
+        parts += [(f"Amendment: {a.get('title', '?')}", {"status": "accepted", **a})
+                  for a in adr.get("amendment", [])]
+        for title, part in parts:
+            status = part.get("status")
+            row = {"id": adr_id, "title": title, "date_text": str(part.get("date", "?")),
+                   "status_text": str(status or adr.get("error", "?"))}
+            if status == "proposed":
+                proposed.append(row)
+            elif status not in _ADR_STATUSES:
+                nonconforming.append(row)
     return {"status": "ran", "total": len(adrs), "proposed": proposed,
-           "nonconforming": nonconforming}
+            "nonconforming": nonconforming}
 
 
 def _scan_status_next_three(root: Path = ROOT) -> dict:
@@ -888,7 +824,7 @@ def render_markdown(r: dict) -> str:
         adrs = prod.get("adrs") or {}
         if adrs.get("status") == "ran":
             proposed = adrs.get("proposed") or []
-            L.append(f"**ADRs (docs/decisions.md):** {adrs.get('total')} total, "
+            L.append(f"**ADRs (registry/adr/):** {adrs.get('total')} total, "
                      f"**{len(proposed)} still `Proposed`** — planned work with no "
                      f"human decision yet (COLLABORATION.md §2 trigger 2):")
             L.append("")
