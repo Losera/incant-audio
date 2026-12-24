@@ -71,7 +71,7 @@
 // Contrast is measured on the colour as drawn: a see-through one is laid over `surface`
 // first. One that is too faint only because it is see-through keeps its hue and is made as
 // solid as it needs to be. Three of the design deck's four faces need that for their dim
-// ink, by a few percent.
+// ink: at most 0.1 more alpha.
 //
 // Header-only, matching Theme.h / ParamGridLayout.h / UiIr.h in this directory.
 // No `juce::Component`, no `juce::Colour` — pure arithmetic on parsed RGB, so
