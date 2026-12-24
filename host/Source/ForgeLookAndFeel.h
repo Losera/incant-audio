@@ -161,6 +161,8 @@ public:
         setColour (juce::Slider::thumbColourId,            Theme::accent);
         setColour (juce::Slider::trackColourId,            Theme::accent);
         setColour (juce::Slider::rotarySliderFillColourId, Theme::accent);
+        // Selected text sits on a see-through grey, not on the menus' solid cream.
+        setColour (juce::TextEditor::highlightedTextColourId, Theme::textPrimary);
         // JUCE gives a focused field the same outline as any other.
         setColour (juce::TextEditor::focusedOutlineColourId, Theme::textPrimary);
         setColour (juce::ComboBox::focusedOutlineColourId,   Theme::textPrimary);

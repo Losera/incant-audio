@@ -5055,6 +5055,122 @@ process = _ * g, _ * g;)", 4), "a patch with a control centred on zero");
 
 } // namespace
 
+constexpr int kLookTolerance = 6;   // of 255
+
+// Compares a picture of `c` with the approved one in tests/look/. The tests around it ask
+// about one mark at a time, and a mark nobody thought of can vanish. This one sees all of
+// them. To approve a new look, run with PLUGINFORGE_UPDATE_LOOK=1 and read the pictures in
+// the diff.
+void checkLook(juce::Component& c, const juce::String& name)
+{
+    const auto now  = c.createComponentSnapshot(c.getLocalBounds(), true, 1.0f).convertedToFormat(juce::Image::RGB);
+    const auto file = juce::File(PF_LOOK_DIR).getChildFile(name + ".png");
+    if (juce::SystemStats::getEnvironmentVariable("PLUGINFORGE_UPDATE_LOOK", {}).isNotEmpty())
+    {
+        file.getParentDirectory().createDirectory();
+        file.deleteFile();
+        juce::FileOutputStream out(file);
+        check(juce::PNGImageFormat().writeImageToStream(now, out), "approved a new picture: " + name);
+        return;
+    }
+    const auto approved = juce::PNGImageFormat::loadFrom(file).convertedToFormat(juce::Image::RGB);
+    if (approved.getBounds() != now.getBounds())
+    {
+        check(false, name + ".png is " + approved.getBounds().toString() + ", the window is " + now.getBounds().toString());
+        return;
+    }
+    // Averages over small tiles, because another version of FreeType shades the edges of
+    // letters a little differently.
+    constexpr int tile = 6;
+    const juce::Image::BitmapData a(approved, juce::Image::BitmapData::readOnly), b(now, juce::Image::BitmapData::readOnly);
+    int worst = 0;
+    juce::Point<int> where;
+    juce::Rectangle<int> changed;
+    for (int y = 0; y + tile <= now.getHeight(); y += tile)
+        for (int x = 0; x + tile <= now.getWidth(); x += tile)
+        {
+            int sum[3] = {};
+            for (int dy = 0; dy < tile; ++dy)
+                for (int dx = 0; dx < tile; ++dx)
+                    for (int ch = 0; ch < 3; ++ch)
+                        sum[ch] += a.getPixelPointer(x + dx, y + dy)[ch] - b.getPixelPointer(x + dx, y + dy)[ch];
+            for (const int s : sum)
+            {
+                const int off = std::abs(s) / (tile * tile);
+                if (off > worst) { worst = off; where = { x, y }; }
+                if (off > kLookTolerance) changed = changed.isEmpty() ? juce::Rectangle<int>(x, y, tile, tile)
+                                                                      : changed.getUnion({ x, y, tile, tile });
+            }
+        }
+    snapshot(c, "look_" + name);
+    check(worst <= kLookTolerance, name + " looks like the approved picture (worst tile off by " + juce::String(worst) + " at "
+              + where.toString() + (changed.isEmpty() ? juce::String() : ", changed area " + changed.toString()) + ")");
+}
+
+ParamGridPanel& gridOf(Session& s)
+{
+    for (auto* child : s.editor.getChildren())
+        if (auto* grid = dynamic_cast<ParamGridPanel*>(child)) return *grid;
+    jassertfalse;
+    std::abort();
+}
+
+void scenario67c_approvedPictures(const juce::File& tmp)
+{
+    scenario("67c. the window looks like the approved pictures",
+             "14 wrong drawings at once, from a missing knob pointer to invisible error text, passed every other check");
+
+    // Values off the middle and a zero off the middle, so nothing mirrored looks the same.
+    const char* everything = R"(import("stdfaust.lib");
+tone  = vgroup("Tone",  hslider("Shift", 40, -30, 70, 1) + hslider("Cut", -20, -30, 70, 1) + hslider("Drive", 0.2, 0, 1, 0.01) + nentry("Wave[style:menu{'Sine':0;'Saw':1;'Square':2}]", 1, 0, 2, 1));
+space = vgroup("Space", vslider("Size", 0.7, 0, 1, 0.01) + checkbox("Freeze") + button("Hit") + nentry("Voices", 3, 1, 8, 1));
+process = _ * hgroup("All", tone + space) * 0.001, _ * hgroup("All", tone + space) * 0.001;)";
+
+    FakeGenerator::install(FakeGenerator::writeRecommendation(tmp, "plan67c.sh"));
+    Session s;
+    s.editor.setSize(900, 700);
+    check(loadAndSettle(s, everything, 8), "one of each control");
+    auto& grid = gridOf(s);
+    for (int i = 0; i < s.editor.gridControlCountForTest(); ++i)
+        if (s.editor.gridControlLabelForTest(i) == "Freeze")
+            s.processor.apvts.getParameter(ParamPool::slotId(i))->setValueNotifyingHost(1.0f);
+    pump(50);
+    s.editor.setSize(900, 700);
+    s.editor.setMeterLevelForTest(1.0f);
+    checkLook(s.editor, "auto");
+    for (const int style : { 1, 2 })
+    {
+        s.editor.clickStyleButtonForTest(style);
+        pump(20);
+        checkLook(grid, style == 1 ? "knobs" : "sliders");
+    }
+    s.editor.clickStyleButtonForTest(0);
+
+    UiIr::Theme dark, light;
+    dark.surface  = "#0e0f13"; dark.text  = "#eef2ee"; dark.textDim = "#8fa39a"; dark.accent = "#8fe3c1";
+    light.surface = "#d7d3c9"; light.text = "#1b1a17"; light.textDim = "#55524a"; light.accent = "#b3401f";
+    for (const auto& [name, theme] : { std::pair<const char*, UiIr::Theme> { "face_dark", dark }, { "face_light", light } })
+    {
+        s.editor.applyGeneratedFace(theme);
+        pump(20);
+        checkLook(grid, name);
+    }
+    s.editor.applyGeneratedFace({});
+
+    // The prompt with a word selected, the options, a plan, and an error over the knobs.
+    s.editor.setSize(900, 900);
+    s.editor.setOptionsOpenForTest(true);
+    s.editor.requestRecommendationForTest("a warm filter");
+    check(pumpUntil([&] { return s.editor.recommendationModuleCountForTest() > 0; }), "a plan");
+    s.processor.loadFaustCode("import(\"stdfaust.lib\");\ngain = 0.5;\nprocess = this is not faust;\n", "look");
+    check(pumpUntil([&] { return s.editor.codeVisibleForTest(); }), "an error");
+    pump(50);
+    s.editor.setSize(900, 900);
+    s.editor.promptBoxForTest().setHighlightedRegion({ 2, 6 });
+    s.editor.setMeterLevelForTest(0.45f);
+    checkLook(s.editor, "error_and_plan");
+}
+
 void scenario67b_marks(const juce::File& tmp)
 {
     scenario("67b. every mark the look draws", "a review broke eight of these at once and nothing noticed");
@@ -5177,7 +5293,7 @@ process = _ * g * 0.001, _ * g * 0.001;)", 6), "a patch with zero near the ends"
 
     // A light face: its ink has to land on its own paper.
     UiIr::Theme paper;
-    paper.surface = "#e9e4d8"; paper.text = "#16130e"; paper.accent = "#a3341c";
+    paper.surface = "#e9e4d8"; paper.text = "#16130e"; paper.textDim = "#5a3d8c"; paper.accent = "#a3341c";
     s.editor.applyGeneratedFace(paper);
     juce::Component* grid = nullptr;
     forEachVisible(s.editor, [&](juce::Component& c) { if (dynamic_cast<ParamGridPanel*>(&c) != nullptr) grid = &c; });
@@ -5205,7 +5321,7 @@ process = _ * hgroup("All", vgroup("Tone", hslider("Gain", 0.5, 0, 1, 0.01) * hs
     });
     for (auto* c : hidden) c->setVisible(false);
     const auto title = grid->createComponentSnapshot(grid->getLocalBounds(), true, 4.0f);
-    check(count(title, juce::Colour(0xff16130e), title.getBounds()) > 30, "a group's title has the face's ink: " + juce::String(count(title, juce::Colour(0xff16130e), title.getBounds())));
+    check(count(title, juce::Colour(0xff5a3d8c), title.getBounds()) > 30, "a group's title has the face's dim ink: " + juce::String(count(title, juce::Colour(0xff5a3d8c), title.getBounds())));
     snapshot(s.editor, "67b_titles");
 }
 
@@ -5296,6 +5412,7 @@ int main()
     scenario65_theShellsOwnButtons(tmp);
     scenario67_look(tmp);
     scenario67b_marks(tmp);
+    scenario67c_approvedPictures(tmp);
 
     tmp.deleteRecursively();
 

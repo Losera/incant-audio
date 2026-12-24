@@ -539,6 +539,17 @@ void PromptPanel::openPathsCallout()
             setSize(460, 176);
         }
 
+        void parentHierarchyChanged() override
+        {
+            if (findParentComponentOfClass<juce::AudioProcessorEditor>() == nullptr)
+                return;   // no look to take them from yet
+            for (auto* e : { &scriptField, &pyField })
+            {
+                applyThemeFont(*e, Theme::Type::body());
+                e->applyColourToAllText(e->findColour(juce::TextEditor::textColourId));
+            }
+        }
+
         void resized() override
         {
             auto r = getLocalBounds().reduced(10);
@@ -575,10 +586,13 @@ void PromptPanel::openPathsCallout()
     raw->scriptField.onFocusLost = commit;
     raw->pyField.onFocusLost = commit;
 
+    // Inside the plugin's window, so it has the plugin's look and closes with it.
+    auto* window = findParentComponentOfClass<juce::AudioProcessorEditor>();
     juce::CallOutBox::launchAsynchronously(
         std::move(content),
-        pathsButton.getScreenBounds(),
-        nullptr);
+        window != nullptr ? window->getLocalArea(&pathsButton, pathsButton.getLocalBounds())
+                          : pathsButton.getScreenBounds(),
+        window);
 }
 
 juce::String PromptPanel::runtimeTooltip() const

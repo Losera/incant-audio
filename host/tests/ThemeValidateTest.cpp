@@ -298,6 +298,52 @@ int main()
         checkEq(rep.theme.accent, "#f0a63c", "same-family accent survives a defaulted alt");
     }
 
+    // ── whatever the face, it can be read ─────────────────────────────────
+    // Every surface on a grid, light, dark and in between, with inks that can and can't
+    // be read on it. The replacements used to be made for a black surface only.
+    {
+        const auto hex = [](int r, int g, int b)
+        {
+            char s[8];
+            std::snprintf(s, sizeof s, "#%02x%02x%02x", r, g, b);
+            return std::string(s);
+        };
+        int bad = 0, kept = 0, repeated = 0;
+        std::string first;
+        for (int r = 0; r <= 255; r += 17)
+            for (int g = 0; g <= 255; g += 17)
+                for (int b = 0; b <= 255; b += 17)
+                    for (const char* ink : { "#4a4a46", "#f5f0e6", "#000000", "#ffffff", "" })
+                    {
+                        UiIr::Theme t;
+                        t.surface = hex(r, g, b);
+                        t.text = t.textDim = t.accent = ink;
+                        const auto rep = validate(t);
+                        const auto s = parseColour(rep.theme.surface);
+                        const bool ok = contrastRatio(parseColour(rep.theme.text),    s) >= kTextMinRatio
+                                     && contrastRatio(parseColour(rep.theme.textDim), s) >= kTextDimMinRatio
+                                     && contrastRatio(parseColour(rep.theme.accent),  s) >= kAccentMinRatio
+                                     && colourDistance(parseColour(rep.theme.accent), parseColour(rep.theme.text)) >= kMinSeparation;
+                        if (! ok && bad++ == 0) first = t.surface + " with " + ink;
+                        kept += rep.theme.surface == t.surface;
+                        repeated += validate(rep.theme).anySubstituted();
+                    }
+        check(bad == 0, "any surface and any ink end up readable, first failure: " + first);
+        check(kept > 10000, "most surfaces are kept: " + std::to_string(kept) + " of 20480");
+        check(repeated == 0, "and validating again changes nothing");
+
+        UiIr::Theme paper;   // 6:1, a near miss
+        paper.surface = "#d7d3c9"; paper.text = "#4a4a46"; paper.accent = "#ff4b1f";
+        const auto rep = validate(paper);
+        checkEq(rep.theme.surface, "#d7d3c9", "a light surface stays light");
+        checkEq(rep.theme.text,    "#050505", "and gets dark ink, not cream");
+        checkEq(rep.theme.accent,  "#a3341c", "and a darker red");
+
+        UiIr::Theme glass;
+        glass.surface = "rgba(255,255,255,0.5)"; glass.text = "#000000";
+        checkEq(validate(glass).theme.surface, "#0c0c0c", "a see-through surface isn't the colour it says");
+    }
+
     // ── idempotence ───────────────────────────────────────────────────────
     {
         auto idempotent = [](UiIr::Theme t, const char* name)

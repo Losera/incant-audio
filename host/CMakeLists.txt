@@ -925,6 +925,7 @@ target_compile_definitions(EditorSessionTest PRIVATE
     # (juce_MessageManager.h:82-88). See PromptPanelThreadingTest above for why
     # this is scoped to test targets and never to the shipping plugin.
     JUCE_MODAL_LOOPS_PERMITTED=1
+    PF_LOOK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/look"
 )
 
 # -fno-sanitize=vptr: see the StatePersistenceTest block -- libfaust.so is built
