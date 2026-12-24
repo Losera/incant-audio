@@ -939,6 +939,13 @@ def _run_subprocess_mode(build_request):
         print(json.dumps(_exception_response(exc)))
         return
 
+    action = request.get("action", "generate")
+
+    def reply(response: dict) -> None:
+        if action != "generate":
+            response.setdefault("action", action)
+        print(json.dumps(response))
+
     # Provider-aware precheck: names whichever credential THIS request's own
     # provider needs — `request.get("provider", DEFAULT_PROVIDER)`, the same
     # fallback every other provider call site in this file uses (lines ~510,
@@ -948,40 +955,40 @@ def _run_subprocess_mode(build_request):
     # per-request override cannot walk around it.
     try:
         provider = providers.resolve_provider(request.get("provider", DEFAULT_PROVIDER))
-        providers.assert_free(provider)
+        providers.assert_free(provider, request.get("model"))
     except providers.PaidProviderError as exc:
-        print(json.dumps(_exception_response(exc)))
+        reply(_exception_response(exc))
         return
     except Exception as exc:  # noqa: BLE001 - an unknown provider string in the request
                               # (resolve_provider's get_spec validates eagerly) fails
                               # the same ADR-011-JSON way any other bad request would
         traceback.print_exc(file=sys.stderr)
-        print(json.dumps(_exception_response(exc)))
+        reply(_exception_response(exc))
         return
     credential_error = providers.check_credentials(provider)
     if credential_error:
         legacy_text = provider == "anthropic"
-        print(json.dumps(_missing_api_key_response(None if legacy_text else credential_error)))
+        reply(_missing_api_key_response(None if legacy_text else credential_error))
         return
 
     try:
         response = process_json_request(request)
         # PF-014 is a generation corpus, not an interaction-event log. A normal
         # recommendation flow invokes this subprocess twice for one generation.
-        if request.get("action", "generate") == "generate":
+        if action == "generate":
             log_user_prompt(request, response)
             _capture(request, response)
-        print(json.dumps(response))
+        reply(response)
     except Exception as exc:  # noqa: BLE001 - convert to ADR-011 JSON, never a stdout traceback
         traceback.print_exc(file=sys.stderr)
         response = _exception_response(exc)
         # A prompt that blew up is the most interesting kind to have recorded.
         # `request` is always a real dict here -- a malformed one already
         # returned above, before this try block.
-        if request.get("action", "generate") == "generate":
+        if action == "generate":
             log_user_prompt(request, response)
             _capture(request, response)
-        print(json.dumps(response))
+        reply(response)
 
 
 if __name__ == "__main__":

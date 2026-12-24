@@ -51,8 +51,10 @@ The third action does produce `faust_code`:
   after the first is playing. The request is the original generate request plus
   `faust_code` (the first patch) and `provider` (what wrote it). Success adds `checks`
   (`first` and `second`, each `{status: "safe" | "unsafe" | "unchecked", why: [...]}`)
-  and `prefer` (`"first"`, `"second"` or `null`). `null` means the render oracle cannot
-  separate them, so the user decides by ear. Extra failure `reason`: `no_second_model`.
+  and `prefer`: `"second"` when the first patch is broken and the second is safe, else
+  `null`, and the user decides by ear. Extra failure `reason`s: `no_second_model`, and
+  `unsafe_patch` for a second patch that failed its check. That one keeps `checks` but
+  carries no code, so an unsafe patch cannot be offered. Show `unchecked` as "not checked".
   Allow 300 s before killing it.
 
 ## What it assumes about providers (llm/providers.py)

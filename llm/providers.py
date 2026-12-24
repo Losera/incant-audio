@@ -395,6 +395,7 @@ class ProviderSpec:
     base_url: str | None = None    # openai_compat only
     strip_fences: bool = True
     free: bool = False
+    free_model_suffix: str = ""    # set when one provider sells both free and paid models
     prompt_use: str = "unknown"    # "local" | "may_train" | "unknown"
     signup_url: str = ""
     notes: str = ""
@@ -445,8 +446,8 @@ def _spec_from(name: str, table: dict) -> ProviderSpec:
     table = dict(table)
     budget_env = table.pop("request_token_budget_env", None)
     types = {"kind": str, "default_model": str, "env_var": str, "base_url": str,
-             "strip_fences": bool, "free": bool, "prompt_use": str, "signup_url": str,
-             "notes": str, "no_temperature_models": list, "min_max_tokens": int,
+             "strip_fences": bool, "free": bool, "free_model_suffix": str,
+             "prompt_use": str, "signup_url": str, "notes": str, "no_temperature_models": list, "min_max_tokens": int,
              "request_token_budget": int}
     for key, value in table.items():
         if key not in types:
@@ -534,10 +535,18 @@ def check_credentials(provider: str) -> str | None:
     return None
 
 
-def assert_free(provider: str) -> None:
+def assert_free(provider: str, model: str | None = None) -> None:
     """Enforce the free-only rule. Called from runnable entry points only."""
     spec = get_spec(provider)
-    if spec.free or os.environ.get("PLUGINFORGE_ALLOW_PAID") == "1":
+    if os.environ.get("PLUGINFORGE_ALLOW_PAID") == "1":
+        return
+    model = resolve_model(provider, model)
+    if spec.free and not model.endswith(spec.free_model_suffix):
+        raise PaidProviderError(
+            f"{model!r} on {provider} is a paid model and PluginForge is configured "
+            f"free-only. Use one whose name ends in {spec.free_model_suffix!r}, or set "
+            "PLUGINFORGE_ALLOW_PAID=1 to override.")
+    if spec.free:
         return
     free_names = ", ".join(sorted(n for n, s in PROVIDERS.items() if s.free))
     raise PaidProviderError(
@@ -662,11 +671,22 @@ def _make_gemini(spec, model, system_prompt, temperature, max_tokens, budget=Non
         config_kwargs["temperature"] = temperature
 
     def generate(user_message: str) -> str:
-        response = client.models.generate_content(
-            model=model,
-            contents=user_message,
-            config=gai_types.GenerateContentConfig(**config_kwargs),
-        )
+        if budget is not None:
+            # In milliseconds. By default the SDK waits forever, so one stalled call would
+            # outlive the budget. All that is left rather than the per-attempt cap, because
+            # a thinking model can use it. The API refuses a deadline under 10 s.
+            config_kwargs["http_options"] = gai_types.HttpOptions(
+                timeout=int(max(10.0, budget.remaining() + 1.0) * 1000))
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=user_message,
+                config=gai_types.GenerateContentConfig(**config_kwargs),
+            )
+        except Exception as exc:
+            if budget is not None and budget.expired():
+                raise BudgetExhausted(f"{model} did not answer in time") from exc
+            raise
         usage = getattr(response, "usage_metadata", None)
         _record_usage(spec, model,
                       prompt=getattr(usage, "prompt_token_count", None),
