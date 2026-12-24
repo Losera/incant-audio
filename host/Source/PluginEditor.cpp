@@ -122,7 +122,13 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
 
     addChildComponent(compareStrip);
     compareStrip.onPick = [this](int i) { playVersion(i); };
-    compareStrip.onKeep = [this] { endComparison(); };
+    compareStrip.onKeep = [this]
+    {
+        const bool byKey = compareStrip.keepButton().hasKeyboardFocus(false);
+        endComparison();
+        if (byKey)
+            promptPanel.focusPrompt();   // the button is gone, and focus has to be somewhere
+    };
     promptPanel.onSecondVersion = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
         (juce::var first, juce::var second)
     {
@@ -301,11 +307,9 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             auto& strip = safeThis->compareStrip;
             if (strip.isVisible() && strip.isSwitching())
             {
-                // The patch that was playing still is, so its face goes back too.
                 const int tried = strip.pendingIndex();
                 const bool ours = attemptedSource == strip.version(tried).code;
-                safeThis->processor.setUiIr(strip.current().face, sourceKey(strip.current().code));
-                strip.setPending(-1);
+                strip.setPending(-1);   // the patch that was playing still is
                 if (ours)
                 {
                     strip.markBroken(tried);
@@ -354,12 +358,12 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
                 status += "  (prior source dropped — refine became a fresh generation)";
             safeThis->promptPanel.setStatus(status);
             const auto source = safeThis->processor.currentSource();
-            safeThis->promptPanel.patchIsLive(source);
             auto& strip = safeThis->compareStrip;
             if (strip.isVisible())
             {
-                if (const int now = strip.indexOf(source); now >= 0)
-                    strip.setPlaying(now);
+                // Anything but the version just picked is another project or a new patch.
+                if (strip.isSwitching() && source == strip.version(strip.pendingIndex()).code)
+                    strip.setPlaying(strip.pendingIndex());
                 else
                     safeThis->endComparison();
             }
@@ -416,12 +420,14 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
                     reqObj->setProperty("action", "ui_face");
                     reqObj->setProperty("params", paramsJson);
                     reqObj->setProperty("is_instrument", safeThis->processor.isInstrumentForTest());
+                    // The prompt that made this patch, not what is in the box now:
+                    // that may be a draft the user never sent.
                     // Best-effort context for the LLM (archetype/tone cues),
                     // not a validated or identity-bearing field -- ui_face.py
                     // reads it as free text with a "" default and never
                     // rejects on it, same treatment as generate.py's own
                     // prompt field.
-                    reqObj->setProperty("prompt", safeThis->promptPanel.currentPromptText());
+                    reqObj->setProperty("prompt", safeThis->processor.livePrompt());
                     const auto provider = safeThis->promptPanel.currentProvider();
                     const auto model = safeThis->promptPanel.currentModel();
                     // Omitted when empty -- an explicit "" would defeat
@@ -437,6 +443,9 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
                     safeThis->promptPanel.requestUiFace(juce::var(reqObj), sourceKey(source));
                 }
             }
+            // After the face request above, so the worker takes that one first. A second
+            // version can take minutes.
+            safeThis->promptPanel.patchIsLive(source);
             // The source of record is committed in the same success branch that
             // fires this callback (PluginProcessor.cpp:180-181), so by the time
             // this message-thread hop runs, currentSource() is the patch that
@@ -653,16 +662,23 @@ void PluginForgeEditor::playVersion(int index)
 {
     if (compareStrip.isSwitching() || index == compareStrip.playingIndex())
         return;
+    matchLoudness();   // the last word on the version that is leaving
     auto& leaving = compareStrip.current();
     leaving.values = processor.currentSlotValues();
     leaving.face   = processor.uiIr();
 
     const auto& next = compareStrip.version(index);
-    if (next.face.schema == 3)
-        processor.setUiIr(next.face, sourceKey(next.code));   // or the grid would ask for one again
+    PluginForgeProcessor::Resume resume;
+    resume.values = next.values;
+    resume.gain   = Loudness::gainToMatch(next.loudness, leaving.loudness);
+    if (next.face.schema == 3)   // or the grid would ask for one again
+    {
+        resume.face    = next.face;
+        resume.faceKey = sourceKey(next.code);
+    }
     compareStrip.setPending(index);
     processor.loadFaustCode(next.code, processor.livePrompt(), PluginForgeProcessor::LoadMode::Fresh,
-                            processor.currentFamily(), processor.currentFamilySource(), next.values);
+                            processor.currentFamily(), processor.currentFamilySource(), resume);
 }
 
 void PluginForgeEditor::endComparison()

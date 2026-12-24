@@ -164,11 +164,21 @@ public:
     // in it takes the value given. The A/B strip uses it to bring a version back with
     // the knobs where the user left them.
     using SlotValues = std::map<std::string, float>;   // ParamIdentity id -> 0..1
+    // What a patch that played before comes back with. It takes effect with the swap, so
+    // no block plays the new patch with the old one's gain, and no save mixes the two.
+    struct Resume
+    {
+        SlotValues   values;
+        UiIr::Layout face = UiIr::empty();   // schema 0: none yet
+        juce::String faceKey;
+        float        gain = 1.0f;            // see setMatchGain()
+        Resume() {}                          // GCC: or {} can't be a default argument below
+    };
     void loadFaustCode(const juce::String& faustCode, const juce::String& prompt = {},
                        LoadMode mode = LoadMode::Fresh,
                        const juce::String& family = {},
                        const juce::String& familySource = {},
-                       const SlotValues& values = {});
+                       const Resume& resume = {});
     SlotValues currentSlotValues() const;
 
     // Set by the editor to surface a Faust compile failure (as opposed to an
@@ -211,7 +221,8 @@ public:
 
     // For comparing two versions of a patch at equal loudness (LoudnessMatch.h). The
     // reading starts again with every compile. The gain is applied after the output
-    // guard and glides, and it is 1 whenever nothing is being compared.
+    // guard, and it is 1 whenever nothing is being compared. A change here glides. A new
+    // patch starts at its own gain (Resume).
     Loudness loudness() const { return loudnessMeter.read(); }
     void setMatchGain(float gain) { matchGain.store(juce::jlimit(0.0f, 1.0f, gain), std::memory_order_relaxed); }
     float matchGainForTest() const { return matchGain.load(std::memory_order_relaxed); }
@@ -444,7 +455,7 @@ private:
 
     LoudnessMeter      loudnessMeter;
     std::atomic<float> matchGain { 1.0f };
-    float              gainNow = 1.0f;        // audio thread only
+    float              gainNow = 1.0f;        // audio thread, inside the enterAudio bracket; the compile callback
 
     // Notes from the on-screen / computer keyboard, message thread -> audio
     // thread. Written by pushKeyboardNote(), drained inline in processBlock.

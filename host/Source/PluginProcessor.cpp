@@ -634,12 +634,10 @@ void PluginForgeProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     // drain the compile thread waits on.
     outputGuard.process(buffer);
 
-    // Measured before the gain below, or the gain would chase itself. Inside the bracket,
-    // because the compile callback resets the meter.
+    // Measured before the gain below, or the gain would chase itself. Both are inside the
+    // bracket, because the compile callback sets them.
     const float seconds = static_cast<float>(numSamples / preparedSampleRate.load(std::memory_order_relaxed));
     loudnessMeter.add(inPower, meanSquare(), seconds);
-
-    faustEngine.exitAudio();
 
     // Glides over about 150 ms, so ending a comparison isn't a jump.
     const float target = matchGain.load(std::memory_order_relaxed);
@@ -648,6 +646,8 @@ void PluginForgeProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                                                   : before + (target - before) * juce::jmin(1.0f, seconds / 0.15f);
     if (before != 1.0f || gainNow != 1.0f)
         buffer.applyGainRamp(0, numSamples, before, gainNow);
+
+    faustEngine.exitAudio();
 
     outputLevel.store(buffer.getMagnitude(0, buffer.getNumSamples()),
                       std::memory_order_relaxed);
@@ -726,7 +726,7 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                                          LoadMode mode,
                                          const juce::String& family,
                                          const juce::String& familySource,
-                                         const SlotValues& values)
+                                         const Resume& resume)
 {
     // PF-022: currentFaustSource/currentPrompt are NOT set here. They used to be
     // written unconditionally before the compile was even queued, so a failed
@@ -749,7 +749,7 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
     // ref-counted, so handing it to the compile thread is safe.
     const auto resolvedFamily = family.isNotEmpty() ? family : juce::String(PF_IS_SYNTH ? "synth" : "effect");
     const auto resolvedFamilySource = familySource.isNotEmpty() ? familySource : juce::String("legacy_default");
-    faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, values]
+    faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, resume]
                                    (const FaustEngine::ParamList& params,
                                     const std::string& error) {
         if (error.empty())
@@ -790,7 +790,7 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             {
                 resetMappedSlotsToDefaults();
                 for (size_t i = 0; i < remapResult.slotIds.size(); ++i)
-                    if (const auto saved = values.find(remapResult.slotIds[i]); saved != values.end())
+                    if (const auto saved = resume.values.find(remapResult.slotIds[i]); saved != resume.values.end())
                         if (auto* param = apvts.getParameter(ParamPool::slotId(static_cast<int>(i))))
                             param->setValueNotifyingHost(saved->second);
             }
@@ -842,6 +842,11 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                 currentPrompt      = prompt;
                 currentGenerationFamily = resolvedFamily;
                 currentGenerationFamilySource = resolvedFamilySource;
+                if (resume.face.schema != 0)
+                {
+                    currentUiIr          = resume.face;
+                    currentUiIrSourceKey = resume.faceKey;
+                }
                 currentLabels.clearQuick();
                 for (const auto& p : params)
                     currentLabels.add(juce::String(p.label));
@@ -882,7 +887,9 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             // start. The same drain that makes the activeDSP/activeUI swap safe
             // covers this. Do not move this call outside the compile callback.
             outputGuard.reset();
-            loudnessMeter.reset();   // safe here for the same reason
+            loudnessMeter.reset();   // these three are safe here for the same reason
+            setMatchGain(resume.gain);
+            gainNow = matchGain.load(std::memory_order_relaxed);
 
             // ADR-020: what a sustained over-scale run should DO depends on what
             // the patch IS. An effect running at 0 dBFS without ever dipping

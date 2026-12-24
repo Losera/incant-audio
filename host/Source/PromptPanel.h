@@ -233,7 +233,7 @@ public:
     // these are named for what they are used for.
     juce::String currentProvider() const { return activeProvider; }
     juce::String currentModel() const { return activeModel; }
-    juce::String currentPromptText() const { return promptInput.getText(); }
+    void focusPrompt() { promptInput.grabKeyboardFocus(); }
 
     // ── The bar's height ─────────────────────────────────────────────────────
     // The prompt grows with its text, and the options and the error open above it.
@@ -596,9 +596,8 @@ private:
     // The patch the last Generate wrote, as the request a second version would need.
     // Message thread. Not an object when there is nothing to ask for.
     juce::var               firstPatch;
-    juce::String            secondProvider;            // config.json, read once
 
-    // The second version waits behind both other kinds. Every submit, cancel and
+    // The second version waits behind both other kinds. Every submit and
     // teardown bumps the stamp, and a request whose stamp is old stops within a moment.
     bool                    hasSecondJob = false;      // guarded by jobMutex
     juce::var               pendingSecondBody;         // guarded by jobMutex

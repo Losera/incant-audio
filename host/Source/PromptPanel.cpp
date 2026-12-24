@@ -285,7 +285,6 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     const PluginConfig config = PluginConfig::load();
     activeProvider = config.activeProvider;
     activeModel    = config.activeModel;
-    secondProvider = config.secondProvider;
 
     // Resolution order — see resolveGenerateScript() above the constructor for
     // the config-file step (PF-071) and the XDG step (PF-065). generateScriptSource
@@ -871,6 +870,10 @@ void PromptPanel::patchIsLive(const juce::String& source)
 {
     const auto body = std::exchange(firstPatch, juce::var());
     const bool ask  = body.getProperty("faust_code", {}).toString() == source && source.isNotEmpty();
+    // Read now and not when the window opened: turning this off has to work at once.
+    if (ask)
+        if (const auto second = PluginConfig::load().secondProvider; second.isNotEmpty())
+            body.getDynamicObject()->setProperty("second_provider", second);
     {
         std::lock_guard<std::mutex> lock(jobMutex);
         secondStamp.fetch_add(1, std::memory_order_acq_rel);
@@ -1628,8 +1631,6 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
                 if (safeThis == nullptr
                     || safeThis->generation.load(std::memory_order_acquire) != myGeneration)
                     return;
-                if (safeThis->secondProvider.isNotEmpty())
-                    request.getDynamicObject()->setProperty("second_provider", safeThis->secondProvider);
                 safeThis->firstPatch = request;
             });
         }
@@ -1812,7 +1813,7 @@ void PromptPanel::restoreFromHistory(const juce::String& prompt)
     promptInput.setText(prompt, juce::dontSendNotification);
     promptInput.moveCaretToEnd();
     notifyIfHeightChanged();
-    promptInput.grabKeyboardFocus();
+    focusPrompt();
     promptInput.setBrowsingHistory(true);   // C6: lets up-arrow keep cycling
 }
 

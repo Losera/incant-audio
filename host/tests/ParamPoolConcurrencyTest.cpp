@@ -126,14 +126,15 @@ int main()
     // exceed a single libfaust compile of these tiny programs so each iteration
     // is actually picked up.
     //
-    // It switches the way the A/B strip does: each program comes back with its knobs,
-    // and between switches the loudness is read and the gain set, as the editor's timer
-    // does (PluginEditor::matchLoudness).
-    PluginForgeProcessor::SlotValues saved[2];
+    // It switches the way the A/B strip does: each program comes back with its knobs
+    // and gain, and between switches the loudness is read and the gain set, as the
+    // editor's timer does (PluginEditor::matchLoudness).
+    PluginForgeProcessor::Resume saved[2];
+    saved[0].gain = 0.3f;
     float heard = 0.0f;
     for (int i = 0; i < kCompileIterations; ++i)
     {
-        saved[1 - i % 2] = processor.currentSlotValues();
+        saved[1 - i % 2].values = processor.currentSlotValues();
         processor.loadFaustCode(i % 2 == 0 ? kProgramA : kProgramB, {}, PluginForgeProcessor::LoadMode::Fresh,
                                 {}, {}, saved[i % 2]);
         for (int tick = 0; tick < 8; ++tick)

@@ -39,7 +39,7 @@ public:
         addAndMakeVisible(keep);
         keep.setTooltip("Stop comparing and stay with this one. The other version is discarded, "
                         "and this one plays at its own loudness again.");
-        keep.onClick = [this] { if (onKeep) onKeep(); };
+        keep.onClick = [this] { if (onKeep && ! isSwitching()) onKeep(); };
     }
 
     std::function<void(int)> onPick;
@@ -53,15 +53,18 @@ public:
         refresh();
     }
 
-    // Which version is live, or -1 for a patch that is neither.
-    int indexOf(const juce::String& source) const
-    {
-        return source == versions[0].code ? 0 : source == versions[1].code ? 1 : -1;
-    }
-
+    // One switch at a time: the buttons do nothing while one is pending. They aren't
+    // disabled, because a disabled button loses the keyboard focus.
     void setPending(int i)      { pending = i; refresh(); }
     void setPlaying(int i)      { playing = i; pending = -1; refresh(); }
-    void markBroken(int i)      { versions[static_cast<size_t>(i)].broken = true; pending = -1; refresh(); }
+    void markBroken(int i)
+    {
+        if (pickButton(i).hasKeyboardFocus(false))
+            pickButton(playing).grabKeyboardFocus();
+        version(i).broken = true;
+        pending = -1;
+        refresh();
+    }
     bool isSwitching() const    { return pending >= 0; }
     int  playingIndex() const   { return playing; }
     int  pendingIndex() const   { return pending; }
@@ -111,12 +114,11 @@ private:
             auto& b = pickButton(i);
             b.setButtonText(letter(i) + "  " + shortName(v));
             b.setToggleState(i == playing, juce::dontSendNotification);
-            b.setEnabled(! isSwitching() && ! v.broken);
+            b.setEnabled(! v.broken);
             b.setTooltip("Version " + letter(i) + ", written by " + v.model + " (" + v.provider + ")"
                          + (v.why.isEmpty() ? juce::String() : "\nSound check: " + v.why.joinIntoString("; ")));
         }
         keep.setButtonText("Keep " + letter(playing));
-        keep.setEnabled(! isSwitching());
 
         const auto a = said(version(0)), b = said(version(1));
         const int broken = version(0).broken ? 0 : version(1).broken ? 1 : -1;
