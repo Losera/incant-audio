@@ -5,6 +5,8 @@ import sys
 import tarfile
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "tools" / "package_release.sh"
@@ -154,15 +156,54 @@ def test_installer_uses_a_newer_python_when_the_default_is_old(tmp_path):
                    check=True)
 
 
-def test_an_upgrade_replaces_a_venv_with_an_old_python(tmp_path):
+def _old_venv(where: Path) -> None:
+    (where / "bin").mkdir(parents=True)
+    (where / "bin/python3").write_text("#!/bin/sh\nexit 1\n")
+    (where / "bin/python3").chmod(0o755)
+    (where / "thesis.txt").write_text("mine")
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_an_upgrade_replaces_a_venv_with_an_old_python(tmp_path, linked):
+    """The old one is moved, never emptied: it can be a link, or hold the user's files."""
     package = _fake_package(tmp_path)
-    old = tmp_path / "data/pluginforge/venv/bin"
-    old.mkdir(parents=True)
-    (old / "python3").write_text("#!/bin/sh\nexit 1\n")
-    (old / "python3").chmod(0o755)
+    data = tmp_path / "data/pluginforge"
+    venv = data / "venv"
+    real = tmp_path / "elsewhere" if linked else venv
+    _old_venv(real)
+    if linked:
+        data.mkdir(parents=True)
+        venv.symlink_to(real)
     env = _install_env(tmp_path)
     subprocess.run(["bash", str(package / "install.sh")], env=env, check=True, capture_output=True)
-    subprocess.run([str(old / "python3"), "-c", "import tomllib"], check=True)
+    subprocess.run([str(venv / "bin/python3"), "-c", "import tomllib"], check=True)
+    [moved] = data.glob("venv.old-*")
+    assert (moved / "thesis.txt").read_text() == "mine"
+    if linked:
+        assert moved.is_symlink() and (real / "thesis.txt").read_text() == "mine"
+
+
+def test_a_failed_rebuild_puts_the_old_venv_back(tmp_path):
+    """Debian without python3-venv: `-m venv --help` works and creating one does not."""
+    package = _fake_package(tmp_path)
+    venv = tmp_path / "data/pluginforge/venv"
+    _old_venv(venv)
+    env = _install_env(tmp_path)
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "python3").write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then mkdir -p "$3/half"; exit 1; fi\n'
+        f'exec {sys.executable} "$@"\n')
+    (shim / "python3").chmod(0o755)
+    env["PATH"] = f"{shim}:{env['PATH']}"
+    out = subprocess.run(["bash", str(package / "install.sh")], env=env, text=True,
+                         check=True, capture_output=True).stdout
+    assert (venv / "thesis.txt").read_text() == "mine"
+    assert not (venv / "half").exists() and not list(venv.parent.glob("venv.old-*"))
+    assert "does not work" in out
+    config = json.loads((tmp_path / "config/pluginforge/config.json").read_text())
+    assert config["python_path"] == str(shim / "python3")
 
 
 def test_an_upgrade_keeps_a_good_venv(tmp_path):
