@@ -3,7 +3,7 @@
 
 WHY THIS EXISTS
 ---------------
-PF-079 (docs/BUGS.md): over 325 compiled cells, render-safety ran 11-14pp BELOW
+PF-079 (docs/BUGS.md): over 325 compiled cells, render-safety ran 10-14pp BELOW
 compile rate.  Both root-caused mechanisms compile and type-check cleanly, so
 `faust -lang cpp` -- the only gate `llm/generate.py` has -- cannot see either:
 

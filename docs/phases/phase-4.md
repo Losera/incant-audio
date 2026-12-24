@@ -34,8 +34,7 @@ clean-machine REAPER rehearsal passed on 2026-09-01.
   release artifact with licenses / hashes / provenance; a defined release-acceptance gate
   (`PLUGIN_HEALTH_PLAN.md` P1.1–P1.5).
 - The Codex `feat/recommendation-mvp` branch edits the same `INTERFACE.md` wire contract —
-  reconciliation is **ADR-033** (accepted with conditions 2026-08-31); the branch merges
-  after the picker (PR #43) and a rebase.
+  reconciliation is **ADR-033** (accepted with conditions 2026-08-31).
 
 ## Done when
 
@@ -45,5 +44,4 @@ choice is documented and versioned.
 
 ## Next action
 
-Land the picker (PR #43), then a human runs the PF-071 launcher-DAW repro. In parallel: a
-real `install.sh` for PF-065's install-layout half.
+A clean-checkout Release smoke, then the supported-platform matrix and toolchain-range pins.

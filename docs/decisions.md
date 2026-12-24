@@ -146,7 +146,7 @@ of decision belong in STATUS.md, not a new ADR.
 
 **Status note (2026-09-24 — metric accuracy, not choice, now in question).** PF-079
 (`docs/BUGS.md`) measured that this metric — first-try compile rate — overstates real
-render-safety by 25–40pp on the committed groq/ollama archives, with two named DSP-idiom
+render-safety by 11–14pp on the full groq and ollama archives *(corrected 2026-12-24 from 25–40pp)*, with two named DSP-idiom
 defect classes (unbounded makeup gain, inverted `select2` threshold) sitting inside what this
 metric calls success. Per the note directly above, this is tracked in STATUS.md ("Broken" and
 "Assumed, never checked"), not as a further ADR revision — the decision here (use compile rate

@@ -60,13 +60,13 @@ it with a human's judgment call re-made every session.
 ### Generation efficacy: score render-safety, not compile rate
 
 **PF-079** (2026-09-23, $0, 325 compiled cells across four committed archives) found
-that `faust -lang cpp` accept/reject overstates real render-safety by **25–40
-percentage points**, and two `dynamics` idioms fail identically across two
+that `faust -lang cpp` accept/reject overstates real render-safety by **11–14
+percentage points** *(corrected 2026-12-24 from 25–40)*, and two `dynamics` idioms fail identically across two
 independent generator models. ADR-006 named first-try compile rate "the primary
 benchmark metric"; PR #88 already reclassified that as one of 8 routine decisions
 dressed as ADRs, which is itself a signal it should not anchor a health score.
 **This schema scores the render-oracle pass/fail/unsupported verdict, never the
-bare compile boolean.** A health tool that inherited the 25–40pp optimistic bias on
+bare compile boolean.** A health tool that inherited that optimistic bias on
 day one would be worse than no tool.
 
 ### Host behaviour: counts are derivable, the behaviour is not

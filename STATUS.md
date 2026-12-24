@@ -6,7 +6,7 @@ Do not interpret this workflow update as verification of those product claims.
 The existing staleness banner should continue to draw attention to that gap.
 
 **2026-11-18 — targeted reconciliation of the open half; the "Works" archive is carried
-forward untouched.** This file had gone 29 days without a rewrite against its own §5 rule,
+forward untouched.** This file had gone 39 days without a rewrite against its own §5 rule,
 and several of its claims had been overtaken by work that landed on `origin/main`. Folded in:
 
 1. **PF-032 is closed and was still ranked Broken #2.** `docs/BUGS.md` has read `fixed`
@@ -465,21 +465,21 @@ silently, which is the entire point.
 
 **2. The retry loop never saw the program it was repairing.** *(PF-081, high, open.)*
 **The product path was fixed 2026-12-23 (#131):** a retry now carries the failed program when
-it fits the provider's limit. It stays open because nobody has measured whether that rescues
+it fits the provider's limit. On groq that is 46 of 207 recorded retries. It stays open because nobody has measured whether that rescues
 more patches. What follows describes the behaviour before the fix.
 The corrective message is the original natural-language prompt plus the diagnostic; the
 failing code is used only to *compute* the diagnostic and is never placed in the message,
 and there is no conversation history — so every attempt regenerates from the unchanged spec
 instead of editing a visible program (`bench/repair_ab_core.py:107`). The shipping product
 mirrors it exactly: `prior_source` is read only from an Iterate/refine request
-(`llm/generate.py:560`), while a Fresh-mode compile-error retry sends `prompt + error_context`
+(`llm/generate.py:570`), while a Fresh-mode compile-error retry sends `prompt + error_context`
 (`:297-302`) with the same blindness. The corroborating signal was already on record without
 the cause named — `llm/generate.py:183-186`, "a simple reverb" failing the **identical**
 delay-range error three attempts running despite the fix already being in the system prompt.
 This is what falsified PF-076's caret-anchoring mechanism; the A/B *result* stands, and the
 pre-registered WP3 experiment behind it found source-line visibility dominant at
 **p ≈ 5.3e-10** against p = 0.545 for diagnostic content, over 960 records. The fix names
-its own reusable part: `preflight_prior_source` (`llm/generate.py:568`) is the existing
+its own reusable part: `preflight_prior_source` (`llm/generate.py:578`) is the existing
 token-budget guard. ADR-043 scopes this as step 1, before any routing change.
 
 **3. One generation defect is evidenced; the rest is sampling.** *(PF-024, high,
@@ -659,7 +659,7 @@ when someone produces evidence, never by reformatting.
 
 - **The compile gate was assumed to track real plugin success; checked 2026-09-23, and
   it doesn't.** *(PF-079, high, open.)* `faust -lang cpp` accept/reject overstates
-  render-safety by 11–14pp on the committed archives — see Broken #1 for the number and
+  render-safety by 11–14pp on the two full archives and the dynamics re-run — see Broken #1 for the number and
   the two root-caused failure classes. This is exactly the kind of claim this section
   exists to track; it was missing from here even after the defect was filed, which is its
   own small instance of the thing `check.sh assumed` is supposed to catch.
@@ -728,7 +728,7 @@ they are in `https://claude.ai/code/artifact/b20c80d3-4762-4fb5-b9b0-4ca129f994f
 
 **Authorized, parallel, not blocking the Next three.** ADR-038's cheap steps —
 **F1** (PR #82, bipolar-knob arc fill), **F2/F3** (PR #108, chip rows and archetype
-geometry) and **E1/E2** (PR #105, AOT emit and `processBlock`) landed; **E3** (prove sound +
+geometry), **E1** (PR #92, AOT emit) and **E2** (PR #105, `processBlock`) landed; **E3** (prove sound +
 un-gate `/export`) is open. One step per session, each independently landable;
 `docs/sessions/020-generated-faces-v2.md` has the order and the `file:line` traps.
 **F4 is now ADR-041 (Accepted 2026-09-15, PR #86)** — its own landing ladder (prep commit →
