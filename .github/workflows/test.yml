@@ -120,6 +120,19 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # The packages come from a cache, so a slow Ubuntu mirror can't time this job out
+      # (it did on 2026-08-15 and 2026-12-24). The runner's image version is in the key:
+      # a new image may ship other library versions, so it downloads them afresh.
+      - name: Name the runner image
+        id: image
+        run: echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Cache Ubuntu packages
+        id: cache-apt
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/debs
+          key: apt-${{ steps.image.outputs.version }}-${{ hashFiles('.github/apt-packages.txt') }}
+
       - name: Install system dependencies
         # libfaust — package names checked against packages.ubuntu.com (noble,
         # faust 2.70.3+ds, all in universe):
@@ -156,17 +169,17 @@ jobs:
         # mesa/GL dev packages. What remains: ALSA (juce_audio_devices),
         # freetype (juce_graphics), X11 + extensions (juce_gui_basics).
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            ninja-build pkg-config \
-            faust faust-common libfaust2t64 \
-            libsndfile1-dev libmp3lame-dev libmpg123-dev libvorbis-dev \
-            libflac-dev libopus-dev libogg-dev \
-            libasound2-dev \
-            libfreetype-dev \
-            libx11-dev libxext-dev libxrender-dev libxrandr-dev \
-            libxinerama-dev libxcursor-dev libxcomposite-dev \
-            xvfb
+          mkdir -p ~/debs/partial
+          if [ "${{ steps.cache-apt.outputs.cache-hit }}" = true ] && sudo dpkg --install ~/debs/*.deb; then
+            echo "installed from the cache"
+          else
+            net="-o Acquire::Retries=3 -o Acquire::http::Timeout=30"
+            sudo apt-get $net update
+            grep -v '^#' .github/apt-packages.txt | xargs sudo apt-get $net -y --no-install-recommends \
+              -o Dir::Cache::archives="$HOME/debs" --fix-broken install
+          fi
+          sudo rm -rf ~/debs/partial ~/debs/lock
+          sudo chown -R "$USER" ~/debs
 
       # Prompt grounding. This job is the only one with the Faust stdlib and
       # compiler installed, so it is where the anti-fabrication checks can
