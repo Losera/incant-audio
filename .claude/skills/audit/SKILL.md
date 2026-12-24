@@ -1,6 +1,6 @@
 ---
 name: audit
-description: Re-runs seven computed, falsifiable checks on PluginForge's own workflow machinery — does recorded state match the repo, do the defect registries agree, is finished work stranded unmerged, has HEAD seen CI, does every gate have a red case, does the one KPI read a real number, and what is blocked on a human and for how long. Use to measure process drift since the last time this ran, not to re-litigate it. Trigger on "audit the workflow", "check our own process", "has anything drifted", "/audit".
+description: Re-runs computed checks on PluginForge's workflow machinery, including recorded state, registries, stranded work, CI freshness, gate red cases, the KPI, pending decisions, and deck configuration/session drift. Trigger on "audit the workflow", "check our own process", "has anything drifted", "/audit".
 ---
 
 # Audit
@@ -127,6 +127,29 @@ the oldest few items plainly, with their age, is more useful here than doing mor
 unrelated work around them.
 
 ---
+
+## W1 — Does deck select the intended checks?
+
+**Commands:**
+```
+python3 tools/check_deck_lanes.py --check
+python3 -m pytest tests/test_deck_task_contract.py -q -p no:cacheprovider
+```
+
+**Passes when:** the local configuration parses, `checks.fast` is nonempty,
+every excluded test is covered by the PR lane, and the issue template agrees
+with the enforced fields. In tmux, the session must be named `PluginForge`:
+deck uses the session name to choose its configuration. The checker resolves
+the main checkout's name even when called from a linked worktree.
+
+**Absent is not passing:** no configuration is expected in CI and on unadopted
+machines; the command exits zero with an explicit report and config-dependent
+tests skip. Report this as **not adopted**, never as a working deck gate.
+Synthetic failure cases still run without deck installed.
+
+The checker recognizes direct ladder invocations and explicit test filenames;
+it does not prove that arbitrary shell scripts execute their advertised tests.
+It also does not start a tmux session or publish a GitHub status.
 
 ## Using the results
 

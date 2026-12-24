@@ -118,12 +118,17 @@ touches `HANDOFF.md` itself. See `.claude/skills/handoff/SKILL.md`.
 One command, cost-ordered, cumulative. Run the cheapest level that covers what you touched.
 
 ```
-tools/check.sh fast     ~2 s     every commit    unit tests + control wiring
-tools/check.sh full     ~2 min   every push      + prompt grounding, build, TSan
-tools/check.sh audio    ~1 min   touched llm/    + render oracle over the corpus  ($0)
+tools/check.sh fast     minutes  every commit    unit tests + control wiring
+tools/check.sh full     ~4 min   every push      + prompt grounding, build, TSan (warm build)
+tools/check.sh audio    full + corpus           + render oracle over the corpus  ($0)
 tools/check.sh quota    opt-in   deliberate      the 25-prompt benchmark (spends quota)
 tools/check.sh assumed           anytime         how many claims are still unverified
 ```
+
+Timing checked 2026-11-26: the warm `full` ladder passed 35 stages in 248 seconds;
+the short deck lane took 35.6 seconds in a linked worktree. `audio` was not timed.
+The unit suite includes render fixtures, so its `not integration` marker does not
+make `fast` a two-second check. Cold native builds can take substantially longer.
 
 **Done means pushed and green, not committed.** *(2026-07-28.)* On 2026-07-28 CI had been
 red for four consecutive pushes with a SIGILL in `OfflineRenderTest` (PF-027) — a harness
