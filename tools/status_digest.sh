@@ -448,7 +448,9 @@ else:
             f"written against work this tree does not contain. Fetch before "
             f"trusting anything below, and do not reconcile STATUS.md from here."
         )
-    elif n_since and n_since != "0":
+    elif not n_since:
+        print("> **STALENESS UNKNOWN** — git could not count the commits since the stamp.")
+    elif n_since != "0":
         print(
             f"> **{n_since} commit(s) landed on {ref_label} on the same day this file "
             f"was stamped** ({stamped}). Same-day is not the same as current — check "
