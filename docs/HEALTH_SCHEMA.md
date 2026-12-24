@@ -55,7 +55,7 @@ it with a human's judgment call re-made every session.
 | Host behaviour | `pluginval`/Carla evidence (from STATUS.md "Works"); count of open rows tagged in-host in `docs/BUGS.md` (PF-072..075 at this writing — the count is read from the registry at report time, not hardcoded, so later in-host findings are picked up automatically) | `product` (counts) + human (the behaviour itself — see "What this cannot score," below) |
 | State & session | `StatePersistenceTest` + `EditorSessionTest` check/failure counts | `dsp` / `ui` |
 | Distribution | clean-checkout rehearsal evidence; `docs/distribution.md` | `product` (presence of evidence, not the rehearsal itself) |
-| GUI / face | ADR-038 E/F step completion + ADR-041 ladder position, read from `docs/decisions.md` | `product` |
+| GUI / face | ADR-038 E/F step completion + ADR-041 ladder position, read from `registry/adr/` | `product` |
 
 ### Generation efficacy: score render-safety, not compile rate
 
@@ -127,7 +127,7 @@ it rather than to the health tool:
 
 1. **`STATUS.md` "Next three things"** — the live priority. One slot is reserved
    for an `*(evidence)*`-tagged item (enforced by `tests/test_control_wiring.py`).
-2. **`docs/decisions.md` ADRs with `**Status** Proposed`** — a Proposed ADR *is*
+2. **Decisions in `registry/adr/` with `status = "proposed"`** — a Proposed ADR *is*
    planned-but-undecided work (COLLABORATION.md §2 trigger 2: the decision needs a
    human). Nothing aggregated these before this schema.
 3. **`docs/BUGS.md` rows with status `open` / `in-progress`** — the durable defect

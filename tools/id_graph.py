@@ -38,8 +38,12 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import registry  # noqa: E402  (tools/registry.py, next to this file)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -56,8 +60,6 @@ PATH_REF_RE = re.compile(
 
 # --- definition patterns (what makes an ID VALID) -----------------------------
 
-# A heading in docs/decisions.md: "## ADR-029 — ..."  (ADR-011 uses a single #).
-_ADR_HEADING_RE = re.compile(r"^#+\s+ADR-(\d{3})\b", re.M)
 # A registry-table row in docs/BUGS.md: "| PF-041 | title | ... |"
 _PF_ROW_RE = re.compile(r"^\|\s*PF-(\d{3,})\s*\|", re.M)
 
@@ -137,32 +139,12 @@ def tracked_markdown() -> list[Path]:
 
 
 def adr_sources() -> dict[str, list[str]]:
-    """Every valid ADR id mapped to the repo-relative path(s) that DEFINE it: a
-    heading in docs/decisions.md, a file in docs/architectural_decisions/, or
-    both (ADR-007/008/009/011 currently have both). Order: decisions.md first
-    when present, then the standalone file. This is the single source of truth
-    for `valid_adr_ids()` and for the `defined-in` edges tools/kg.py draws."""
-    out: dict[str, list[str]] = {}
-    decisions = ROOT / "docs" / "decisions.md"
-    if decisions.exists():
-        for n in _ADR_HEADING_RE.findall(decisions.read_text()):
-            out.setdefault(f"ADR-{n}", [])
-            if "docs/decisions.md" not in out[f"ADR-{n}"]:
-                out[f"ADR-{n}"].append("docs/decisions.md")
-    adr_dir = ROOT / "docs" / "architectural_decisions"
-    if adr_dir.exists():
-        for f in sorted(adr_dir.glob("ADR-*.md")):
-            m = re.match(r"ADR-(\d{3})", f.name)
-            if m:
-                out.setdefault(f"ADR-{m.group(1)}", []).append(
-                    f"docs/architectural_decisions/{f.name}"
-                )
-    return out
+    """Every valid ADR id mapped to the file that defines it, as a list."""
+    return {adr: [f"{registry.ADR_DIR}/{adr}.md"] for adr in registry.load_adrs(ROOT)}
 
 
 def valid_adr_ids() -> set[str]:
-    """ADR IDs that resolve: a heading in docs/decisions.md OR a file in
-    docs/architectural_decisions/ADR-NNN-*.md."""
+    """ADR IDs that have a record in registry/adr/."""
     return set(adr_sources())
 
 

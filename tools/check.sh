@@ -92,7 +92,7 @@ level_full() {
       python tools/gen_presentation_prompt.py --check
 
   # $0, no faust, no display, no build, no lock -- pure document parsing
-  # (docs/BUGS.md, docs/decisions.md, STATUS.md). Wired in here, not left as
+  # (docs/BUGS.md, registry/adr/, STATUS.md). Wired in here, not left as
   # a comment-only mention (see tools/health_report.py's own "LANES AND WHY
   # THEY ARE SEPARATE" docstring) -- it had run exactly once, by hand, before
   # this. See docs/HEALTH_SCHEMA.md for what this lane measures and why.

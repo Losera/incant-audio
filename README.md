@@ -159,7 +159,7 @@ PluginForge/
 Incant Audio is developed via an explicit human-agent pairing protocol:
 - **`CLAUDE.md`**: Project invariants, toolchain configuration, real-time safety rules, and test ladder specs.
 - **`COLLABORATION.md`**: Protocol governing change reports, evidence verification standards, and architectural triggers.
-- **`docs/decisions.md`**: Architectural Decision Records (ADRs).
+- **`docs/decisions.md`**: the list of decisions (ADRs), one file each in `registry/adr/`.
 - **`docs/BUGS.md`**: Every known bug (`PF-NNN`), generated from the records in `registry/bugs/`.
 
 ---

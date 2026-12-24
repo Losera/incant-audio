@@ -420,7 +420,7 @@ does not cover machine loss. ADR-046 records the commands and limitations.
 | **CLAUDE.md** | Stack, architecture, the "Do not" list, file map, pointers to ADRs. Durable facts. | Current status (→ `STATUS.md`), decision rationale (→ `docs/decisions.md`), process (→ here). |
 | **STATUS.md** | Current state: what works, what's broken, what's assumed, next three, blocked-on-human. Rewritten, never appended. | Durable architecture (→ CLAUDE.md), rationale (→ ADRs). |
 | **COLLABORATION.md** | The gate, the evidence bar, report formats, this table. | Project facts, ADR content, status. |
-| **`docs/decisions.md`** (+ `docs/architectural_decisions/`) | Append-only ADR log. Superseded, never deleted. | Status (→ `STATUS.md`), process (→ here). |
+| **`registry/adr/`** | One file per decision, listed in `docs/decisions.md`. Superseded, never deleted. | Status (→ `STATUS.md`), process (→ here). |
 | **`docs/` reviews & studies** | Point-in-time analysis with a date in the filename. Read-only after the fact; supersede with a new dated file rather than editing. | Anything expected to stay current. |
 | **`.claude/hooks/`** | Deterministic enforcement of a decided invariant, plus what it does not catch. | The rationale (→ ADR). |
 | **`.claude/agents/`, `.claude/skills/`** | Repeatable procedures with narrow scope. Point back at these docs. | Duplicated project knowledge. |

@@ -305,7 +305,7 @@ PY
 
 # -------------------------------------------------------------- DECISION QUEUE
 # Also a separate interpreter. Reuses tools/health_report.py's ADR scanner
-# (added 2026-10-20, workflow audit) rather than re-parsing docs/decisions.md
+# (added 2026-10-20, workflow audit) rather than reading registry/adr/
 # here -- the "one checker, not two that can diverge" rule this file already
 # follows for the Assumed section above.
 python3 - <<'PY'
@@ -318,7 +318,7 @@ try:
     adrs = hr._scan_adrs()
     if adrs.get("status") != "ran":
         print("### Decision queue — UNKNOWN")
-        print(f"> Could not scan docs/decisions.md: {adrs.get('reason', '?')}")
+        print(f"> Could not read the decisions: {adrs.get('reason', '?')}")
         print()
     else:
         today = datetime.date.today()
@@ -337,9 +337,8 @@ try:
             print(f"- **{a['id']}** ({_age(a['date_text'])}) — {a['title']}")
         if nonconforming:
             print()
-            print(f"**{len(nonconforming)} ADR(s) use a status value outside "
-                  "docs/decisions.md's own template** (Proposed/Accepted/Rejected/"
-                  "Superseded) and may be hiding an undecided one -- read, don't "
+            print(f"**{len(nonconforming)} ADR(s) can't be read or use an unknown "
+                  "status** and may be hiding an undecided one -- read, don't "
                   "assume:")
             for a in nonconforming:
                 print(f"  - {a['id']}: status reads {a['status_text']!r}")

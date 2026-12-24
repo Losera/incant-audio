@@ -431,7 +431,7 @@ class TestMalformedJsonInputs:
         assert out["errored"] + out["unsupported"] + out["passed"] + out["failed"] == 1
 
 
-# ── Product lane: document-derived (docs/BUGS.md, docs/decisions.md, STATUS.md) ──
+# ── Product lane: document-derived (docs/BUGS.md, registry/adr/, STATUS.md) ──
 
 
 def _write(path: Path, text: str) -> None:
@@ -478,150 +478,44 @@ class TestScanBugsRegistry:
 
 
 class TestScanAdrs:
-    def _decisions_md(self, root: Path, body: str) -> None:
-        _write(root / "docs" / "decisions.md", body)
+    def _adr(self, root: Path, number: str, facts: str) -> None:
+        _write(root / "registry" / "adr" / f"ADR-{number}.md",
+               f'+++\ntitle = "x"\ndate = 2026-01-01\n{facts}\n+++\n\nWhy.\n')
 
-    def test_finds_proposed_and_accepted(self, tmp_path):
-        self._decisions_md(tmp_path, (
-            "## ADR-001 — An accepted decision\n\n"
-            "| | |\n|---|---|\n"
-            "| **Status** | Accepted — 2026-01-01 |\n"
-            "| **Date** | 2026-01-01 |\n\n"
-            "## ADR-002 — A proposed decision\n\n"
-            "| | |\n|---|---|\n"
-            "| **Status** | Proposed (2026-02-01) |\n"
-            "| **Date** | 2026-02-01 |\n"
-        ))
+    def test_names_what_waits_for_a_decision(self, tmp_path):
+        self._adr(tmp_path, "001", 'status = "accepted"')
+        self._adr(tmp_path, "002", 'status = "proposed"')
+        self._adr(tmp_path, "003", 'status = "superseded"\nsuperseded_by = ["ADR-001"]')
         out = hr._scan_adrs(tmp_path)
-        assert out["status"] == "ran"
-        assert out["total"] == 2
-        assert [a["id"] for a in out["proposed"]] == ["ADR-002"]
-        assert out["proposed"][0]["title"] == "A proposed decision"
-
-    def test_amended_proposed_status_still_counts_as_proposed(self, tmp_path):
-        """ADR-036's real shape: 'Proposed (date). Amended ...: §1/§2
-        superseded.' -- the scan reports the leading word, not the nuance
-        (docs/HEALTH_SCHEMA.md explains why: the amendment prose is what a
-        reader should go read, not what a health report should compress)."""
-        self._decisions_md(tmp_path, (
-            "## ADR-036 — Something amended\n\n"
-            "| | |\n|---|---|\n"
-            "| **Status** | Proposed (2026-09-03). "
-            "**Amended 2026-09-04: direction picked; §1/§2 superseded.** |\n"
-        ))
-        out = hr._scan_adrs(tmp_path)
-        assert [a["id"] for a in out["proposed"]] == ["ADR-036"]
-
-    def test_a_bare_status_line_parses_as_a_status(self, tmp_path):
-        """ADR-021's real shape -- bare `Status:`/`Date:` lines, not a table.
-
-        THE RED CASE for the 2026-11-02 parser fix. Before it, only the
-        `| **Status** | … |` table form matched, so ADR-021 parsed as "?" and
-        this scan reported it as nonconforming. `/orient`'s decision queue then
-        printed "ADR-021: status reads '?'" every session for weeks, sending any
-        reader who checked to a document that was correct all along. A tool
-        reporting a defect that does not exist is the expensive failure: it costs
-        the verification time on every read, and it trains readers to disbelieve
-        the tool.
-        """
-        self._decisions_md(tmp_path, (
-            "## ADR-021 — PluginSpec is not built\n\n"
-            "Date: 2026-08-04\n"
-            "Status: Accepted\n"
-        ))
-        out = hr._scan_adrs(tmp_path)
-        assert out["total"] == 1
-        assert out["nonconforming"] == [], (
-            "A bare `Status: Accepted` line must parse. If this fails, the "
-            "parser has regressed to table-only matching and ADR-021 is being "
-            "reported as a document defect it does not have."
-        )
-        assert out["proposed"] == []
-
-    def test_a_bare_proposed_status_still_counts_as_proposed(self, tmp_path):
-        """The bare form must not become a way to hide from the decision queue."""
-        self._decisions_md(tmp_path, (
-            "## ADR-900 — Something undecided\n\n"
-            "Date: 2026-08-04\n"
-            "Status: Proposed\n"
-        ))
-        out = hr._scan_adrs(tmp_path)
-        assert [a["id"] for a in out["proposed"]] == ["ADR-900"]
-        assert out["proposed"][0]["date_text"] == "2026-08-04"
-
-    def test_a_bare_nonsense_status_is_still_nonconforming(self, tmp_path):
-        """Widening the parser must not widen what counts as legal."""
-        self._decisions_md(tmp_path, (
-            "## ADR-901 — Something vague\n\n"
-            "Status: Pondering\n"
-        ))
-        out = hr._scan_adrs(tmp_path)
-        assert [a["id"] for a in out["nonconforming"]] == ["ADR-901"]
-
-    def test_the_table_form_still_wins_when_both_are_present(self, tmp_path):
-        """A table row is the template; a stray bare line later in the block
-        must not override it."""
-        self._decisions_md(tmp_path, (
-            "## ADR-902 — Both forms\n\n"
-            "| | |\n|---|---|\n"
-            "| **Status** | Accepted |\n\n"
-            "Status: Proposed\n"
-        ))
-        out = hr._scan_adrs(tmp_path)
-        assert out["proposed"] == []
+        assert (out["status"], out["total"]) == ("ran", 3)
+        assert out["proposed"] == [{"id": "ADR-002", "title": "x", "date_text": "2026-01-01",
+                                    "status_text": "proposed"}]
         assert out["nonconforming"] == []
 
-    def test_no_adr_headers_is_ran_with_zero(self, tmp_path):
-        self._decisions_md(tmp_path, "# Not an ADR file\n\nJust prose.\n")
+    def test_a_proposed_amendment_waits_too(self, tmp_path):
+        self._adr(tmp_path, "011", 'status = "accepted"\n'
+                  '[[amendment]]\ndate = 2026-02-01\ntitle = "one"\n'
+                  '[[amendment]]\ndate = 2026-03-01\ntitle = "two"\nstatus = "proposed"')
         out = hr._scan_adrs(tmp_path)
-        assert out == {"status": "ran", "total": 0, "proposed": [], "nonconforming": []}
+        assert [(a["title"], a["date_text"]) for a in out["proposed"]] == [
+            ("Amendment: two", "2026-03-01")]
 
-    def test_missing_file_is_absent(self, tmp_path):
+    @pytest.mark.parametrize("facts", [
+        'status = "under evaluation"',      # ADR-008 said this for eight months
+        "",                                 # no status at all
+        "status = proposed",                # not TOML
+    ])
+    def test_an_undecided_record_cannot_hide(self, tmp_path, facts):
+        self._adr(tmp_path, "008", facts)
         out = hr._scan_adrs(tmp_path)
-        assert out == {"status": "absent", "reason": "docs/decisions.md missing"}
-
-    def test_an_undocumented_status_value_is_nonconforming(self, tmp_path):
-        """The real ADR-008 shape: 'Under evaluation' is not one of the four
-        legal values docs/decisions.md's own template names, so it is also,
-        in effect, undecided -- but invisible to `proposed` alone."""
-        self._decisions_md(tmp_path, (
-            "## ADR-008 — Compare providers\n\n"
-            "| | |\n|---|---|\n"
-            "| **Status** | Under evaluation |\n"
-        ))
-        out = hr._scan_adrs(tmp_path)
-        assert out["proposed"] == []
         assert [a["id"] for a in out["nonconforming"]] == ["ADR-008"]
 
-    def test_legal_statuses_are_not_flagged_nonconforming(self, tmp_path):
-        self._decisions_md(tmp_path, (
-            "## ADR-001 — x\n\n| | |\n|---|---|\n| **Status** | Accepted |\n\n"
-            "## ADR-002 — y\n\n| | |\n|---|---|\n| **Status** | Rejected |\n\n"
-            "## ADR-003 — z\n\n| | |\n|---|---|\n"
-            "| **Status** | Superseded by ADR-002 |\n"
-        ))
-        out = hr._scan_adrs(tmp_path)
-        assert out["nonconforming"] == []
+    def test_a_record_without_facts_cannot_hide(self, tmp_path):
+        _write(tmp_path / "registry" / "adr" / "ADR-009.md", "just prose\n")
+        assert [a["id"] for a in hr._scan_adrs(tmp_path)["nonconforming"]] == ["ADR-009"]
 
-    def test_no_status_row_at_all_is_nonconforming(self, tmp_path):
-        self._decisions_md(tmp_path, "## ADR-099 — No status table\n\nJust prose.\n")
-        out = hr._scan_adrs(tmp_path)
-        assert [a["id"] for a in out["nonconforming"]] == ["ADR-099"]
-
-    def test_a_bold_wrapped_status_cell_is_not_misflagged(self, tmp_path):
-        """Regression: several real rows (ADR-023/035/038/041) wrap the
-        cell's own text in markdown emphasis -- '**Accepted -- 2026-09-09,
-        by explicit user decision.**' -- not just 'Accepted'. Without
-        stripping the leading '**' first, every one of these legitimately
-        Accepted ADRs misreported as nonconforming."""
-        self._decisions_md(tmp_path, (
-            "## ADR-038 — x\n\n| | |\n|---|---|\n"
-            "| **Status** | **Accepted — 2026-09-09, by explicit user "
-            "decision.** |\n"
-        ))
-        out = hr._scan_adrs(tmp_path)
-        assert out["nonconforming"] == []
-        assert out["proposed"] == []
+    def test_no_records_is_absent(self, tmp_path):
+        assert hr._scan_adrs(tmp_path)["status"] == "absent"
 
 
 class TestScanStatusNextThree:
@@ -730,8 +624,8 @@ class TestLaneProduct:
                "| ID | Title | Sev | Status | Lane | File:line | Discovered | Closed |\n"
                "|---|---|---|---|---|---|---|---|\n"
                "| PF-001 | x | high | open | S1 | `a:1` | 2026-01-01 | — |\n")
-        _write(tmp_path / "docs" / "decisions.md",
-               "## ADR-001 — x\n\n| | |\n|---|---|\n| **Status** | Proposed |\n")
+        _write(tmp_path / "registry" / "adr" / "ADR-001.md",
+               '+++\ntitle = "x"\nstatus = "proposed"\ndate = 2026-01-01\n+++\n\nWhy.\n')
         _write(tmp_path / "STATUS.md", (
             "## Assumed, never checked\n\n*(none.)*\n\n"
             "## Next three things\n\n1. Do a thing.\n\n## Waiting on you\n\nx\n"

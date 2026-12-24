@@ -119,7 +119,7 @@ Depends on: Phase 1 (blob format); Phase 2 snapshots are the natural seed.
   DELEGATE.
 - **Model-selection UI**: dropdown feeding the `model` key `generate_json()` already
   accepts (`llm/generate.py:92`). Ties to **ADR-008 (Claude vs Gemini — Status: Under
-  evaluation, `docs/decisions.md:189`)**: build the UI provider-agnostic and do NOT
+  evaluation, `registry/adr/ADR-008.md`)**: build the UI provider-agnostic and do NOT
   presuppose ADR-008's outcome — the choice list ships only after the ADR resolves.
   UI work DELEGATE; the provider/model policy itself is the ADR's to decide
   (HUMAN-OWNED).

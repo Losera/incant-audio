@@ -112,7 +112,7 @@ def build_graph() -> dict:
             or d.startswith(".claude/")
             or Path(d).name == "README.md"
             or d.startswith(("docs/sessions/", "docs/research/", "docs/records/",
-                             "docs/architectural_decisions/", "registry/"))
+                             "registry/"))
             or d == decisions
         )
 
