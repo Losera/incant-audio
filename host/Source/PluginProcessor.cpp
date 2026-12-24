@@ -505,8 +505,8 @@ void PluginForgeProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     // MidiKeyboardState::processNextMidiBuffer -- that call locks, and this
     // thread does not.
     //
-    // DRAINED INLINE, not in a helper. check_rt_safety.py scopes exactly four
-    // function names and cannot follow a call graph (its own docstring says so),
+    // DRAINED INLINE, not in a helper. check_rt_safety.py scopes a few named
+    // functions and cannot follow a call graph (its own docstring says so),
     // so a drainNoteRing() would be invisible to the one automated check that
     // reads this file for allocations and locks. Keeping the loop in the
     // function the hook already watches is the difference between a guarded and
@@ -749,7 +749,8 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
     // ref-counted, so handing it to the compile thread is safe.
     const auto resolvedFamily = family.isNotEmpty() ? family : juce::String(PF_IS_SYNTH ? "synth" : "effect");
     const auto resolvedFamilySource = familySource.isNotEmpty() ? familySource : juce::String("legacy_default");
-    faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, resume]
+    const int asked = comparison.load();
+    faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, resume, asked]
                                    (const FaustEngine::ParamList& params,
                                     const std::string& error) {
         if (error.empty())
@@ -888,7 +889,12 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             // covers this. Do not move this call outside the compile callback.
             outputGuard.reset();
             loudnessMeter.reset();   // these three are safe here for the same reason
-            setMatchGain(resume.gain);
+            {
+                // The comparison may have ended while this compiled, and then nothing
+                // would turn the patch up again. The lock keeps it from ending in between.
+                std::lock_guard<std::mutex> lock(metaMutex);
+                setMatchGain(asked == comparison.load() ? resume.gain : 1.0f);
+            }
             gainNow = matchGain.load(std::memory_order_relaxed);
 
             // ADR-020: what a sustained over-scale run should DO depends on what
@@ -1082,6 +1088,13 @@ UiIr::Layout PluginForgeProcessor::uiIr() const
 {
     std::lock_guard<std::mutex> lock(metaMutex);
     return currentUiIr;
+}
+
+void PluginForgeProcessor::endMatching()
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    ++comparison;
+    setMatchGain(1.0f);
 }
 
 void PluginForgeProcessor::setUiIr(const UiIr::Layout& layout, const juce::String& sourceKey)

@@ -108,7 +108,7 @@ def check_render(faust_code: str, timeout: float = CHECK_TIMEOUT_S) -> dict[str,
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
             try:
                 child = subprocess.Popen(
-                    [sys.executable, str(_CHECKER), str(alive)], stdin=subprocess.PIPE,
+                    [sys.executable, str(_CHECKER), str(alive), scratch], stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
                     errors="replace", start_new_session=True, pass_fds=(alive,),
                     env={**os.environ, "TMPDIR": scratch})
@@ -162,11 +162,14 @@ def generate_alternate(request: dict[str, Any],
     return response
 
 
-def _end_with(alive: int) -> None:
+def _end_with(alive: int, scratch: str) -> None:
     os.read(alive, 1)   # returns when the process that started this one is gone
+    # A new session, because the group ends here and the files can only go after that.
+    subprocess.Popen(["sh", "-c", 'sleep 1; rm -rf -- "$1"', "sh", scratch],
+                     start_new_session=True)
     os.killpg(0, signal.SIGKILL)
 
 
 if __name__ == "__main__":
-    threading.Thread(target=_end_with, args=(int(sys.argv[1]),), daemon=True).start()
+    threading.Thread(target=_end_with, args=(int(sys.argv[1]), sys.argv[2]), daemon=True).start()
     print(json.dumps(_check(sys.stdin.read())))

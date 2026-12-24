@@ -225,6 +225,8 @@ public:
     // patch starts at its own gain (Resume).
     Loudness loudness() const { return loudnessMeter.read(); }
     void setMatchGain(float gain) { matchGain.store(juce::jlimit(0.0f, 1.0f, gain), std::memory_order_relaxed); }
+    // Back to the patch's own loudness, also for a switch that is still compiling.
+    void endMatching();
     float matchGainForTest() const { return matchGain.load(std::memory_order_relaxed); }
 
     // ── On-screen / computer keyboard notes ─────────────────────────────────
@@ -455,6 +457,7 @@ private:
 
     LoudnessMeter      loudnessMeter;
     std::atomic<float> matchGain { 1.0f };
+    std::atomic<int>   comparison { 0 };      // how many have ended; written under metaMutex
     float              gainNow = 1.0f;        // audio thread, inside the enterAudio bracket; the compile callback
 
     // Notes from the on-screen / computer keyboard, message thread -> audio

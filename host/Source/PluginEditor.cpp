@@ -199,6 +199,10 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         // compile that committed it.
         safeThis->processor.setUiIr(
             face, key);
+        // While a switch is compiling, what the leaving version comes back with is
+        // already copied, so this has to reach the copy.
+        if (auto& strip = safeThis->compareStrip; strip.isVisible() && key == sourceKey(strip.current().code))
+            strip.current().face = face;
     };
     recommendationPanel.onGenerate = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
         (const juce::var& plan, const juce::String& provider, const juce::String& model)
@@ -683,7 +687,7 @@ void PluginForgeEditor::playVersion(int index)
 
 void PluginForgeEditor::endComparison()
 {
-    processor.setMatchGain(1.0f);
+    processor.endMatching();
     showBand(compareStrip, chrome.compareH, false);
 }
 
@@ -796,7 +800,7 @@ PluginForgeEditor::~PluginForgeEditor()
     processor.onUiStyleChanged = nullptr;
     processor.onFaustCompileFailure = nullptr;
     processor.onFaustCompileSuccess = nullptr;
-    processor.setMatchGain(1.0f);   // a comparison ends with its window
+    processor.endMatching();   // a comparison ends with its window
 }
 
 // ADR-035 Step 3. See the header for the contract; the lifetime reasoning is in

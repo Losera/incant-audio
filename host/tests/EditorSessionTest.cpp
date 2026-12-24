@@ -5993,6 +5993,109 @@ void scenario72_whatIsSentAndMeasured(const juce::File& tmp)
     }
 }
 
+void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
+{
+    scenario("73. a switch that something else interrupts", "the patch must not stay turned down, and the strip must not name the wrong one");
+
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(48000.0, 512);
+        {
+            PluginForgeEditor e(p);
+            PluginForgeProcessor::Resume resume;
+            resume.gain = 0.1f;
+            p.loadFaustCode(kLoudVersion, {}, PluginForgeProcessor::LoadMode::Fresh, {}, {}, resume);
+        }
+        check(pumpUntil([&] { return p.currentSource() == kLoudVersion; }) && p.matchGainForTest() == 1.0f,
+              "the window closes during a switch, and the patch still plays at its own loudness");
+    }
+
+    installTwo(tmp, "gen73", { kQuietVersion, kLoudVersion });
+    Session s;
+    auto& strip = s.editor.compareForTest();
+    // Holds the next compile just before it goes live, so what is asked for next has to
+    // wait. `heard` says whether the window is told about it.
+    std::atomic<bool> hold { false }, held { false }, heard { false };
+    juce::WaitableEvent go;
+    s.processor.onFaustCompileSuccess = [&, tellWindow = s.processor.onFaustCompileSuccess](const FaustEngine::ParamList& params)
+    {
+        if (! hold.exchange(false)) { tellWindow(params); return; }
+        if (heard) tellWindow(params);
+        held = true;
+        go.wait(20000);
+        held = false;
+    };
+    const auto holdACompile = [&](bool tell)
+    {
+        heard = tell;
+        hold = true;
+        s.processor.loadFaustCode(kTinyPatch, "another patch");
+        for (int i = 0; i < 2000 && ! held; ++i) juce::Thread::sleep(5);
+        return held.load();
+    };
+    const auto compare = [&]
+    {
+        if (! generate(s, kQuietVersion) || ! pumpUntil([&] { return strip.isVisible(); })) return false;
+        playASecond(s);
+        if (! switchTo(s, 1)) return false;
+        playASecond(s);
+        return switchTo(s, 0) && Loudness::gainToMatch(strip.version(1).loudness, strip.version(0).loudness) < 0.3f;
+    };
+
+    check(compare(), "two versions, both heard");
+    strip.pickButton(1).onClick();
+    for (int i = 0; i < 2000 && s.processor.currentSource() != kLoudVersion; ++i) juce::Thread::sleep(5);
+    juce::Thread::sleep(50);   // live, but the window hasn't heard yet
+    const float matched = s.processor.matchGainForTest();
+    s.editor.pumpMeterTickForTest();
+    check(matched < 0.3f && s.processor.matchGainForTest() == matched, "B starts turned down, and stays so: " + juce::String(matched, 3));
+    check(pumpUntil([&] { return strip.playingIndex() == 1; }) && switchTo(s, 0), "and back to A");
+
+    check(holdACompile(false), "another patch is compiling");
+    strip.pickButton(1).onClick();
+    s.processor.loadFaustCode("import(\"stdfaust.lib\");\nprocess = nonsense;", "a broken one");
+    go.signal();
+    check(pumpUntil([&] { return ! strip.isSwitching(); }) && strip.isVisible() && strip.playingIndex() == 0,
+          "a broken patch replaces the switch, and the strip can be used again");
+
+    check(holdACompile(false), "another patch is compiling");
+    strip.pickButton(1).onClick();
+    s.processor.loadFaustCode(kFourParamPatch, "another project");
+    go.signal();
+    check(pumpUntil([&] { return s.processor.currentSource() == kFourParamPatch; }), "a project replaces the switch");
+    check(pumpUntil([&] { return ! strip.isVisible(); }, 2000), "and is not called B: the comparison ends");
+
+    check(compare(), "two versions again");
+    check(holdACompile(true), "another patch is compiling");
+    strip.pickButton(1).onClick();
+    pump(100);
+    check(! strip.isVisible(), "which ends the comparison");
+    go.signal();
+    check(pumpUntil([&] { return s.processor.currentSource() == kLoudVersion; }), "B was picked last, so it plays");
+    pump(100);
+    check(s.processor.matchGainForTest() == 1.0f, "at its own loudness: " + juce::String(s.processor.matchGainForTest(), 3));
+
+    // A face can arrive while the version it was made for is leaving.
+    check(compare(), "and again");
+    auto* theme = new juce::DynamicObject();
+    theme->setProperty("accent", "#ff66cc");
+    auto* face = new juce::DynamicObject();
+    face->setProperty("schema", 3);
+    face->setProperty("theme", juce::var(theme));
+    auto* answer = new juce::DynamicObject();
+    answer->setProperty("success", true);
+    answer->setProperty("face", juce::var(face));
+    hold = true;
+    heard = true;
+    strip.pickButton(1).onClick();
+    s.editor.uiFaceResultForTest(kQuietVersion, juce::var(answer));
+    go.signal();
+    check(pumpUntil([&] { return strip.playingIndex() == 1; }) && switchTo(s, 0)
+              && juce::String(s.processor.uiIr().theme.accent) == "#ff66cc",
+          "a face that arrives during a switch is kept with its version");
+    s.processor.onFaustCompileSuccess = nullptr;
+}
+
 
 int main()
 {
@@ -6087,6 +6190,7 @@ int main()
     scenario70_aVersionThatDoesNotCompile(tmp);
     scenario71_theRestOfTheComparison(tmp);
     scenario72_whatIsSentAndMeasured(tmp);
+    scenario73_whenAnotherPatchCutsIn(tmp);
     scenario67c_approvedPictures(tmp);
 
     tmp.deleteRecursively();

@@ -196,23 +196,28 @@ class TestRenderCheck:
         """The host kills only generate.py, when the user moves on or closes the window."""
         pytest.importorskip("scipy")
         began, survived = tmp_path / "began", tmp_path / "survived"
+        temp = tmp_path / "temp"
+        temp.mkdir()
         for name in ("faust", "faust2sndfile"):   # the check runs one, then the other
             slow = tmp_path / name
             slow.write_text(f"#!/bin/sh\ntouch {began}\nsleep 2\ntouch {survived}\n")
             slow.chmod(0o755)
         parent = subprocess.Popen(
             [sys.executable, "-c", f"import alternate; alternate.check_render({GAIN!r})"],
-            cwd=ROOT / "llm", env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+            cwd=ROOT / "llm", env={**os.environ, "TMPDIR": str(temp),
+                                          "PATH": f"{tmp_path}:{os.environ['PATH']}"})
         try:
             deadline = time.monotonic() + 30
             while not began.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
             assert began.exists(), "the check never started"
+            assert list(temp.iterdir())
         finally:
             parent.kill()
             parent.wait()
         time.sleep(2.5)
         assert not survived.exists()
+        assert not list(temp.iterdir()), "its files are still there"
 
     def test_no_time_left_is_unchecked(self):
         assert alternate.check_render(GAIN, timeout=-1)["status"] == "unchecked"
