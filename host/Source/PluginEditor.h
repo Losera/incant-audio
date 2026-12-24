@@ -323,6 +323,11 @@ public:
     // 1-based Faust line number the last Faust compile error highlighted, or 0
     // if nothing has been highlighted yet (C6).
     int          codeHighlightedLineForTest() const { return codeEditorPanel.highlightedLineForTest(); }
+    juce::Rectangle<int> sheetBoundsForTest() const
+        { return codeEditorPanel.isVisible() ? codeEditorPanel.getBounds() : juce::Rectangle<int>(); }
+    juce::Rectangle<int> promptBarBoundsForTest() const { return promptPanel.getBounds(); }
+    const CodeEditorPanel& sheetForTest() const { return codeEditorPanel; }
+    void         clickSheetCloseForTest() { codeEditorPanel.clickCloseForTest(); }
     // T5: the copy affordance -- click it headlessly, read the transient
     // "Copied!" confirmation back.
     void         clickCodeCopyButtonForTest() { codeEditorPanel.clickCopyButtonForTest(); }
@@ -426,13 +431,15 @@ private:
     };
     FaceRebuildResult rebuildGridAndFace(const FaustEngine::ParamList& params);
 
-    // Show/hide the read-only Faust view and re-run the window sizing, which
-    // already accounts for Chrome::codeH when the panel is visible. Pushes the live
-    // source in on the way up so a view revealed after a compile is not blank.
+    // The user opened or closed the sheet with the code in it.
     void setCodeViewVisible(bool shouldBeVisible);
+    // The prompt panel's error changed. Opens the sheet for one, tidies up after it.
+    void showCurrentError();
+    void showSheet(bool shouldBeVisible);
+    bool openedByError = false;
 
     // ── Layout budget (ADR-036 2a, the command bar) ──────────────────────────
-    // Top to bottom: title bar, knobs, then any of plan / code / samples /
+    // Top to bottom: title bar, knobs, then any of plan / samples /
     // keyboard that is showing, then the prompt bar. Every band spans the full
     // window, so nothing competes with the knobs for width.
     //
@@ -444,7 +451,6 @@ private:
         int padX            = 14;   // left and right inset of every band
         int padY            = 8;    // above and below the knobs; gap under each band
         int recommendationH = 260;
-        int codeH           = 240;
         int samplesH        = 64;
         int keyboardH       = 72;
 

@@ -6,14 +6,25 @@ CodeEditorPanel::CodeEditorPanel(PluginForgeProcessor& p)
     : processor(p)
 {
     addAndMakeVisible(header);
-    header.setText("Generated Faust (read-only)", juce::dontSendNotification);
     header.setJustificationType(juce::Justification::centredLeft);
-    header.setColour(juce::Label::textColourId, Theme::textSecondary);
+    header.setBorderSize({});
 
     addAndMakeVisible(copyButton);
+    copyButton.setTooltip("Copy the code, with the error if there is one");
     copyButton.onClick = [this] { copySource(); };
 
-    addAndMakeVisible(editor);
+    addAndMakeVisible(closeButton);
+    closeButton.onClick = [this] { if (onClose) onClose(); };
+
+    addChildComponent(errorBox);
+    errorBox.setTitle("What went wrong");
+    errorBox.setMultiLine(true, true);
+    errorBox.setReadOnly(true);
+    errorBox.setCaretVisible(false);
+    errorBox.setColour(juce::TextEditor::backgroundColourId, Theme::surfaceSunken);
+    errorBox.setColour(juce::TextEditor::textColourId,       Theme::danger);
+
+    addChildComponent(editor);
     // Phase 3a is the view alone. Editing lands with a Compile button, not before
     // -- a user who can type into this box but has no way to apply what they typed
     // has been given something worse than a label
@@ -47,6 +58,7 @@ void CodeEditorPanel::applyFonts()
 {
     header.setFont(resolveThemeFont(header, Theme::Type::body()));
     editor.setFont(resolveThemeFont(editor, Theme::Type::mono()));
+    errorBox.applyFontToAllText(resolveThemeFont(errorBox, Theme::Type::mono()));
 }
 
 void CodeEditorPanel::parentHierarchyChanged()
@@ -62,14 +74,85 @@ void CodeEditorPanel::showSource(const juce::String& faustSource)
     // New source makes any earlier highlight stale -- clear it rather than
     // leaving a selection that no longer points at the line it was drawn for.
     lastHighlightedLine = 0;
+    failedSource = false;
+    updateHeading();
 
     if (faustSource.isEmpty())
     {
         editor.loadContent("// No patch compiled yet.\n"
-                           "// Describe a plugin above and press Generate.\n");
+                           "// Describe a plugin below and press Generate.\n");
         return;
     }
     editor.loadContent(faustSource);
+}
+
+void CodeEditorPanel::showFailedSource(const juce::String& faustSource, int faustLineNumber)
+{
+    showSource(faustSource);
+    failedSource = true;
+    editor.setVisible(true);
+    highlightErrorLine(faustLineNumber);
+    updateHeading();
+}
+
+void CodeEditorPanel::setError(const juce::String& text)
+{
+    errorBox.setText(text.trimEnd(), juce::dontSendNotification);
+    errorBox.moveCaretToTop(false);   // the first line, not the tail
+    errorBox.setVisible(text.isNotEmpty());
+    updateHeading();
+    resized();
+}
+
+void CodeEditorPanel::setCodeShown(bool shouldBeShown)
+{
+    editor.setVisible(shouldBeShown);
+    resized();
+}
+
+void CodeEditorPanel::updateHeading()
+{
+    juce::String text = "Faust code, read-only";
+    if (errorBox.isVisible())
+    {
+        text = ! failedSource ? "Generation failed."
+             : lastHighlightedLine > 0 ? "Line " + juce::String(lastHighlightedLine) + " didn't compile."
+                                       : juce::String("The new patch didn't compile.");
+        // A failed patch never replaces the one that is loaded.
+        if (processor.currentSource().isNotEmpty())
+            text << " The previous patch is still loaded.";
+    }
+    header.setText(text, juce::dontSendNotification);
+}
+
+void CodeEditorPanel::placeIn(juce::Rectangle<int> above)
+{
+    setBounds(above);   // the error text has to wrap before it can be measured
+    setBounds(above.withTop(above.getBottom() - preferredHeight(above.getHeight())));
+    scrollToErrorLine();
+}
+
+void CodeEditorPanel::scrollToErrorLine()
+{
+    if (lastHighlightedLine > 0)
+        editor.scrollToLine(juce::jmax(0, lastHighlightedLine - 1 - editor.getNumLinesOnScreen() / 2));
+}
+
+int CodeEditorPanel::preferredHeight(int available) const
+{
+    const int chrome = kPad * 2 + kHeaderH + kPad;
+    const int error  = errorBox.isVisible() ? errorHeight() : 0;
+    const int code   = editor.isVisible() ? kCodeH : 0;
+    const int gap    = error > 0 && code > 0 ? kPad : 0;
+    // Leave some of the knobs in sight, unless the window is too short to read anything.
+    const int most = juce::jmax(juce::jmin(available, kMinH), available * 3 / 4);
+    return juce::jmin(most, chrome + error + gap + code);
+}
+
+int CodeEditorPanel::errorHeight() const
+{
+    // One line for a compiler message, more for a long one, then it scrolls.
+    return juce::jlimit(kMinErrorH, kMaxErrorH, errorBox.getTextHeight() + 12);
 }
 
 void CodeEditorPanel::highlightErrorLine(int faustLineNumber)
@@ -91,14 +174,17 @@ void CodeEditorPanel::highlightErrorLine(int faustLineNumber)
     const juce::CodeDocument::Position end(document, zeroIndexed,
                                             document.getLine(zeroIndexed).length());
     editor.selectRegion(start, end);
-    editor.scrollToKeepLinesOnScreen({ zeroIndexed, zeroIndexed + 1 });
-
     lastHighlightedLine = faustLineNumber;
+    scrollToErrorLine();
 }
 
 void CodeEditorPanel::copySource()
 {
-    juce::SystemClipboard::copyTextToClipboard(document.getAllContent());
+    // Both, because the usual next step is pasting them into another model.
+    juce::StringArray parts;
+    if (errorBox.isVisible()) parts.add(errorBox.getText());
+    if (editor.isVisible())   parts.add(document.getAllContent());
+    juce::SystemClipboard::copyTextToClipboard(parts.joinIntoString("\n\n"));
 
     // Transient confirmation, not a status line this panel doesn't have.
     // One-shot via a member Timer -- see the class header comment for why
@@ -115,14 +201,28 @@ void CodeEditorPanel::timerCallback()
 
 void CodeEditorPanel::resized()
 {
-    auto area = getLocalBounds();
-    auto headerRow = area.removeFromTop(20);
-    copyButton.setBounds(headerRow.removeFromRight(56).reduced(0, 2));
+    auto area = getLocalBounds().reduced(kPad * 2, kPad);
+    auto headerRow = area.removeFromTop(kHeaderH);
+    closeButton.setBounds(headerRow.removeFromRight(56));
+    headerRow.removeFromRight(6);
+    copyButton.setBounds(headerRow.removeFromRight(68));
+    headerRow.removeFromRight(6);
     header.setBounds(headerRow);
+    area.removeFromTop(kPad);
+
+    if (errorBox.isVisible())
+    {
+        // Alone it takes everything. With code it gives way first when space is short.
+        errorBox.setBounds(area.removeFromTop(
+            editor.isVisible() ? juce::jmin(errorHeight(), area.getHeight() / 2) : area.getHeight()));
+        area.removeFromTop(kPad);
+    }
     editor.setBounds(area);
 }
 
 void CodeEditorPanel::paint(juce::Graphics& g)
 {
     g.fillAll(Theme::surface);
+    g.setColour(errorBox.isVisible() ? Theme::danger : Theme::outline);
+    g.fillRect(getLocalBounds().removeFromTop(errorBox.isVisible() ? 2 : 1));
 }

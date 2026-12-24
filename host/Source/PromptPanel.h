@@ -61,9 +61,7 @@ private:
 //     shown only while the subprocess is running (overseer FLEET ruling #2a:
 //     the one-shot subprocess gives no live attempt count, so this is a pulse,
 //     not a real 1-of-3 counter)
-//   • a scrollable, read-only error region that keeps the LAST run's stderr /
-//     compile error even after a later successful compile, so the user can
-//     still read it.
+//   • the full text of the last failure, which the shell shows
 //
 // Threading contract (PF-006, fixed 2026-07-25 — was a detached thread):
 //
@@ -96,29 +94,17 @@ public:
 
     void resized() override;
 
-    // Re-applies errorBox's font once this panel is actually attached under
-    // PluginForgeEditor. See ForgeLookAndFeel.h's resolveThemeFont() header
-    // comment: the constructor's own setFont() call runs before that
-    // attachment exists (PluginForgeEditor's member-initialiser list, before
-    // addAndMakeVisible), so it resolves against the wrong LookAndFeel. JUCE
-    // calls this automatically the moment addChildComponent() sets
-    // parentComponent (juce_Component.cpp:1166-1187).
-    void parentHierarchyChanged() override;
-
     // Message-thread only. The shell routes compile-success / output-guard-mute
     // status text through here, since this panel owns the one status line.
     void setStatus(const juce::String& text);
 
-    // Message-thread only. Full, UNTRUNCATED error text for the scrollable error
-    // region; it persists across a later successful compile so the user can still
-    // review it. Public so the shell can route Faust-compiler stderr here instead
-    // of truncating into the status label — see FLEET req (shell-side wire, S3);
-    // the panel's own subprocess-error paths already call it.
+    // Message-thread only. The full, untruncated text of the last failure. This panel
+    // only keeps it: the shell shows it, in the sheet above the bar. Every submit
+    // clears it (PF-021), so an old failure never reads as the current result.
     void setError(const juce::String& fullText);
-
-    // Message-thread only. Hides and empties the error region. Called on every
-    // submit (PF-021) so a previous failure never reads as the current result.
     void clearError();
+    std::function<void()> onErrorChanged;
+    const juce::String& currentError() const { return errorText; }
 
     // Message-thread only. Enables/disables "Add" and "Redo" on refineSelector —
     // there is nothing to add to or redo from until a prior source exists. Two
@@ -199,7 +185,7 @@ public:
     bool hasWorkerForTest() const { return worker.joinable(); }
 
     // Test-only. Current error-region text, for asserting PF-021's clear-on-submit.
-    juce::String errorTextForTest() const { return errorBox.getText(); }
+    juce::String errorTextForTest() const { return errorText; }
 
     // Test-only. The one status line. The shell routes compile-success and
     // output-guard-mute text through setStatus(), so this is where a test reads
@@ -347,11 +333,6 @@ public:
 private:
     void timerCallback() override;
 
-    // Called from parentHierarchyChanged() above, once this panel is
-    // actually attached under PluginForgeEditor -- see that override's
-    // comment for why resolving any earlier would be both wrong and noisy.
-    void applyFonts();
-
     void submitPrompt();
     void queueRequest(const juce::String& action, const juce::var& designPlan = {},
                       const juce::String& provider = {}, const juce::String& model = {});
@@ -380,7 +361,7 @@ private:
     {
         static constexpr int padX = 14, padTop = 10, gap = 6;
         static constexpr int inputMinH = 44, inputMaxH = 104;
-        static constexpr int optionsH = 28, errorH = 84, statusH = 20;
+        static constexpr int optionsH = 28, statusH = 20;
         static constexpr int meterW = 110, meterH = 6;
         static constexpr int narrowW = 800;   // below this the options button is short
     };
@@ -412,7 +393,7 @@ private:
 
     juce::Label       statusLabel;
     juce::Label       progressLabel;
-    juce::TextEditor  errorBox;
+    juce::String      errorText;
 
     // ── Fresh vs Refine (PF-020's open residual) ────────────────────────────
     // LoadMode has existed in the processor since 4a84c1c and defaults correctly;

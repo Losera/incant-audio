@@ -2321,8 +2321,10 @@ The user confirmed 2a. What the build settled:
   window. A long prompt stops growing at 104px and scrolls.
 - **The sample browser is hidden until asked for.** Dropping an audio file anywhere on the
   window opens it.
-- The error still shows in the bar and the code view is still a band. The bottom sheet comes
-  next.
+- **The error and code sheet** lies over the knobs, against the top of the prompt bar. Opening
+  it moves nothing and never resizes the window. A failure opens it, and the next run closes it
+  unless the user opened it. The code area is 260px tall and an error at most 110px, then each
+  scrolls. The sheet takes at most three quarters of the space above the bar. It does not slide.
 
 **§3 ("Ember tokens are unchanged") is replaced.** These changes are allowed, in their own pull
 request: outlines at 3:1 contrast or better, a green level meter, orange only for values and
