@@ -5222,7 +5222,38 @@ process = _ * hgroup("All", tone + space) * 0.001, _ * hgroup("All", tone + spac
             });
             check(boxes == 2 && &box->getLookAndFeel() == &s.editor.promptBoxForTest().getLookAndFeel(), "and the plugin's look");
             snapshot(s.editor, "67c_paths");
-            box->dismiss();
+            forEachVisible(*box, [&](juce::Component& c) {
+                if (auto* l = dynamic_cast<juce::Label*>(&c); l != nullptr && l->getText().contains("interpreter:"))
+                    check(l->getHeight() >= 5.0f * l->getFont().getHeight(), "room for its three lines when two of them wrap");
+            });
+            juce::TextEditor* script = nullptr;
+            forEachVisible(*box, [&](juce::Component& c) {
+                if (auto* e = dynamic_cast<juce::TextEditor*>(&c); e != nullptr && script == nullptr) script = e;
+            });
+            const auto before = script->getText();
+            const juce::Component::SafePointer<juce::Component> open(box);
+            // What a text box holds when its window goes is what gets saved.
+            struct AtClose : juce::ComponentListener
+            {
+                explicit AtClose(juce::TextEditor& e) : field(e) {}
+                void componentVisibilityChanged(juce::Component&) override { text = field.getText(); }
+                juce::TextEditor& field;
+                juce::String text { "still open" };
+            } atClose(*script);
+            box->addComponentListener(&atClose);
+            script->setText("/half/typ");
+            script->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+            check(pumpUntil([&] { return open == nullptr; }), "Escape in a text box closes the window");
+            check(atClose.text == before, "and drops what was typed: " + atClose.text);
+
+            paths->onClick();
+            juce::Component::SafePointer<juce::Component> again;
+            for (auto* child : s.editor.getChildren())
+                if (auto* b = dynamic_cast<juce::CallOutBox*>(child)) again = b;
+            check(again != nullptr, "it opens again");
+            s.editor.setSize(700, 500);
+            // Asked at once, because JUCE soon closes it by itself in a program without focus.
+            check(again != nullptr && ! again->isVisible(), "a smaller editor closes it instead of cutting it off");
         }
         pump(50);
         auto closing = std::make_unique<Session>();
