@@ -218,9 +218,9 @@ def _shim(path: Path, body: str) -> None:
     # it can't, and the packages are there: replaced only by a venv that has them too
     ("*pip*) exit 1;;", False, True, "were not updated"),
     ("*pip*) exit 1;;", True, False, "Moved the old Python venv"),
-    # some packages are missing, or all of them: nothing to keep
-    ("*pip*|*genai*) exit 1;;", False, False, "Moved the old Python venv"),
-    ("*pip*|*anthropic*) exit 1;;", False, False, "Moved the old Python venv"),
+    # it lacks what a single provider needs, and still generates with the others
+    ("*pip*|*genai*|*anthropic*) exit 1;;", False, True, "were not updated"),
+    # it can't generate: nothing to keep
     ("*pip*|*httpx*) exit 1;;", False, False, "Moved the old Python venv"),
 ])
 def test_a_venv_without_pip_is_only_given_up_for_a_better_one(tmp_path, old, online, kept, says):
@@ -251,16 +251,22 @@ def test_a_dangling_venv_link_is_moved_and_replaced(tmp_path):
     assert moved.is_symlink() and not (tmp_path / "gone").exists()
 
 
-def test_without_a_venv_it_records_a_python_that_has_the_packages(tmp_path):
+@pytest.mark.parametrize("missing, best", [
+    ({"python3": "httpx", "python3.14": "httpx"}, "python3.13"),
+    ({"python3": "httpx", "python3.14": "genai"}, "python3.13"),
+    ({"python3": "httpx", "python3.14": "anthropic"}, "python3.13"),
+    ({"python3": "httpx", "python3.14": "genai", "python3.13": "httpx"}, "python3.14"),
+])
+def test_without_a_venv_it_records_the_python_with_most_packages(tmp_path, missing, best):
     package = _fake_package(tmp_path)
     shims = tmp_path / "shims"
-    for name, missing in (("python3", "*httpx*"), ("python3.14", "*httpx*"), ("python3.13", "none")):
-        _shim(shims / name, f'case "$*" in "-m venv"*|{missing}) exit 1;; *import*) exit 0;; esac\n'
+    for name in ("python3", "python3.14", "python3.13"):
+        _shim(shims / name, f'case "$*" in "-m venv"*|*{missing.get(name, "nothing")}*) exit 1;; *import*) exit 0;; esac\n'
                             f'exec "{sys.executable}" "$@"')
     env = {**_install_env(tmp_path), "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
     subprocess.run(["bash", str(package / "install.sh")], env=env, check=True, capture_output=True)
     config = json.loads((tmp_path / "config/pluginforge/config.json").read_text())
-    assert config["python_path"] == str(shims / "python3.13")
+    assert config["python_path"] == str(shims / best)
 
 
 def test_an_upgrade_keeps_a_good_venv(tmp_path):

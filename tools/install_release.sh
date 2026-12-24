@@ -52,8 +52,10 @@ generate_script="$data_dir/llm/generate.py"
 # not on whatever python3 (if any) a launcher-started DAW inherits.
 venv_dir="$data_dir/venv"
 python_bin=""
-has_packages() {
-  "$1" -c 'import tomllib, httpx, dotenv, anthropic; from google import genai' >/dev/null 2>&1
+# Without the first set generation can't start. The rest are for single providers.
+can_generate() { "$1" -c 'import tomllib, httpx, dotenv' >/dev/null 2>&1; }
+has_every_package() {
+  can_generate "$1" && "$1" -c 'import anthropic; from google import genai' >/dev/null 2>&1
 }
 venv_has_pip() {
   local py="$venv_dir/bin/python3"
@@ -67,16 +69,16 @@ if ! venv_has_pip; then
   # Whatever is there keeps an old Python through an upgrade, or was left half built.
   # Move it aside instead of clearing it: it can be a link, or hold the user's files.
   old_venv=""
-  old_has_packages=false
+  old_can_generate=false
   if [[ -e "$venv_dir" || -L "$venv_dir" ]]; then
-    has_packages "$venv_dir/bin/python3" && old_has_packages=true
+    can_generate "$venv_dir/bin/python3" && old_can_generate=true
     old_venv="$(mktemp -u "$venv_dir.old-XXXXXX")"
     mv -T "$venv_dir" "$old_venv"
   fi
-  # Offline the new one stays empty, so one that has every package is only given up once
-  # the new one has them too.
+  # Offline the new one stays empty, so one that can generate is only given up once the new
+  # one has the packages.
   if "$python" -m venv "$venv_dir" && venv_has_pip \
-     && { [[ "$old_has_packages" == false ]] || install_packages; }; then
+     && { [[ "$old_can_generate" == false ]] || install_packages; }; then
     [[ -z "$old_venv" ]] || \
       printf 'Moved the old Python venv to %s. Nothing uses it now. Look for files of yours before you delete it.\n' "$old_venv"
   else
@@ -94,18 +96,20 @@ if venv_has_pip; then
     printf '         finish it later:  %q -m pip install -r %q\n' \
            "$python_bin" "$data_dir/requirements.txt"
   fi
-elif has_packages "$venv_dir/bin/python3"; then
+elif can_generate "$venv_dir/bin/python3"; then
   python_bin="$venv_dir/bin/python3"
   printf 'WARNING: the Python venv at %s has no pip, and a new one could not be filled (offline?).\n' "$venv_dir"
   printf '         It has the packages, so it is still used, but they were not updated. Run this again when online.\n'
 else
   # Any of them can already have the packages, not only the first one that is new enough.
   system="$python"
-  for candidate in "${candidates[@]}"; do
-    if has_packages "$candidate"; then
-      system="$candidate"
-      break
-    fi
+  for good in has_every_package can_generate; do
+    for candidate in "${candidates[@]}"; do
+      if "$good" "$candidate"; then
+        system="$candidate"
+        break 2
+      fi
+    done
   done
   python_bin="$(command -v "$system")"
   printf 'WARNING: "%s -m venv" does not work; recording the system Python (%s).\n' "$python" "$python_bin"
