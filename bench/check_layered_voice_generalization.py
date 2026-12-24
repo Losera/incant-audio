@@ -81,13 +81,16 @@ FREE_PROVIDERS = {name for name, spec in providers.PROVIDERS.items() if spec.fre
 DEFAULT_PROVIDER = "groq"  # matches bc061ff's own verification method
 
 
-def assert_free(provider: str) -> None:
+def assert_free(provider: str, model: str | None = None) -> None:
     if provider not in FREE_PROVIDERS:
         raise SystemExit(
             f"Refusing provider {provider!r}: not in the free-tier set "
             f"{sorted(FREE_PROVIDERS)} (ADR-012). This study is $0 by design; "
             f"PLUGINFORGE_ALLOW_PAID is never read here."
         )
+    name = providers.resolve_model(provider, model)
+    if not name.endswith(providers.get_spec(provider).free_model_suffix):
+        raise SystemExit(f"Refusing {name!r} on {provider}: it is a paid model.")
 
 
 # ── The 10 new prompts ───────────────────────────────────────────────────────
@@ -478,7 +481,7 @@ def main() -> None:
     ap.add_argument("--out", default=None, help="output path override")
     args = ap.parse_args()
 
-    assert_free(args.provider)
+    assert_free(args.provider, args.model)
     model = providers.resolve_model(args.provider, args.model)
 
     err = providers.check_credentials(args.provider)

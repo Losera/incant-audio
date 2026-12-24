@@ -3,7 +3,8 @@
 ## generate.py guarantees (subprocess mode: `--json` / `--prompt` / `--request-file`)
 - Exactly ONE JSON line on stdout — "the ADR-011 contract" (`_run_subprocess_mode`
   docstring, generate.py:590). Response schema: `{success, faust_code, attempts,
-  error, reason}`, plus ADDITIVE `kind`, `prior_source_dropped`,
+  error, reason}`, plus ADDITIVE `kind`, `provider`, `model` (what wrote the patch,
+  success only), `prior_source_dropped`,
   `prior_source_refused` (generate_json docstring, :338-362; the refusal field's
   own reasoning is at `_prior_source_refused_response`, :470-488 — the ADR-011
   `reason` enum stays closed, so a refusal is discriminated by this flag, not a
@@ -44,6 +45,17 @@ enum is closed to the generation path.
   back to `deriveLayoutFromGroups()` on anything it rejects — contrast
   validation is C++ only (`ThemeValidate.h`), so a hand-written or stale-cached
   IR is checked too. A slow or failed call must never delay the DSP going live.
+
+The third action does produce `faust_code`:
+- `"alternate"` (ADR-049 step 3): a second model's patch for the same prompt, asked for
+  after the first is playing. The request is the original generate request plus
+  `faust_code` (the first patch) and `provider` (what wrote it). Success adds `checks`
+  (`first` and `second`, each `{status: "safe" | "unsafe" | "unchecked", why: [...]}`)
+  and `prefer`: `"second"` when the first patch is broken and the second is safe, else
+  `null`, and the user decides by ear. Extra failure `reason`s: `no_second_model`, and
+  `unsafe_patch` for a second patch that failed its check. That one keeps `checks` but
+  carries no code, so an unsafe patch cannot be offered. Show `unchecked` as "not checked".
+  Allow 300 s before killing it.
 
 ## What it assumes about providers (llm/providers.py)
 - One dispatch point, `make_generator()`. Providers signal failure through

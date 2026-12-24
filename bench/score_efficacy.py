@@ -520,7 +520,7 @@ def run_judge(records: list, acceptance_specs: dict) -> list:
     _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent / "llm"))
     import providers
 
-    providers.assert_free(providers.resolve_provider(JUDGE_PROVIDER))
+    providers.assert_free(providers.resolve_provider(JUDGE_PROVIDER), JUDGE_MODEL)
     judge = providers.make_generator(
         JUDGE_PROVIDER, system_prompt="", model=JUDGE_MODEL,
         temperature=0.0, max_tokens=600,

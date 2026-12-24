@@ -69,6 +69,7 @@ env_var = "OPENROUTER_API_KEY"
 base_url = "https://openrouter.ai/api/v1"
 signup_url = "https://openrouter.ai/keys"
 free = true
+free_model_suffix = ":free"
 # Each request goes to whichever vendor hosts the model, under that vendor's policy.
 prompt_use = "unknown"
 min_max_tokens = 4096
