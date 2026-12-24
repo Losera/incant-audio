@@ -1,0 +1,7 @@
+title = "Nothing stops a patch from declaring a resonance or Q minimum of 0"
+severity = "medium"
+status = "open"
+lane = "S1 Backend"
+where = "`host/Source/ParamMap.h:130`, `bench/repro/pf074/sweep_driver.cpp`, `/usr/share/faust/filters.lib:2185-2193`"
+found = 2026-10-18
+detail = ["PF-085.md"]

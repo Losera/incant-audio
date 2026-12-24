@@ -1,0 +1,8 @@
+title = "No real user prompt has ever been recorded (`generate.py` logs nothing)"
+severity = "low"
+status = "fixed"
+lane = "S1 Backend"
+where = "`llm/generate.py` `log_user_prompt`"
+found = 2026-07-23
+closed_by = ["unrecorded"]
+detail = ["PF-014.md"]

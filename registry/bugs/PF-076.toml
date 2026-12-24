@@ -1,0 +1,9 @@
+title = "faust-rs diagnostics lower the repair loop's success rate instead of raising it"
+severity = "none"
+status = "closed"
+lane = "S4 Testing"
+where = "`bench/run_repair_ab.py`, `bench/results/repair_ab/repair_ab_20260830{,_7b}.json`"
+found = 2026-08-30
+closed = 2026-08-30
+closed_by = ["unrecorded"]
+detail = ["PF-076.md"]

@@ -1,0 +1,8 @@
+title = "Faust bargraphs were dropped at capture, so no patch can show a meter"
+severity = "medium"
+status = "in-progress"
+lane = "S3 Plugin UX"
+where = "`FaustEngine.cpp:150-151` (was)"
+found = 2026-08-01
+note = "capture closed 2026-08-02 (`Kind::Meter`); **rendering still absent**"
+detail = ["PF-052.md"]

@@ -1,0 +1,8 @@
+title = "`tools/check.sh` never builds or runs `OfflineRenderTest` or `PromptPanelThreadingTest` — CI is the only thing that does"
+severity = "high"
+status = "fixed"
+lane = "S4 Testing"
+where = "`tools/check.sh` `level_full`"
+found = 2026-07-28
+closed_by = ["558ac96"]
+detail = ["PF-029.md"]

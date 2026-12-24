@@ -1,0 +1,8 @@
+title = "The `UiDesignGallery` harness sent a live LLM request for every fixture"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`host/Source/PromptPanel.cpp:786`, `host/tests/UiDesignGallery.cpp`"
+found = 2026-09-08
+closed_by = ["unrecorded"]
+detail = ["PF-078.md"]

@@ -1,0 +1,7 @@
+title = "A mono patch reached one channel only — `process()` wrote `io[0]` and left channel 1 holding the untouched dry input, so a generated oscillator played left with the dry signal still on the right"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`FaustEngine.cpp` `process`, scratch sized in `prepare`"
+found = 2026-07-31
+closed_by = ["6a3f5e7"]

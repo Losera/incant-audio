@@ -1,0 +1,9 @@
+title = "`PluginForge Synth` output garbage samples before any patch was generated"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginProcessor.cpp:251-273`"
+found = 2026-08-16
+closed = 2026-08-16
+closed_by = ["unrecorded"]
+detail = ["PF-062.md"]

@@ -1,0 +1,9 @@
+title = "`FaustEngine::prepare()` does not re-init a live DSP on sample-rate change"
+severity = "medium"
+status = "fixed"
+lane = "S1 Backend"
+where = "`FaustEngine.cpp:154`"
+found = 2026-07-23
+closed = 2026-07-26
+closed_by = ["be83d1e"]
+detail = ["PF-018.md"]

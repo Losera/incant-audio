@@ -1,0 +1,8 @@
+title = "Parameter values never denormalized — 0–1 slot pushed raw into Faust zones"
+severity = "critical"
+status = "fixed"
+lane = "S1 Backend"
+where = "`ParamPool.cpp:75`, `ParamMap.h`"
+found = 2026-07-21
+closed_by = ["efbb5a5"]
+detail = ["PF-001.md"]

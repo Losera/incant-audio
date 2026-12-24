@@ -1,0 +1,8 @@
+title = "`run_benchmark.py` recorded the provider but not the model, so a cross-model study could not tell its runs apart"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`bench/run_benchmark.py:267`"
+found = 2026-07-30
+closed_by = ["unrecorded"]
+detail = ["PF-044.md"]

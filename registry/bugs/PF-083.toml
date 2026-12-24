@@ -1,0 +1,7 @@
+title = "`~PluginForgeEditor` never clears the processor's compile callbacks"
+severity = "medium"
+status = "open"
+lane = "S3 Plugin UX"
+where = "`PluginEditor.cpp:536-550` (destructor), `:272,293` (callback assignments)"
+found = 2026-10-09
+detail = ["PF-083.md"]

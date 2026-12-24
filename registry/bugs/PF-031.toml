@@ -1,0 +1,8 @@
+title = "The 25-prompt benchmark's noise floor is unmeasured — no delta can be called significant. **Measured: 4pp rate spread, and only 1 of 5 failing prompts reproduces its class**"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`bench/run_benchmark.py`"
+found = 2026-07-28
+closed_by = ["unrecorded"]
+detail = ["PF-031.md"]

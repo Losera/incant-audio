@@ -1,0 +1,8 @@
+title = "`check.sh audio` gates on `bench/results/results.json`, which every benchmark run overwrites — so the level goes red on whatever the model last happened to emit, not on the change under test"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`tools/check.sh` `level_audio`, `bench/ladder_corpus.json`"
+found = 2026-07-31
+closed_by = ["24e6064"]
+detail = ["PF-046.md"]

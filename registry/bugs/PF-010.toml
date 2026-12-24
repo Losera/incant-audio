@@ -1,0 +1,10 @@
+title = "Prompt rewrite is unmeasured — verified *correct*, not *better*"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`llm/prompts/system_prompt.txt`"
+found = 2026-07-23
+closed = 2026-07-28
+closed_by = ["unrecorded"]
+note = "before/after measured 2026-07-28"
+detail = ["PF-010.md", "PF-009-010.md"]

@@ -1,0 +1,7 @@
+title = "Two editors open on one processor race for the same compile callbacks"
+severity = "low"
+status = "open"
+lane = "S3 Plugin UX"
+where = "`PluginProcessor.h:284-288`, `PluginEditor.cpp` (callback assignments)"
+found = 2026-10-09
+detail = ["PF-084.md"]

@@ -305,7 +305,8 @@ LIVE_DOC_FILES = [
     ROOT / "PLUGIN_HEALTH_PLAN.md",
     ROOT / "INTERFACE.md",
     ROOT / "README.md",
-] + sorted((ROOT / "docs" / "phases").glob("*.md"))  # per-phase rollup, kept current
+] + sorted((ROOT / "docs" / "phases").glob("*.md")) \
+  + sorted((ROOT / "registry").rglob("*.md"))
 
 
 class TestLiveDocsDoNotReferenceDeletedFiles:
@@ -723,6 +724,7 @@ class TestHooksDoNotOverreach:
 
     @pytest.mark.parametrize("rel", [
         "docs/records/some-audit.md",        # the sanctioned point-in-time route
+        "registry/bugs/PF-999.md",           # the story behind a bug record
         "docs/sessions/022-deck-adoption.md",
         "llm/prompts/new_prompt.txt",        # the generation prompts ARE .txt
         ".github/ISSUE_TEMPLATE/deck-task.md",

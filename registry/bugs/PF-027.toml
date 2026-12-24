@@ -1,0 +1,9 @@
+title = "`OfflineRenderTest` dies with SIGILL (exit 132) on the CI runner — missing MessageManager. **Its \"not the CPU\" conclusion was wrong; see PF-036**"
+severity = "high"
+status = "fixed"
+lane = "S4 Testing"
+where = "`host/tests/OfflineRenderTest.cpp` `main()`"
+found = 2026-07-28
+closed_by = ["144e023"]
+note = "green run `30409357504`"
+detail = ["PF-027.md"]

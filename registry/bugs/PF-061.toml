@@ -1,0 +1,9 @@
+title = "Fast QWERTY typing fired spurious notes, and QWERTY was dead until the piano was clicked"
+severity = "medium"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`host/Source/KeyboardPanel.cpp` `keyStateChanged` / `focusForPlaying`, `host/Source/PluginEditor.cpp` `onFaustCompileSuccess`"
+found = 2026-08-15
+closed = 2026-08-15
+closed_by = ["dcf0af5"]
+detail = ["PF-061.md"]

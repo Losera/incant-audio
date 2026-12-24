@@ -1,0 +1,9 @@
+title = "`OfflineRenderTest` and `ValidationGateTest` could render before the engine marked the patch ready, so the first block never reached the DSP. Failed CI three times on correct code"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`host/tests/AwaitDspReady.h`"
+found = 2026-12-21
+closed_by = ["23d33b3"]
+note = "#130"
+detail = ["PF-091.md"]

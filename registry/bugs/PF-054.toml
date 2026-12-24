@@ -1,0 +1,8 @@
+title = "Sample search looked for `soundfetch` on PATH, where it never is, and hid the failure"
+severity = "critical"
+status = "fixed"
+lane = "S1 Backend"
+where = "`SoundfetchClient.cpp` `commandPrefix`/`run`"
+found = 2026-08-13
+closed_by = ["0694a32"]
+detail = ["PF-054.md"]

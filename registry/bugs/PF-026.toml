@@ -1,0 +1,8 @@
+title = "CI red on four consecutive pushes and no artifact in the loop reported it — the digest, the Broken list and `check.sh` were all silent"
+severity = "high"
+status = "fixed"
+lane = "S4 Testing"
+where = "`tools/status_digest.sh`"
+found = 2026-07-28
+closed_by = ["unrecorded"]
+detail = ["PF-026.md"]
