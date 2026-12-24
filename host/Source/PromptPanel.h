@@ -93,6 +93,7 @@ public:
     ~PromptPanel() override;
 
     void resized() override;
+    void parentHierarchyChanged() override;   // the fonts need the editor's look
 
     // Message-thread only. The shell routes compile-success / output-guard-mute
     // status text through here, since this panel owns the one status line.

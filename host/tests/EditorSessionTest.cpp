@@ -4858,6 +4858,162 @@ void scenario60_chipEnumRendersAndToggles()
     snapshot(s.editor, "60b_chip_row_generated_face");
 }
 
+// 67 — the look: edges you can see, orange only for values and Generate.
+double contrast(juce::Colour a, juce::Colour b)
+{
+    const auto rgb = [](juce::Colour c) {
+        return ThemeValidate::parseColour("#" + c.toDisplayString(false).toStdString());
+    };
+    return ThemeValidate::contrastRatio(rgb(b.overlaidWith(a)), rgb(b));
+}
+
+bool isOrange(juce::Colour c)
+{
+    const float degrees = c.getHue() * 360.0f;
+    return degrees > 5.0f && degrees < 30.0f && c.getSaturation() > 0.6f && c.getBrightness() > 0.4f;
+}
+
+int orangePixels(const juce::Image& image, juce::Rectangle<int> where)
+{
+    int n = 0;
+    where = where.getIntersection(image.getBounds());
+    for (int y = where.getY(); y < where.getBottom(); ++y)
+        for (int x = where.getX(); x < where.getRight(); ++x)
+            n += isOrange(image.getPixelAt(x, y));
+    return n;
+}
+
+template <typename Fn>
+void forEachVisible(juce::Component& c, const Fn& fn)
+{
+    for (auto* child : c.getChildren())
+        if (child->isVisible())
+        {
+            fn(*child);
+            forEachVisible(*child, fn);
+        }
+}
+
+// Every edge, groove and font the visible controls really use.
+void checkVisibleControls(Session& s, const juce::String& when)
+{
+    juce::StringArray faint, wrongFont;
+    int looked = 0;
+    forEachVisible(s.editor, [&](juce::Component& c)
+    {
+        const auto name = juce::String(typeid(c).name()) + " \"" + c.getName() + "\"";
+        const auto edge = [&](int id) {
+            ++looked;
+            const auto ratio = contrast(c.findColour(id), Theme::surface);
+            if (ratio < 3.0) faint.add(name + " " + juce::String(ratio, 2));
+        };
+        const auto font = [&](const juce::Font& f) {
+            if (f.getTypefaceName() == juce::Font::getDefaultSansSerifFontName()) wrongFont.add(name);
+        };
+        if (dynamic_cast<juce::TextButton*>(&c) != nullptr) edge(juce::ComboBox::outlineColourId);   // JUCE draws a button's edge with it
+        if (auto* box = dynamic_cast<juce::ComboBox*>(&c)) { edge(juce::ComboBox::outlineColourId); font(c.getLookAndFeel().getComboBoxFont(*box)); }
+        if (auto* text = dynamic_cast<juce::TextEditor*>(&c)) { edge(juce::TextEditor::outlineColourId); font(text->getFont()); }
+        if (dynamic_cast<juce::Slider*>(&c) != nullptr) edge(juce::Slider::textBoxOutlineColourId);
+        if (auto* label = dynamic_cast<juce::Label*>(&c)) font(c.getLookAndFeel().getLabelFont(*label));
+    });
+    check(looked > 5 && faint.isEmpty(), when + ": every control's edge is at least 3:1 (" + juce::String(looked)
+              + " looked at)" + (faint.isEmpty() ? "" : ", too faint: " + faint.joinIntoString(", ")));
+    check(wrongFont.isEmpty(), when + ": no text falls back to a system font " + wrongFont.joinIntoString(", "));
+}
+
+void scenario67_look(const juce::File& tmp)
+{
+    scenario("67. edges can be seen, and orange means a value",
+             "outlines were 1.7:1 against the window, a knob's track had the panel's own colour, "
+             "and scrollbars, menus and the level meter were as orange as a value");
+
+    for (const auto ground : { Theme::background, Theme::surface, Theme::surfaceRaised })
+    {
+        check(contrast(Theme::outline, ground) >= 3.0, "outlines are at least 3:1: " + juce::String(contrast(Theme::outline, ground), 2));
+        check(contrast(Theme::textSecondary, ground) >= 4.5, "small text is at least 4.5:1: " + juce::String(contrast(Theme::textSecondary, ground), 2));
+    }
+    check(contrast(Theme::meter, Theme::hairline) >= 3.0 && contrast(Theme::progress, Theme::hairline) >= 3.0,
+          "the level can be told from the meter's groove");
+    check(contrast(Theme::background, Theme::accent) >= 4.5, "Generate can be read on orange");
+
+    FakeGenerator::install(FakeGenerator::writeFailure(tmp, "no_face67.sh", "no face", "error"));
+    Session s;
+    s.processor.setUiStyle("rotary");
+    check(loadAndSettle(s, R"(import("stdfaust.lib");
+g = hgroup("Main", hslider("Pan", 0, -1, 1, 0.01) + hslider("Gain", 0.5, 0, 1, 0.01) + hslider("Mix", 0.5, 0, 1, 0.01) + hslider("Level", -6, -60, 6, 0.1));
+process = _ * g, _ * g;)", 4), "a patch with a control centred on zero");
+    pump(50);
+    checkVisibleControls(s, "knobs");
+
+    UiIr::Theme blue;
+    blue.accent = "#4aa8ff";
+    GeneratedFaceLookAndFeel face(blue);
+    for (auto* look : { &s.editor.getLookAndFeel(), static_cast<juce::LookAndFeel*>(&face) })
+        for (const int id : { (int) juce::ScrollBar::thumbColourId, (int) juce::TextEditor::highlightColourId,
+                              (int) juce::CaretComponent::caretColourId })
+        {
+            const auto c = look->findColour(id);
+            check(! isOrange(c) && c.withAlpha(1.0f) != juce::Colour(0xff4aa8ff),
+                  "scrollbar, selected text and caret don't look like a value: " + c.toString());
+        }
+    check(! isOrange(s.editor.getLookAndFeel().findColour(juce::PopupMenu::highlightedBackgroundColourId)),
+          "nor does the menu item under the mouse");
+    check(contrast(face.findColour(juce::Slider::textBoxOutlineColourId), juce::Colour(0xff0c0c0c)) >= 3.0,
+          "a generated face gets edges you can see too");
+
+    // The knob and the slider, drawn by the real look.
+    juce::Slider* pan = nullptr;
+    int centred = 0;
+    forEachVisible(s.editor, [&](juce::Component& c) {
+        if (auto* sl = dynamic_cast<juce::Slider*>(&c))
+            if (sl->getProperties().contains("bipolarDetent")) { pan = sl; ++centred; }
+    });
+    check(centred == 1, "Pan fills from its centre, and a level from -60 to 6 dB does not: " + juce::String(centred));
+    if (pan == nullptr) return;
+    const auto sides = [&](double value, bool rotary)
+    {
+        pan->setValue(value, juce::dontSendNotification);
+        juce::Image image(juce::Image::ARGB, 200, 80, true);
+        juce::Graphics g(image);
+        g.fillAll(Theme::surface);
+        auto& look = pan->getLookAndFeel();
+        const auto pi = juce::MathConstants<float>::pi;
+        if (rotary) look.drawRotarySlider(g, 60, 0, 80, 80, (float) value, pi * 1.2f, pi * 2.8f, *pan);
+        else        look.drawLinearSlider(g, 10, 0, 180, 80, 10.0f + 180.0f * (float) value, 0, 0, juce::Slider::LinearHorizontal, *pan);
+        return std::pair<int, int> { orangePixels(image, { 0, 0, 90, 80 }), orangePixels(image, { 110, 0, 90, 80 }) };
+    };
+    for (const bool rotary : { true, false })
+    {
+        const juce::String what = rotary ? "a knob" : "a slider";
+        const auto [l1, r1] = sides(0.9, rotary);
+        const auto [l2, r2] = sides(0.1, rotary);
+        check(l1 == 0 && r1 > 20, what + " above zero fills to the right only: " + juce::String(l1) + ", " + juce::String(r1));
+        check(r2 == 0 && l2 > 20, what + " below zero fills to the left only: " + juce::String(l2) + ", " + juce::String(r2));
+    }
+
+    // Everything open that can be, sound playing, and an error with its line marked.
+    s.editor.setSize(900, 900);
+    s.editor.setOptionsOpenForTest(true);
+    s.processor.loadFaustCode("import(\"stdfaust.lib\");\nprocess = this is not faust;\n", "look");
+    check(pumpUntil([&] { return s.editor.codeVisibleForTest(); }), "the error sheet is open");
+    pump(200);
+    s.editor.setMeterLevelForTest(0.9f);
+    checkVisibleControls(s, "options and error open");
+    auto shot = s.editor.createComponentSnapshot(s.editor.getLocalBounds(), true, 1.0f);
+    int generate = 0;
+    forEachVisible(s.editor, [&](juce::Component& c) {
+        auto* b = dynamic_cast<juce::TextButton*>(&c);
+        auto* sl = dynamic_cast<juce::Slider*>(&c);
+        if ((b == nullptr || b->getButtonText() != "Generate") && sl == nullptr) return;
+        const auto r = s.editor.getLocalArea(&c, c.getLocalBounds());
+        if (b != nullptr) generate = orangePixels(shot, r);
+        shot.clear(r, juce::Colours::black);
+    });
+    check(generate > 1000, "Generate is orange: " + juce::String(generate));
+    check(orangePixels(shot, shot.getBounds()) == 0,
+          "nothing else is: " + juce::String(orangePixels(shot, shot.getBounds())) + " orange pixels");
+}
+
 } // namespace
 
 int main()
@@ -4945,6 +5101,7 @@ int main()
     scenario63_droppedSampleOpensTheBrowser(tmp);
     scenario64_failuresOpenTheSheet(tmp);
     scenario65_theShellsOwnButtons(tmp);
+    scenario67_look(tmp);
 
     tmp.deleteRecursively();
 

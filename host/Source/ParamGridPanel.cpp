@@ -513,7 +513,11 @@ void ParamGridPanel::applyPresentation(Control& c)
         // condition (e.g. loosening `<`/`>` to `<=`/`>=`) would otherwise
         // silently depend on without anyone noticing it had to.
         jassert(c.meta.max > c.meta.min);
-        sl->getProperties().set("bipolarDetent", -c.meta.min / (c.meta.max - c.meta.min));
+        // Only when zero is somewhere in the middle. A level from -60 to +6 dB starts
+        // at silence, and filling it from 0 dB would make a loud one look empty.
+        const float zero = -c.meta.min / (c.meta.max - c.meta.min);
+        if (zero >= 0.2f && zero <= 0.8f)
+            sl->getProperties().set("bipolarDetent", zero);
     }
 
     // ── Style override ──────────────────────────────────────────────────────
@@ -1201,7 +1205,7 @@ void ParamGridPanel::ContentArea::paint(juce::Graphics& g)
         // visual call COLLABORATION.md §1 reserves for a human looking at a
         // gallery contact sheet, not a default reached for while wiring
         // tooltips. A hairline is additive and reversible either way.
-        g.setColour(Theme::outline);
+        g.setColour(Theme::hairline);
         g.drawHorizontalLine(h.bounds.getBottom(),
                              static_cast<float>(h.bounds.getX()),
                              static_cast<float>(h.bounds.getRight()));

@@ -35,7 +35,7 @@ CodeEditorPanel::CodeEditorPanel(PluginForgeProcessor& p)
     editor.setColour(juce::CodeEditorComponent::backgroundColourId, Theme::surface);
     editor.setColour(juce::CodeEditorComponent::defaultTextColourId, Theme::textPrimary);
     editor.setColour(juce::CodeEditorComponent::lineNumberBackgroundId, Theme::surfaceSunken);
-    editor.setColour(juce::CodeEditorComponent::lineNumberTextId, Theme::outline);
+    editor.setColour(juce::CodeEditorComponent::lineNumberTextId, Theme::textSecondary);
 
     // No resolveThemeFont() call here -- this panel isn't attached under
     // PluginForgeEditor yet (constructed from its member-initialiser list),
@@ -181,6 +181,7 @@ void CodeEditorPanel::highlightErrorLine(int faustLineNumber)
     const juce::CodeDocument::Position start(document, zeroIndexed, 0);
     const juce::CodeDocument::Position end(document, zeroIndexed,
                                             document.getLine(zeroIndexed).length());
+    editor.setColour(juce::CodeEditorComponent::highlightColourId, Theme::danger.withAlpha(0.4f));
     editor.selectRegion(start, end);
     lastHighlightedLine = faustLineNumber;
     errorLineSeen = false;

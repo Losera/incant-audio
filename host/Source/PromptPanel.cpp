@@ -232,7 +232,12 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     promptInput.setScrollbarsShown(true);
     promptInput.setTextToShowWhenEmpty(
         juce::String(juce::CharPointer_UTF8(
-            "Describe your plugin\xe2\x80\xa6  (\xe2\x8c\x98/Ctrl+Enter to generate)")),
+           #if JUCE_MAC
+            "Describe your plugin\xe2\x80\xa6  (Cmd+Enter to generate)"
+           #else
+            "Describe your plugin\xe2\x80\xa6  (Ctrl+Enter to generate)"
+           #endif
+            )),
         Theme::textSecondary);
     promptInput.onSubmit        = [this] { submitPrompt(); };
     promptInput.onRecallHistory = [this]
@@ -301,6 +306,8 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
 
     addAndMakeVisible(generateButton);
     generateButton.onClick = [this] { submitPrompt(); };
+    generateButton.setColour(juce::TextButton::buttonColourId,  Theme::accent);
+    generateButton.setColour(juce::TextButton::textColourOffId, Theme::background);
 
     addAndMakeVisible(historyButton);
     historyButton.onClick = [this] { showHistoryMenu(); };
@@ -399,6 +406,7 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     addAndMakeVisible(providerSelector);
 
     modelField.setMultiLine(false);
+    modelField.setJustification(juce::Justification::centredLeft);
     modelField.setTextToShowWhenEmpty("model (blank = provider default)", Theme::textSecondary);
     modelField.setText(activeModel, juce::dontSendNotification);
     modelField.setTooltip(
@@ -1712,6 +1720,12 @@ void PromptPanel::OptionsButton::paintButton(juce::Graphics& g, bool highlighted
     p.lineTo(arrow.getCentreX(), up ? arrow.getY() : arrow.getBottom());
     p.lineTo(arrow.getRight(), up ? arrow.getBottom() : arrow.getY());
     g.strokePath(p, juce::PathStrokeType(1.5f));
+}
+
+void PromptPanel::parentHierarchyChanged()
+{
+    applyThemeFont(promptInput, Theme::Type::body().withHeight(14.0f));
+    applyThemeFont(modelField, Theme::Type::body());
 }
 
 int PromptPanel::inputHeight() const
