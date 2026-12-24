@@ -118,6 +118,8 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // asks: this is a no-code tool and must not open on a wall of DSL.
     addChildComponent(codeEditorPanel);
     codeEditorPanel.onClose = [this] { setCodeViewVisible(false); };
+    closeSheetOnEscape(promptPanel);
+    closeSheetOnEscape(sampleBrowserPanel);
     promptPanel.onErrorChanged = [this] { showCurrentError(); };
 
     promptPanel.onRecommendationReady = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
@@ -545,6 +547,13 @@ void PluginForgeEditor::showCurrentError()
     showSheet(true);
 }
 
+void PluginForgeEditor::closeSheetOnEscape(juce::Component& root)
+{
+    for (auto* child : root.getChildren())
+        if (auto* box = dynamic_cast<juce::TextEditor*>(child))
+            box->onEscapeKey = [this] { keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)); };
+}
+
 void PluginForgeEditor::showSheet(bool shouldBeVisible)
 {
     if (! shouldBeVisible)
@@ -914,6 +923,8 @@ bool PluginForgeEditor::keyPressed(const juce::KeyPress& key)
     // getParentComponent() on a false return, juce_ComponentPeer.cpp:185-189,
     // the same walk C4's comment cites for keyStateChanged -- reaches this
     // override without this editor needing to compete with typing.
+    // Escape is different: a TextEditor keeps it (juce_TextEditor.cpp:2166), so each
+    // text box passes it on through closeSheetOnEscape().
     if (key == juce::KeyPress('c', juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier, 0))
     {
         setCodeViewVisible(! codeEditorPanel.isVisible());
@@ -1013,9 +1024,7 @@ void PluginForgeEditor::resized()
     promptPanel.setBounds(area.removeFromBottom(promptPanel.preferredHeight()));
     meterBounds = promptPanel.meterSlot() + promptPanel.getPosition();
 
-    // Over whatever is there, so opening it moves nothing.
-    if (codeEditorPanel.isVisible())
-        codeEditorPanel.placeIn(area);
+    const auto aboveTheBar = area;
 
     // The knobs' inset, and what separates the lowest band from the prompt bar.
     area = area.reduced(c.padX, c.padY);
@@ -1036,6 +1045,15 @@ void PluginForgeEditor::resized()
     placeBand(recommendationPanel, c.recommendationH);
 
     paramGridPanel.setBounds(area);
+
+    // Over the knobs, so opening it moves nothing. The plan, the samples and the
+    // keyboard stay in reach, unless the window is too short to show both.
+    if (codeEditorPanel.isVisible())
+    {
+        const bool bands = keyboardPanel.isVisible() || sampleBrowserPanel.isVisible() || recommendationPanel.isVisible();
+        const auto knobs = aboveTheBar.withBottom(bands ? area.getBottom() : aboveTheBar.getBottom());
+        codeEditorPanel.placeIn(knobs.getHeight() >= CodeEditorPanel::kMinH ? knobs : aboveTheBar);
+    }
 }
 
 std::vector<std::pair<juce::String, juce::Rectangle<int>>> PluginForgeEditor::bandsForTest() const

@@ -672,9 +672,8 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
 
     pushHistory(text);
 
-    // PF-021: clear the previous run's error BEFORE starting this one. setError()
-    // deliberately retains text across a later success so the user can scroll
-    // back, but nothing ever cleared it on submit — so a prior failure sat on
+    // PF-021: clear the previous run's error BEFORE starting this one. A good compile
+    // clears it too. Before that, nothing ever cleared it on submit — so a prior failure sat on
     // screen through the next generation, including a successful one, and read as
     // the current result. The human reported exactly this on 2026-07-24.
     clearError();

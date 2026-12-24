@@ -15,6 +15,7 @@ CodeEditorPanel::CodeEditorPanel(PluginForgeProcessor& p)
 
     addAndMakeVisible(closeButton);
     closeButton.onClick = [this] { if (onClose) onClose(); };
+    errorBox.onEscapeKey = [this] { if (onClose) onClose(); };
 
     addChildComponent(errorBox);
     errorBox.setTitle("What went wrong");
@@ -115,7 +116,7 @@ void CodeEditorPanel::updateHeading()
     juce::String text = "Faust code, read-only";
     if (errorBox.isVisible())
     {
-        text = ! failedSource ? "Generation failed."
+        text = ! failedSource ? "The request failed."
              : lastHighlightedLine > 0 ? "Line " + juce::String(lastHighlightedLine) + " didn't compile."
                                        : juce::String("The new patch didn't compile.");
         // A failed patch never replaces the one that is loaded.
@@ -127,9 +128,16 @@ void CodeEditorPanel::updateHeading()
 
 void CodeEditorPanel::placeIn(juce::Rectangle<int> above)
 {
+    // Keep the bad line in sight as the sheet changes size, unless the user scrolled
+    // away from it.
+    const int line = lastHighlightedLine - 1, first = editor.getFirstLineOnScreen();
+    const bool follow = ! errorLineSeen || (line >= first && line < first + editor.getNumLinesOnScreen());
+
     setBounds(above);   // the error text has to wrap before it can be measured
     setBounds(above.withTop(above.getBottom() - preferredHeight(above.getHeight())));
-    scrollToErrorLine();
+    if (follow)
+        scrollToErrorLine();
+    errorLineSeen = true;
 }
 
 void CodeEditorPanel::scrollToErrorLine()
@@ -175,6 +183,7 @@ void CodeEditorPanel::highlightErrorLine(int faustLineNumber)
                                             document.getLine(zeroIndexed).length());
     editor.selectRegion(start, end);
     lastHighlightedLine = faustLineNumber;
+    errorLineSeen = false;
     scrollToErrorLine();
 }
 
@@ -212,6 +221,7 @@ void CodeEditorPanel::resized()
 
     if (errorBox.isVisible())
     {
+        errorBox.setSize(area.getWidth(), errorBox.getHeight());   // wrap it, then measure it
         // Alone it takes everything. With code it gives way first when space is short.
         errorBox.setBounds(area.removeFromTop(
             editor.isVisible() ? juce::jmin(errorHeight(), area.getHeight() / 2) : area.getHeight()));

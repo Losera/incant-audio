@@ -79,6 +79,8 @@ public:
 
     std::function<void()> onClose;
 
+    static constexpr int kMinH = 180;   // less than this is not worth reading
+
     // Message-thread only (C6). Selects and scrolls to a 1-based Faust source
     // line -- Faust's own diagnostic numbering (createDSPFactoryFromString's
     // errors read "dsp:<line> : ERROR : ...", FaustEngine.cpp:799's literal
@@ -119,6 +121,9 @@ public:
     bool         codeShownForTest() const { return editor.isVisible(); }
     int          firstLineForTest() const { return editor.getFirstLineOnScreen(); }
     int          errorHeightForTest() const { return errorBox.getHeight(); }
+    int          linesOnScreenForTest() const { return editor.getNumLinesOnScreen(); }
+    void         scrollToLineForTest(int line) { editor.scrollToLine(line); }
+    bool         errorShowsItsStartForTest() const { return errorBox.getTextBounds({ 0, 1 }).getBounds().getY() >= 0; }
     void         clickCloseForTest() { closeButton.triggerClick(); }
 
 private:
@@ -136,7 +141,7 @@ private:
     int  preferredHeight(int available) const;
     void scrollToErrorLine();
 
-    static constexpr int kPad = 8, kHeaderH = 24, kCodeH = 260, kMinH = 180;
+    static constexpr int kPad = 8, kHeaderH = 24, kCodeH = 260;
     static constexpr int kMinErrorH = 32, kMaxErrorH = 110;
 
     PluginForgeProcessor& processor;
@@ -154,6 +159,7 @@ private:
     bool                     failedSource = false;   // the code is not the live patch
 
     int lastHighlightedLine = 0;   // see highlightedLineForTest()
+    bool errorLineSeen = false;    // laid out once since it was marked
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CodeEditorPanel)
 };

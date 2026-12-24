@@ -326,7 +326,10 @@ public:
     juce::Rectangle<int> sheetBoundsForTest() const
         { return codeEditorPanel.isVisible() ? codeEditorPanel.getBounds() : juce::Rectangle<int>(); }
     juce::Rectangle<int> promptBarBoundsForTest() const { return promptPanel.getBounds(); }
-    const CodeEditorPanel& sheetForTest() const { return codeEditorPanel; }
+    CodeEditorPanel& sheetForTest() { return codeEditorPanel; }
+    int  gridChildIndexForTest() const { return getIndexOfChildComponent(&paramGridPanel); }
+    bool codeButtonLitForTest() const { return codeToggle.getToggleState(); }
+    juce::TextEditor& promptBoxForTest() { return promptPanel.promptBoxForTest(); }
     void         clickSheetCloseForTest() { codeEditorPanel.clickCloseForTest(); }
     // T5: the copy affordance -- click it headlessly, read the transient
     // "Copied!" confirmation back.
@@ -435,6 +438,7 @@ private:
     void setCodeViewVisible(bool shouldBeVisible);
     // The prompt panel's error changed. Opens the sheet for one, tidies up after it.
     void showCurrentError();
+    void closeSheetOnEscape(juce::Component& root);
     void showSheet(bool shouldBeVisible);
     bool openedByError = false;
 

@@ -4478,7 +4478,10 @@ void checkSheet(Session& s, const juce::String& state)
 {
     const auto sheet = s.editor.sheetBoundsForTest();
     const auto bar   = s.editor.promptBarBoundsForTest();
-    check(sheet.getBottom() == bar.getY() && sheet.getWidth() == s.editor.getWidth()
+    int bottom = bar.getY();
+    for (const auto& [name, r] : s.editor.bandsForTest())
+        if (name == "plan" || name == "samples" || name == "keyboard") bottom = juce::jmin(bottom, r.getY() - 10);
+    check(std::abs(sheet.getBottom() - bottom) <= 10 && sheet.getWidth() == s.editor.getWidth()
               && sheet.getY() >= 44 && sheet.getHeight() >= 80,
           state + ": the sheet is " + sheet.toString() + " above the bar at " + bar.toString());
     for (auto* child : s.editor.sheetForTest().getChildren())
@@ -4516,6 +4519,8 @@ void scenario64_failuresOpenTheSheet(const juce::File& tmp)
         pump(50);
         checkSheet(s, "compile error at " + juce::String(width));
         const auto& sheet = s.editor.sheetForTest();
+        check(s.editor.getIndexOfChildComponent(&s.editor.sheetForTest()) > s.editor.gridChildIndexForTest(), "it lies in front of the knobs");
+        check(s.editor.codeButtonLitForTest(), "the Code button is lit");
         check(sheet.headingForTest() == "Line 2 didn't compile. The previous patch is still loaded.",
               "the heading says what happened: " + sheet.headingForTest());
         check(sheet.errorTextForTest() == s.editor.errorTextForTest().trimEnd() && sheet.codeShownForTest(),
@@ -4541,6 +4546,12 @@ void scenario64_failuresOpenTheSheet(const juce::File& tmp)
                   && ! s.editor.codeVisibleForTest(), "Escape closes it");
         check(! s.editor.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),
               "Escape is left alone when it is closed");
+        s.editor.setCodeVisibleForTest(true);
+        // Every text box keeps Escape for itself unless told otherwise, and the prompt
+        // has the focus after Ctrl+Enter.
+        s.editor.promptBoxForTest().keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        pump(50);
+        check(! s.editor.codeVisibleForTest(), "so does Escape while typing in the prompt");
 
         check(loadAndSettle(s, kTinyPatch, 1), "a good patch goes live");
         pump(50);
@@ -4559,7 +4570,7 @@ void scenario64_failuresOpenTheSheet(const juce::File& tmp)
     s.editor.submitPromptForTest("a delay");
     check(pumpUntil([&] { return s.editor.codeVisibleForTest(); }), "a failed generation opens it too");
     checkSheet(s, "generation error");
-    check(s.editor.sheetForTest().headingForTest() == "Generation failed.",
+    check(s.editor.sheetForTest().headingForTest() == "The request failed.",
           "with no patch loaded it doesn't claim one: " + s.editor.sheetForTest().headingForTest());
     check(! s.editor.sheetForTest().codeShownForTest(), "no code came back, so none is shown");
     snapshot(s.editor, "64_generation_error");
@@ -4572,6 +4583,49 @@ void scenario64_failuresOpenTheSheet(const juce::File& tmp)
     s.editor.submitPromptForTest("a third delay");
     check(s.editor.codeVisibleForTest(), "a new run leaves a sheet the user opened");
     pumpUntil([&] { return s.editor.errorTextForTest().isNotEmpty(); });
+
+    // A long patch that fails near its end, and a long message.
+    juce::String longPatch = "import(\"stdfaust.lib\");\n";
+    for (int i = 0; i < 200; ++i) longPatch << "a" << i << " = " << i << ";\n";
+    longPatch << "process = this is not faust;\n";
+    s.editor.setSize(900, 700);
+    s.processor.loadFaustCode(longPatch, "long");
+    const auto& sheet = s.editor.sheetForTest();
+    check(pumpUntil([&] { return sheet.highlightedLineForTest() == 202; }), "a failure on line 202");
+    pump(50);
+    const auto badLineShows = [&] {
+        return sheet.firstLineForTest() <= 201 && 201 < sheet.firstLineForTest() + sheet.linesOnScreenForTest();
+    };
+    check(badLineShows(), "its line is in sight, from line " + juce::String(sheet.firstLineForTest()));
+    s.editor.setSize(700, 600);
+    check(badLineShows(), "and stays in sight in a smaller window");
+    s.editor.sheetForTest().scrollToLineForTest(4);
+    s.editor.setSize(700, 640);
+    check(sheet.firstLineForTest() == 4, "but a line the user scrolled to stays put: " + juce::String(sheet.firstLineForTest()));
+
+    juce::String longError;
+    for (int i = 0; i < 60; ++i) longError << "line " << i << " of a long message\n";
+    s.editor.sheetForTest().setError(longError);
+    check(sheet.errorTextForTest() == longError.trimEnd(), "a long message is kept whole");
+    check(sheet.errorShowsItsStartForTest(), "and starts at its start");
+    check(sheet.errorHeightForTest() <= 110, "in a box that leaves room for the code");
+
+    // Nothing a failure needs is under the sheet.
+    FakeGenerator::install(FakeGenerator::writeRecommendationFailureThenSuccess(tmp, "plan64.sh", "error", kTinyPatch));
+    Session p;
+    p.editor.setSize(900, 700);
+    p.editor.requestRecommendationForTest("a warm filter");
+    check(pumpUntil([&] { return p.editor.codeVisibleForTest() && p.editor.recommendationVisibleForTest(); }),
+          "a failed plan shows its message and its buttons");
+    pump(50);
+    p.editor.clickSamplesButtonForTest();
+    pump(50);
+    checkSheet(p, "failed plan");
+    for (const auto& [name, r] : p.editor.bandsForTest())
+        if (name == "plan" || name == "samples")
+            check(! r.isEmpty() && ! r.intersects(p.editor.sheetBoundsForTest()),
+                  name + " stays clear of the sheet: " + r.toString() + ", sheet " + p.editor.sheetBoundsForTest().toString());
+    snapshot(p.editor, "64_failed_plan");
 }
 
 void scenario65_theShellsOwnButtons(const juce::File& tmp)
