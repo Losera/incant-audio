@@ -1,0 +1,8 @@
+title = "Every parameter displays as a raw 0–1 slot number — 800 Hz reads `0.04`. `ParamMap` denormalizes into the DSP and nothing denormalizes for the display"
+severity = "medium"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`ParamMap.h` `formatZone`, `ParamGridPanel.cpp` `applyPresentation`"
+found = 2026-07-28
+closed_by = ["unrecorded"]
+detail = ["PF-037-038-039.md"]

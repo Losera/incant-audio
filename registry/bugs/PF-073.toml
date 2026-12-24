@@ -1,0 +1,7 @@
+title = "Swapping in a second patch is audible in a host"
+severity = "low"
+status = "open"
+lane = "S1 Backend"
+where = "`host/Source/FaustEngine.cpp` swap path, `docs/fixplan_pushtofaust_swap.md`"
+found = 2026-08-28
+detail = ["PF-073.md", "PF-072-073-074-075.md"]

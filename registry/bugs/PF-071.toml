@@ -1,0 +1,9 @@
+title = "The runtime installed under `~/.local/share/pluginforge` is stale and unconfigured, and a DAW picks it up"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`host/Source/PromptPanel.cpp` (`resolveGenerateScript`), `tools/install_release.sh`"
+found = 2026-08-28
+closed = 2026-09-01
+closed_by = ["unrecorded"]
+detail = ["PF-071.md"]

@@ -1,0 +1,8 @@
+title = "`/orient` warned that green CI was behind HEAD but counted every merged side-branch commit, so its distance disagreed with the first-parent branch history and its own regression test"
+severity = "low"
+status = "fixed"
+lane = "S4 Testing"
+where = "`tools/status_digest.sh` `commit_line`"
+found = 2026-08-16
+closed = 2026-08-17
+closed_by = ["c9a1c7a"]

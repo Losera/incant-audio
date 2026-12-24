@@ -301,7 +301,7 @@ void testSearchAndDownloadArguments(const juce::File& tmp)
 }
 
 // ── Soundfetch 0.4.0 upgrade: Openverse is credential-free and unaffected by
-// PF-056 (docs/BUGS.md:95), so SampleBrowserPanel now defaults to it. The
+// PF-056 (docs/BUGS.md), so SampleBrowserPanel now defaults to it. The
 // argv shape is identical to archive/freesound -- `provider` is a pass-
 // through token (SoundfetchClient.cpp's search()) -- but a golden proves that
 // stays true rather than assuming it.

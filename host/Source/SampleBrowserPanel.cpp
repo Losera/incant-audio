@@ -7,7 +7,7 @@ SampleBrowserPanel::SampleBrowserPanel(std::function<void(const juce::File&)> ca
 {
     // Openverse is the default (id 3, not 1): it is the only source that is
     // both credential-free (soundfetch providers/openverse/provider.py:134,
-    // auth_required: False) and unaffected by PF-056 (docs/BUGS.md:95, the
+    // auth_required: False) and unaffected by PF-056 (docs/BUGS.md, the
     // Freesound key is 403-rejected) -- a first run now succeeds with no
     // setup. Existing ids 1/2 are kept unchanged rather than renumbered:
     // beginSearch()'s provider mapping below and EditorSessionTest scenario
@@ -170,7 +170,7 @@ void SampleBrowserPanel::beginSearch()
     setStatusText("Searching...");
     startWork([this, providerId, text]
     {
-        // PF-056 preflight (docs/BUGS.md:95): a missing Freesound key and a
+        // PF-056 preflight (docs/BUGS.md): a missing Freesound key and a
         // 403-rejected one both used to surface only as "no JSON" -- neither
         // named the provider nor said why. This distinguishes them before
         // spending a network round trip on a search that cannot succeed.

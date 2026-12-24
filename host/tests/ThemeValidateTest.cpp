@@ -353,6 +353,9 @@ int main()
         UiIr::Theme glass;
         glass.surface = "rgba(255,255,255,0.5)"; glass.text = "#000000";
         checkEq(validate(glass).theme.surface, "#0c0c0c", "a see-through surface isn't the colour it says");
+        // Only pure black reaches 7:1 on this grey, not the near-black replacement.
+        glass.surface = "#969696"; glass.text = "rgba(0,0,0,0.5)";
+        checkEq(validate(glass).theme.surface, "#969696", "a surface is kept when its own ink works once it is solid");
     }
 
     // ── idempotence ───────────────────────────────────────────────────────

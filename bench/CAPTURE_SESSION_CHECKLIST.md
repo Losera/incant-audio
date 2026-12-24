@@ -55,7 +55,7 @@ free — noting it costs one second and is the entire point of this checklist.
   `faust_source`, or `audio_tail` don't already tell the story, that's the
   patch to re-open with `faust2sndfile` or `host/tests/OfflineRenderTest` by
   hand.
-- File or update the PF-07x entry in `docs/BUGS.md` with the capture path —
+- File or update the bug record in `registry/bugs/` (how: `registry/README.md`) with the capture path —
   `bench/captures/<date>/NNN-....json` — instead of a prose description of
   what you remember hearing.
 - `bench/captures/` is untracked-by-default working data, not something to

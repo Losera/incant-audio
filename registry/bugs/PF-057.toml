@@ -1,0 +1,8 @@
+title = "A fresh editor's keyboard looked playable while every note was discarded"
+severity = "high"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`KeyboardPanel.cpp` ctor / `applyPlayableVisuals`"
+found = 2026-08-13
+closed_by = ["410770b"]
+detail = ["PF-057.md"]

@@ -111,12 +111,13 @@ public:
         // there because its surface is always near-black; a generated face can
         // be light (Iron Strip), so pick whichever of surface / text reads
         // better against the accent rather than assuming a dark ground.
-        const juce::Colour onAccent =
-            ThemeValidate::contrastRatio(ThemeValidate::parseColour(t.surface),
-                                         ThemeValidate::parseColour(t.accent))
-          >= ThemeValidate::contrastRatio(ThemeValidate::parseColour(t.text),
-                                          ThemeValidate::parseColour(t.accent))
-                ? surface : text;
+        // Black or white when neither does: one of those always reaches 4.5:1.
+        const juce::Colour fill = surface.overlaidWith(accent);
+        const auto onFill = [fill](juce::Colour c) { return contrast(fill.overlaidWith(c), fill); };
+        const auto better = [&onFill](juce::Colour a, juce::Colour b) { return onFill(a) >= onFill(b) ? a : b; };
+        juce::Colour onAccent = better(surface, text);
+        if (onFill(onAccent) < 4.5)
+            onAccent = better(juce::Colours::black, juce::Colours::white);
 
         setColourScheme ({
             surface,   // windowBackground
@@ -154,7 +155,7 @@ public:
         chipOnFill  = accent;
         chipOnText  = onAccent;
         chipOffLine = line;
-        chipOffText = text.withAlpha(0.6f);
+        chipOffText = toColour(t.textDim, Theme::textSecondary);
     }
 
     // The SAME validated accent this constructor just built its ColourScheme
@@ -338,14 +339,19 @@ private:
     // see. Move it towards the text colour until it reaches 3:1 on the surface.
     static juce::Colour readable(juce::Colour line, juce::Colour surface, juce::Colour text)
     {
+        const auto start = surface.overlaidWith(line), end = surface.overlaidWith(text);
+        auto c = start;
+        for (float t = 0.0f; t < 1.0f && contrast(c, surface) < 3.0; t += 0.05f)
+            c = start.interpolatedWith(end, t);
+        return c;
+    }
+
+    static double contrast(juce::Colour a, juce::Colour b)
+    {
         const auto rgb = [](juce::Colour c) {
             return ThemeValidate::parseColour("#" + c.toDisplayString(false).toStdString());
         };
-        const auto start = surface.overlaidWith(line);
-        auto c = start;
-        for (float t = 0.0f; t < 1.0f && ThemeValidate::contrastRatio(rgb(c), rgb(surface)) < 3.0; t += 0.05f)
-            c = start.interpolatedWith(text, t);
-        return c;
+        return ThemeValidate::contrastRatio(rgb(a), rgb(b));
     }
 
     // ThemeValidate returns colour strings and no juce type by design (its test

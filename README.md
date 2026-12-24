@@ -160,7 +160,7 @@ Incant Audio is developed via an explicit human-agent pairing protocol:
 - **`CLAUDE.md`**: Project invariants, toolchain configuration, real-time safety rules, and test ladder specs.
 - **`COLLABORATION.md`**: Protocol governing change reports, evidence verification standards, and architectural triggers.
 - **`docs/decisions.md`**: Architectural Decision Records (ADRs).
-- **`docs/BUGS.md`**: Durable ID-tracked defect registry (`PF-NNN`).
+- **`docs/BUGS.md`**: Every known bug (`PF-NNN`), generated from the records in `registry/bugs/`.
 
 ---
 

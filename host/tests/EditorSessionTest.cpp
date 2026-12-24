@@ -5226,34 +5226,64 @@ process = _ * hgroup("All", tone + space) * 0.001, _ * hgroup("All", tone + spac
                 if (auto* l = dynamic_cast<juce::Label*>(&c); l != nullptr && l->getText().contains("interpreter:"))
                     check(l->getHeight() >= 5.0f * l->getFont().getHeight(), "room for its three lines when two of them wrap");
             });
-            juce::TextEditor* script = nullptr;
-            forEachVisible(*box, [&](juce::Component& c) {
-                if (auto* e = dynamic_cast<juce::TextEditor*>(&c); e != nullptr && script == nullptr) script = e;
-            });
-            const auto before = script->getText();
-            const juce::Component::SafePointer<juce::Component> open(box);
             // What a text box holds when its window goes is what gets saved.
-            struct AtClose : juce::ComponentListener
+            struct Opened : juce::ComponentListener
             {
-                explicit AtClose(juce::TextEditor& e) : field(e) {}
-                void componentVisibilityChanged(juce::Component&) override { text = field.getText(); }
-                juce::TextEditor& field;
-                juce::String text { "still open" };
-            } atClose(*script);
-            box->addComponentListener(&atClose);
-            script->setText("/half/typ");
-            script->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
-            check(pumpUntil([&] { return open == nullptr; }), "Escape in a text box closes the window");
-            check(atClose.text == before, "and drops what was typed: " + atClose.text);
+                explicit Opened(juce::Component& b) : box(&b)
+                {
+                    forEachVisible(b, [&](juce::Component& c) {
+                        if (auto* e = dynamic_cast<juce::TextEditor*>(&c)) fields.push_back(e);
+                    });
+                    b.addComponentListener(this);
+                }
+                ~Opened() override { if (box != nullptr) box->removeComponentListener(this); }
+                void componentVisibilityChanged(juce::Component&) override
+                {
+                    atClose.clear();
+                    for (auto* e : fields) atClose.add(e->getText());
+                }
+                void type(const juce::String& text) { for (auto* e : fields) e->setText(text); }
+                bool closed() const { return box == nullptr || ! box->isVisible(); }
 
-            paths->onClick();
-            juce::Component::SafePointer<juce::Component> again;
-            for (auto* child : s.editor.getChildren())
-                if (auto* b = dynamic_cast<juce::CallOutBox*>(child)) again = b;
-            check(again != nullptr, "it opens again");
-            s.editor.setSize(700, 500);
-            // Asked at once, because JUCE soon closes it by itself in a program without focus.
-            check(again != nullptr && ! again->isVisible(), "a smaller editor closes it instead of cutting it off");
+                juce::Component::SafePointer<juce::Component> box;
+                std::vector<juce::TextEditor*> fields;
+                juce::StringArray atClose;
+            };
+            const auto open = [&]() -> std::unique_ptr<Opened> {
+                pump(250);   // the last one has to be gone
+                paths->onClick();
+                for (auto* child : s.editor.getChildren())
+                    if (auto* b = dynamic_cast<juce::CallOutBox*>(child)) return std::make_unique<Opened>(*b);
+                return nullptr;
+            };
+            box->dismiss();
+
+            // Asked soon each time, because JUCE closes it by itself after 200 ms in a
+            // program without focus.
+            if (auto w = open(); w != nullptr && w->fields.size() == 2)
+            {
+                w->type("/saved");
+                w->fields[0]->onReturnKey();
+                w->type("/half/typ");
+                w->fields[0]->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+                pump(20);
+                check(w->closed(), "Escape in a text box closes the window");
+                check(w->atClose.joinIntoString(" ") == "/saved /saved", "and both go back to what was saved last: " + w->atClose.joinIntoString(" "));
+            }
+            else check(false, "it opens again");
+
+            if (auto w = open(); w != nullptr && w->fields.size() == 2)
+            {
+                w->type("/half/typ");
+                s.editor.resized();   // a finished compile lays the window out again
+                check(! w->closed() && w->fields[0]->getText() == "/half/typ", "laying out at the same size leaves it alone");
+                s.editor.setSize(700, 500);
+                check(w->closed(), "a smaller editor closes it instead of cutting it off");
+                check(w->atClose.joinIntoString(" ") == "/saved /saved", "and drops what was typed: " + w->atClose.joinIntoString(" "));
+                w->fields[0]->onReturnKey = nullptr;
+            }
+            else check(false, "it opens a third time");
+            s.editor.setRuntimePathsForTest("", "");
         }
         pump(50);
         auto closing = std::make_unique<Session>();
@@ -5309,6 +5339,35 @@ process = _ * g * 0.001, _ * g * 0.001;)", 6), "a patch with zero near the ends"
     UiIr::Theme mint;
     mint.accent = "#8fe3c1"; mint.surface = "#0e0f13";
     GeneratedFaceLookAndFeel face(mint);
+    // Inks that are hard to read where a face puts them: all of them, on one it can choose.
+    for (const auto& [name, bad] : std::map<juce::String, UiIr::Theme> {
+             { "mid accent",      [] { UiIr::Theme t; t.surface = "#0c0c0c"; t.text = "#c8c8c8"; t.accent = "#b06a9c"; return t; }() },
+             { "both ends light", [] { UiIr::Theme t; t.surface = "#3a3a3a"; t.text = "#ffffff"; t.accent = "#b0b0b0"; return t; }() },
+             { "glassy ink",      [] { UiIr::Theme t; t.surface = "#0c0c0c"; t.text = "rgba(255,255,255,0.65)"; t.line = "#111111"; return t; }() } })
+    {
+        GeneratedFaceLookAndFeel f(bad);
+        const auto checked = ThemeValidate::validate(bad).theme;
+        const auto ground = juce::Colour(f.findColour(juce::ResizableWindow::backgroundColourId));
+        const auto accent = GeneratedFaceLookAndFeel::resolvedAccent(bad);
+        const auto onAccent = contrast(f.findColour(juce::TextButton::textColourOnId), accent);
+        const auto edge = contrast(f.findColour(juce::ComboBox::outlineColourId), ground);
+        check(onAccent >= 4.5, name + ", text on the accent colour: " + juce::String(onAccent, 2));
+        check(edge >= 3.0, name + ", outlines: " + juce::String(edge, 2));
+
+        // The words of a choice that is not selected.
+        juce::ToggleButton chip("MMMM");
+        chip.setSize(80, 24);
+        juce::Image image(juce::Image::RGB, 320, 96, true);
+        juce::Graphics g(image);
+        g.fillAll(ground);
+        g.addTransform(juce::AffineTransform::scale(4.0f));   // small letters are all blur
+        f.drawToggleButton(g, chip, false, false);
+        double best = 1.0;
+        for (int y = 24; y < 72; ++y)
+            for (int x = 40; x < 280; ++x) best = juce::jmax(best, contrast(image.getPixelAt(x, y), ground));
+        check(best >= 4.5, name + ", an unselected choice: " + juce::String(best, 2));
+    }
+
     auto& shell = s.editor.getLookAndFeel();
     for (auto* look : { &shell, static_cast<juce::LookAndFeel*>(&face) })
     {

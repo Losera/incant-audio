@@ -1,0 +1,9 @@
+title = "`FaustEngine::process()` has no `activeDSP` null guard (latent audio-thread segfault; defense-in-depth)"
+severity = "medium"
+status = "fixed"
+lane = "S1 Backend"
+where = "`FaustEngine.cpp` `process()`"
+found = 2026-07-24
+closed = 2026-07-25
+closed_by = ["4a84c1c"]
+detail = ["PF-023.md"]

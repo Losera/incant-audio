@@ -1,0 +1,9 @@
+title = "Stale error persists in PromptPanel across a new Generate (never cleared on submit)"
+severity = "medium"
+status = "fixed"
+lane = "S2 Prompting UX"
+where = "`PromptPanel.cpp:195-200`"
+found = 2026-07-24
+closed = 2026-07-25
+closed_by = ["18e862e"]
+detail = ["PF-021.md"]

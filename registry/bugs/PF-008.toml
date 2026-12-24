@@ -1,0 +1,10 @@
+title = "No generated plugin has ever been listened to (P6 audible battery unrun)"
+severity = "high"
+status = "fixed"
+lane = "S4 Testing"
+where = "`docs/p6_test_battery.md`"
+found = 2026-07-23
+closed = 2026-07-24
+closed_by = ["unrecorded"]
+note = "ran 2026-07-24 (4 clean / 3 flaky / 7 fail)"
+detail = ["PF-008.md"]

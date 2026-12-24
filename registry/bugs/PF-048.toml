@@ -1,0 +1,8 @@
+title = "`UiDesignGallery` printed each record's `groups:` line before its own header, so the design loop's console attributed every fixture's group structure to the previous record"
+severity = "low"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`host/tests/UiDesignGallery.cpp:229`"
+found = 2026-07-31
+closed_by = ["unrecorded"]
+detail = ["PF-047-048.md"]

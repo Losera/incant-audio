@@ -1,0 +1,10 @@
+title = "Controls past the 64th were dropped without a word"
+severity = "medium"
+status = "fixed"
+lane = "S1 Backend"
+where = "`ParamPool.cpp` `remap`, `RemapResult::overflowed`"
+found = 2026-08-01
+closed = 2026-08-02
+closed_by = ["unrecorded"]
+note = "identity-keyed remap"
+detail = ["PF-051.md"]

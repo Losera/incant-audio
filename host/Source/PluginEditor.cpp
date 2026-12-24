@@ -1131,14 +1131,6 @@ void PluginForgeEditor::paint(juce::Graphics& g)
 
 void PluginForgeEditor::resized()
 {
-    // The Paths window keeps its place, which a smaller window can cut off.
-    for (auto* child : getChildren())
-        if (auto* box = dynamic_cast<juce::CallOutBox*>(child))
-        {
-            box->setVisible(false);
-            box->dismiss();
-        }
-
     const auto& c = chrome;
     auto area = getLocalBounds();
 

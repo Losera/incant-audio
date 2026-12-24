@@ -1,0 +1,9 @@
+title = "ollama's stock 4096-token context cannot hold the ~3.3k system prompt plus the 4096 output floor (PF-035), leaving ~480 tokens of generation headroom on the repo's own declared default model"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`llm/providers.py:393-410,513`"
+found = 2026-07-30
+closed = 2026-09-13
+closed_by = ["unrecorded"]
+detail = ["PF-041-042-043.md"]

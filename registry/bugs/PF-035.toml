@@ -1,0 +1,7 @@
+title = "`min_max_tokens` makes a per-call output budget unenforceable — the judge asks for 300 and silently gets 4096"
+severity = "low"
+status = "open"
+lane = "S4 Testing"
+where = "`bench/score_efficacy.py:465`, `providers.py` `make_generator`"
+found = 2026-07-29
+detail = ["PF-035.md"]

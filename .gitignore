@@ -23,6 +23,7 @@ __pycache__/
 dist/
 
 # --- Build output ---
+/tools/forge/target/
 build/
 build-release/
 *.o
