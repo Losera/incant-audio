@@ -41,6 +41,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -2142,26 +2143,70 @@ class TestDigestStalenessIsMeasuredAgainstOriginMain:
         assert "### STATUS.md" in out
         assert "DIGEST INCOMPLETE" not in out, out
 
-    @pytest.mark.parametrize("rel, text", [
-        ("registry/claims/compile-gate-overstates-success.md", "no facts"),
-        ("registry/next.toml", "reviewed = "),
-        ("registry/next.toml", "reviewed = 2026-06-01"),
-        ("registry/next.toml", '[[next]]\ntitle = "x"'),
+    BUG = "registry/bugs/PF-086.toml"
+    CLAIM = "registry/claims/groq-grid-generalizes.md"
+    NEXT = "registry/next.toml"
+
+    def _run(self, repo: Path) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "tools/status_digest.sh"], cwd=repo, text=True,
+                              capture_output=True, timeout=120,
+                              env={**os.environ, "PLUGINFORGE_CI_RUNS_JSON": "[]"})
+
+    @pytest.mark.parametrize("rel, old, new", [
+        (BUG, 'status = "open"', 'status = "opne"'),
+        (BUG, 'status = "open"', 'status = "Open"'),
+        (BUG, 'status = "open"', 'status = ["open"]'),
+        (BUG, 'status = "open"', ""),
+        (BUG, 'severity = "high"', "severity = 3"),
+        (BUG, "title = ", "title "),
+        (CLAIM, "+++", "Hello\n+++"),
+        (CLAIM, 'state = "assumed"', 'state = "asumed"'),
+        (CLAIM, 'claim = "', 'claim = ["a"]\nx = "'),
+        (CLAIM, 'bugs = ["PF-087"]', "bugs = 87"),
+        (CLAIM, 'bugs = ["PF-087"]', "bugs = [87]"),
+        (NEXT, "reviewed = ", "reviewed ="),
+        (NEXT, "reviewed = 2026-11-18", "reviewed = 2026-11-18T10:00:00"),
+        (NEXT, "reviewed = 2026-11-18", ""),
+        (NEXT, "[[waiting]]", "[[waitin]]"),
+        (NEXT, 'title = "', 'titel = "'),
+        (NEXT, "[[next]]", "[[later]]"),
     ])
-    def test_a_record_it_cannot_read_is_named_and_fails(self, scratch, rel, text):
-        (scratch / rel).write_text(text + "\n")
-        out = subprocess.run(["bash", "tools/status_digest.sh"], cwd=scratch, text=True,
-                             capture_output=True, timeout=120,
-                             env={**os.environ, "PLUGINFORGE_CI_RUNS_JSON": "[]"})
-        assert out.returncode == 1
+    def test_a_record_it_cannot_read_is_named_and_fails(self, scratch, rel, old, new):
+        path = scratch / rel
+        text = path.read_text()
+        assert old in text
+        broken = text.replace(old, new) if old.startswith("[[") else text.replace(old, new, 1)
+        if new == "reviewed =":
+            broken = text.replace(old + "2026-11-18", new)
+        path.write_text(broken)
+        out = self._run(scratch)
+        assert out.returncode == 1, out.stdout
         assert "DIGEST INCOMPLETE" in out.stdout and f"- {rel}: " in out.stdout, out.stdout
-        assert "### Broken — 1" in out.stdout, "the readable records are still shown"
+        assert "### Waiting on you" in out.stdout, "the rest is still shown"
+
+    @pytest.mark.parametrize("change", ["renamed", "no bugs", "no claims"])
+    def test_a_record_it_cannot_find_is_named_and_fails(self, scratch, change):
+        bugs = scratch / "registry/bugs"
+        if change == "renamed":
+            (bugs / "PF-086.toml").rename(bugs / "PF-86.toml")
+        else:
+            shutil.rmtree(scratch / "registry" / change[3:])
+        out = self._run(scratch)
+        named = {"renamed": "registry/bugs/PF-86.toml: "}.get(change, f"registry/{change[3:]}/: empty")
+        assert out.returncode == 1 and f"- {named}" in out.stdout, out.stdout
 
     def test_what_is_open_reaches_the_digest(self, scratch):
         out = self._digest_in(scratch, "2026-06-10")
         for text in ("**1. The compile gate systematically overstates success.** *(PF-079, high, ",
                      "- Other open bugs: ", "1. *(evidence)* **", "### Waiting on you\n1. **"):
             assert text in out, out
+        other = re.search(r"- Other open bugs: (.*)", out).group(1)
+        assert "PF-086 (high)" in other
+        assert "PF-079" not in other, "a claim above already names it"
+        ranked = re.findall(r"^- \*\*\d+\. .*`([a-z-]+)`$", out, re.M)
+        ranks = [tomllib.loads((scratch / f"registry/claims/{name}.md").read_text().split("+++")[1])["rank"]
+                 for name in ranked]
+        assert len(ranks) > 5 and ranks == sorted(ranks)
 
 
 # ---------------------------------------------------------------------------

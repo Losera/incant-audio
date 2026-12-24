@@ -454,7 +454,8 @@ class TestScanBugs:
             {"id": "PF-003", "status": "open", "sev": "high", "title": "t003"},
             {"id": "PF-002", "status": "in-progress", "sev": "low", "title": "t002"}]
 
-    @pytest.mark.parametrize("facts", ["status = open", 'title = "no status"'])
+    @pytest.mark.parametrize("facts", ["status = open", 'title = "no status"', 'title = "x"\nseverity = "high"\nstatus = ["open"]',
+                                       'title = "x"\nseverity = "high"\nstatus = "opne"'])
     def test_a_record_it_cannot_read_is_listed_as_open(self, tmp_path, facts):
         self._bug(tmp_path, "001", 'title = "x"\nseverity = "critical"\nstatus = "open"\n')
         self._bug(tmp_path, "009", facts)
@@ -533,8 +534,12 @@ class TestScanClaims:
     def _claim(self, root: Path, name: str, facts: str) -> None:
         _write(root / "registry" / "claims" / f"{name}.md", f"+++\n{facts}\n+++\n\nWhy.\n")
 
+    def _others(self, root: Path) -> None:
+        _write(root / "registry" / "next.toml", NEXT)
+        _write(root / "registry" / "bugs" / "PF-001.toml", 'title = "x"\nseverity = "low"\nstatus = "open"\n')
+
     def test_names_what_was_never_checked(self, tmp_path):
-        _write(tmp_path / "registry" / "next.toml", NEXT)
+        self._others(tmp_path)
         for name, state in (("a", "works"), ("b", "assumed"), ("c", "broken"), ("d", "assumed")):
             self._claim(tmp_path, name, f'claim = "{name}"\nstate = "{state}"')
         assert hr._scan_claims(tmp_path) == {
@@ -543,10 +548,15 @@ class TestScanClaims:
     @pytest.mark.parametrize("facts", ['claim = "x"', 'claim = "x"\nstate = "maybe"',
                                        'state = "assumed"', 'state = "assumed"\nclaim = ""', "claim = x"])
     def test_a_claim_it_cannot_read_is_named(self, tmp_path, facts):
-        _write(tmp_path / "registry" / "next.toml", NEXT)
+        self._others(tmp_path)
         self._claim(tmp_path, "odd", facts)
         found = hr._scan_claims(tmp_path)["unreadable"]
         assert len(found) == 1 and found[0].startswith("registry/claims/odd.md: "), found
+
+    def test_text_before_the_facts_is_not_ignored(self, tmp_path):
+        self._others(tmp_path)
+        _write(tmp_path / "registry" / "claims" / "odd.md", 'Hi\n+++\nclaim = "x"\nstate = "works"\n+++\n')
+        assert len(hr._scan_claims(tmp_path)["unreadable"]) == 1
 
     def test_no_claims_is_absent(self, tmp_path):
         assert hr._scan_claims(tmp_path)["status"] == "absent"
@@ -566,6 +576,27 @@ class TestLaneProduct:
     def test_missing_records_are_absent_per_field_not_a_crash(self, tmp_path):
         out = hr.lane_product(tmp_path)
         assert {f: out[f]["status"] for f in self.FIELDS} == dict.fromkeys(self.FIELDS, "absent")
+
+
+class TestProductSection:
+    def _page(self, root: Path) -> str:
+        lanes = {name: {"lane": name} for name in ("dsp", "ui", "ai")}
+        return hr.render_markdown({"generated": "today", "git_head": "abc", "no_instrument": [],
+                                   "absent": [], "lanes": {**lanes, "product": hr.lane_product(root)}})
+
+    def test_what_it_cannot_read_is_on_the_page(self, tmp_path):
+        page = self._page(tmp_path)
+        assert "**Next three things: ABSENT**" in page and "**Claims: ABSENT**" in page
+        _write(tmp_path / "registry" / "claims" / "odd.md", "no facts\n")
+        assert "- **UNREADABLE:** registry/claims/odd.md: " in self._page(tmp_path)
+
+    @pytest.mark.parametrize("unreadable", [[], ["registry/claims/odd.md: why"]])
+    def test_the_lane_fails_and_names_it(self, tmp_path, monkeypatch, capsys, unreadable):
+        monkeypatch.setattr(hr, "LANEDIR", tmp_path)
+        monkeypatch.setattr(hr.registry, "unreadable", lambda root: unreadable)
+        monkeypatch.setattr(sys, "argv", ["health_report.py", "--lane", "product"])
+        assert hr.main() == len(unreadable)
+        assert ("UNREADABLE: registry/claims/odd.md: why" in capsys.readouterr().out) == bool(unreadable)
 
 
 class TestCollectIncludesProductLane:

@@ -358,9 +358,7 @@ missing = registry.unreadable(root)
 
 # --- staleness: the last review vs the newest commit it could describe ---
 stamped = steps.get("reviewed")
-if not isinstance(stamped, datetime.date):
-    missing.append(f"{registry.NEXT}: `reviewed` is not a date")
-else:
+if stamped is not None:   # otherwise `missing` says so
     # MEASURED AGAINST origin/main, NOT local HEAD -- corrected 2026-11-02.
     #
     # This block used to run `git log -1` with no revision, i.e. against whatever
@@ -474,8 +472,8 @@ print(f"### Broken — {len(broken)} open")
 for n, (name, c) in enumerate(broken.items(), 1):
     print(f"- **{n}. {sentence(c['claim'])}**{tags(c.get('bugs', []))} `{name}`")
 named = {bug for c in (broken | assumed).values() for bug in c.get("bugs", [])}
-others = [f"{n} ({b.get('severity', b.get('error', '?'))})" for n, b in bugs.items()
-          if n not in named and b.get("status", "open") in registry.OPEN]
+others = [f"{n} ({b['severity']})" for n, b in bugs.items()
+          if n not in named and b.get("status") in registry.OPEN]
 print(f"- Other open bugs: {', '.join(others) or 'none'}")
 print()
 

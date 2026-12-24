@@ -822,10 +822,12 @@ def main() -> int:
             print(f"  bugs: {bugs.get('counts')}")
             adrs = data.get("adrs", {})
             print(f"  proposed ADRs: {len(adrs.get('proposed', []))}")
-            drift = data.get("assumed_drift", {})
-            if drift.get("drifted"):
-                print(f"  ⚠ assumed-metric drift: counter={drift['counter_value']} "
-                      f"but prose names {drift['bold_claims_in_prose']} claim(s)")
+            print(f"  assumed, never checked: {len(data['claims'].get('assumed', []))}")
+            unreadable = registry.unreadable(ROOT)
+            for what in unreadable:
+                print(f"  UNREADABLE: {what}")
+            if unreadable:
+                return 1
 
     return collect(a.strict) if a.collect else 0
 
