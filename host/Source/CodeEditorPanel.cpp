@@ -15,7 +15,6 @@ CodeEditorPanel::CodeEditorPanel(PluginForgeProcessor& p)
 
     addAndMakeVisible(closeButton);
     closeButton.onClick = [this] { if (onClose) onClose(); };
-    errorBox.onEscapeKey = [this] { if (onClose) onClose(); };
 
     addChildComponent(errorBox);
     errorBox.setTitle("What went wrong");
