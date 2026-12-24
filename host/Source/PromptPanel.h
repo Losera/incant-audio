@@ -213,6 +213,9 @@ public:
     // has Add/Redo disabled — deliberately, so a test can drive a mode no mouse
     // click could currently reach.
     int refineModeForTest() const { return refineSelector.getSelectedId(); }
+    void clickOptionsButtonForTest() { optionsButton.onClick(); }
+    juce::String optionsButtonTextForTest() const { return optionsButton.getButtonText(); }
+    bool optionsToggleableForTest() const { return optionsButton.isToggleable(); }
     void setRefineForTest(int id) { refineSelector.setSelectedId(id, juce::sendNotification); }
 
     // Test-only. Whether Add/Redo are currently selectable — i.e. whether

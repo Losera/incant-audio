@@ -84,7 +84,7 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // At the minimum width the title bar's buttons and the whole options row still
     // fit (EditorSessionTest scenario 61).
     setResizable(true, true);
-    setResizeLimits(kMinWindowW, kMinWindowH, 1600, 1200);
+    setResizeLimits(kMinWindowW, kMinWindowH, 1600, kMaxWindowH);
 
     addAndMakeVisible(promptPanel);
     addAndMakeVisible(paramGridPanel);
@@ -103,7 +103,8 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // (FaustEngine.h:338); resized() sets the real visibility every layout pass.
     addChildComponent(keyboardPanel);
 
-    // Sample browser stays unconditional -- NOT gated the same way. It feeds
+    // The sample browser opens from its button or a dropped file, and is NOT tied
+    // to the instrument boolean the way the keyboard is. It feeds
     // the audition input bus for auditioning a generated EFFECT against a real
     // source (PluginProcessor.h's "Sample audition" block, loadAuditionSample),
     // which is the opposite of the instrument case the keyboard boolean tracks.
@@ -217,6 +218,7 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     }
     for (auto* b : { &codeToggle, &samplesToggle, &styleButtons[0], &styleButtons[1], &styleButtons[2] })
     {
+        b->setToggleable(true);   // so a screen reader says whether it is on
         b->setColour(juce::TextButton::buttonOnColourId, Theme::textPrimary);
         b->setColour(juce::TextButton::textColourOnId,   Theme::background);
     }
@@ -532,20 +534,43 @@ void PluginForgeEditor::setCodeViewVisible(bool shouldBeVisible)
     if (shouldBeVisible)
         codeEditorPanel.showSource(processor.currentSource());
 
-    codeEditorPanel.setVisible(shouldBeVisible);
     codeToggle.setToggleState(shouldBeVisible, juce::dontSendNotification);
-
-    // The window grows by the band's height rather than taking it from the knobs.
-    updateWindowSizeForParams();
-    resized();
+    showBand(codeEditorPanel, chrome.codeH, shouldBeVisible);
 }
 
 void PluginForgeEditor::setSamplesVisible(bool shouldBeVisible)
 {
-    sampleBrowserPanel.setVisible(shouldBeVisible);
+    if (sampleBrowserPanel.isVisible() == shouldBeVisible)
+        return;
+
     samplesToggle.setToggleState(shouldBeVisible, juce::dontSendNotification);
-    updateWindowSizeForParams();
+    showBand(sampleBrowserPanel, chrome.samplesH, shouldBeVisible);
+}
+
+void PluginForgeEditor::showBand(juce::Component& band, int height, bool shouldBeVisible)
+{
+    band.setVisible(shouldBeVisible);
+
+    // The window grows by the band, from whatever size the user gave it, and
+    // gives back what it grew.
+    const int now  = getHeight();
+    auto& grew = band.getProperties();
+    const int step = shouldBeVisible ? juce::jlimit(0, chrome.band(height, true), tallestWindow() - now)
+                                     : juce::jmax(-static_cast<int>(grew["grewBy"]),
+                                                  juce::jmin(0, kDefaultWindowH - now));
+    grew.set("grewBy", step);
+    setSize(getWidth(), now + step);
     resized();
+}
+
+int PluginForgeEditor::tallestWindow() const
+{
+    // Generate is at the bottom, so a window taller than the screen would lose it.
+    // The margin is for the title bar the host or the desktop adds.
+    constexpr int kFrame = 60;
+    const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
+    return display == nullptr ? kMaxWindowH
+                              : juce::jlimit(kMinWindowH, kMaxWindowH, display->userArea.getHeight() - kFrame);
 }
 
 bool PluginForgeEditor::isInterestedInFileDrag(const juce::StringArray& files)
@@ -560,10 +585,9 @@ void PluginForgeEditor::filesDropped(const juce::StringArray& files, int x, int 
     sampleBrowserPanel.filesDropped(files, x, y);
 }
 
-void PluginForgeEditor::updateWindowSizeForParams()
+int PluginForgeEditor::windowHeightForContent() const
 {
-    // Past kMaxGridRows the knobs scroll instead of growing the window. Showing a
-    // band always adds its height, on top of the default window height.
+    // Past kMaxGridRows the knobs scroll instead of growing the window.
     const auto& c = chrome;
     const int gridH = juce::jmin(paramGridPanel.preferredContentHeight(),
                                  kMaxGridRows * ParamGridPanel::kCellH);
@@ -575,7 +599,12 @@ void PluginForgeEditor::updateWindowSizeForParams()
                       + c.band(c.codeH,           codeEditorPanel.isVisible())
                       + c.band(c.samplesH,        sampleBrowserPanel.isVisible())
                       + c.band(c.keyboardH,       processor.isInstrumentForTest());
-    setSize(getWidth(), winH);   // synchronously triggers resized() below
+    return juce::jmin(winH, tallestWindow());
+}
+
+void PluginForgeEditor::updateWindowSizeForParams()
+{
+    setSize(getWidth(), windowHeightForContent());   // synchronously triggers resized() below
 }
 
 PluginForgeEditor::~PluginForgeEditor()
@@ -959,6 +988,8 @@ void PluginForgeEditor::resized()
     title.removeFromRight(12);
     titleTextBounds = title;
 
+    // The width first: the prompt has to wrap to it before its height is known.
+    promptPanel.setSize(area.getWidth(), promptPanel.getHeight());
     promptPanel.setBounds(area.removeFromBottom(promptPanel.preferredHeight()));
     meterBounds = promptPanel.meterSlot() + promptPanel.getPosition();
 

@@ -410,11 +410,19 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     addAndMakeVisible(modelField);
 
     optionsButton.setTooltip("Plugin type, new or changed patch, provider, model, history and paths.");
+    optionsButton.setToggleable(true);
     optionsButton.setColour(juce::TextButton::buttonOnColourId, Theme::surfaceRaised);
     optionsButton.setColour(juce::TextButton::textColourOnId, Theme::textPrimary);
     optionsButton.onClick = [this] { setOptionsOpen(! optionsOpen); };
     addAndMakeVisible(optionsButton);
     setOptionsOpen(false);
+
+    // What a screen reader calls the parts that have no caption.
+    promptInput.setTitle("Prompt");
+    familySelector.setTitle("Plugin type");
+    refineSelector.setTitle("New or changed patch");
+    providerSelector.setTitle("Provider");
+    modelField.setTitle("Model");
 
     addAndMakeVisible(statusLabel);
     statusLabel.setText("Ready.", juce::dontSendNotification);
@@ -1799,12 +1807,12 @@ std::array<juce::Component*, 6> PromptPanel::optionWidgets()
 void PromptPanel::updateOptionsLabel()
 {
     // The two choices that decide what Generate will do stay readable while the
-    // options are closed.
+    // options are closed. A narrow bar has room for one: the mode, unless it is New.
     const auto family = selectedFamilyId() == "auto"
         ? juce::String(GenerationProfiles::resolveAuto(promptInput.getText(), PF_IS_SYNTH != 0).displayName)
         : familySelector.getText();
     const auto mode = refineSelector.getSelectedId();
-    optionsButton.setButtonText(getWidth() < Metrics::narrowW ? juce::String("Options")
+    optionsButton.setButtonText(getWidth() < Metrics::narrowW ? (mode == 1 ? juce::String("Options") : refineSelector.getText())
         : family + (mode == 2 ? ", add" : mode == 3 ? ", redo" : mode == 4 ? ", plan" : ", new patch"));
 }
 

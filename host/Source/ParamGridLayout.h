@@ -14,8 +14,9 @@ namespace ParamGridLayout
 {
 
 // The knob area spans the whole window (ADR-036 2a), so its column count comes from
-// width. kMinCellW is what a rotary, its name and its value box need. A horizontal
-// slider also has to fit a track beside the value box, hence the wider floor.
+// width. kMinCellW is what a rotary, its name and its value box need. In
+// sections the "Sliders" style uses the wider floor, so every track has room beside
+// its value box. "Auto" keeps kMinCellW, where a track can be as short as 80 px.
 inline constexpr int kMinCellW       = 160;
 inline constexpr int kMinSliderCellW = 280;
 inline constexpr int kMaxColumns     = 6;

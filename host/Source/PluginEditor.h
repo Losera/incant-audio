@@ -296,6 +296,18 @@ public:
         return lit;
     }
     void clickStyleButtonForTest(int i) { styleButtons[static_cast<size_t>(i)].onClick(); }
+    void clickSamplesButtonForTest() { samplesToggle.onClick(); }
+    void clickCodeButtonForTest()    { codeToggle.onClick(); }
+    void clickOptionsButtonForTest() { promptPanel.clickOptionsButtonForTest(); }
+    juce::String optionsButtonTextForTest() const { return promptPanel.optionsButtonTextForTest(); }
+    void setGenerationModeForTest(int id) { promptPanel.setRefineForTest(id); }
+    // The buttons that a screen reader should hear as on or off.
+    int  switchButtonsForTest() const
+    {
+        int n = codeToggle.isToggleable() + samplesToggle.isToggleable() + promptPanel.optionsToggleableForTest();
+        for (const auto& b : styleButtons) n += b.isToggleable();
+        return n;
+    }
 
     // Every visible child's bounds, plus the meter's and the title text's.
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> bandsForTest() const;
@@ -374,6 +386,9 @@ private:
     // count (docs/ui_design_plan.md §3 "dynamic window height"). Clamped so the
     // window never violates setResizeLimits; past the cap the grid Viewport scrolls.
     void updateWindowSizeForParams();
+    int  windowHeightForContent() const;
+    int  tallestWindow() const;
+    void showBand(juce::Component& band, int height, bool shouldBeVisible);
 
     // PF-082: build the knob grid and attach the generated face from a
     // ParamList, the shared core of what the compile-success callback has
@@ -441,6 +456,7 @@ private:
     static constexpr int kDefaultWindowH = 500;
     static constexpr int kMinWindowW     = 700;  // setResizeLimits minimum
     static constexpr int kMinWindowH     = 400;  // setResizeLimits minimum
+    static constexpr int kMaxWindowH     = 1200; // setResizeLimits maximum
     static constexpr int kMaxGridRows    = 6;    // rows shown before the grid scrolls
 
     // The band budget in force. A single instance today; step 7 makes it per-mode.
