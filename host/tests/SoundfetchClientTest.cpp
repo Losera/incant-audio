@@ -130,6 +130,11 @@ void testQuotedProgramPathRuns(const juce::File& tmp)
 
     SoundfetchClient client(tmp.getChildFile("cacheQuoted"));
     expectTrue(client.search("archive", "rain").ok, "quoted path: the program still runs");
+
+    Subprocess shell;
+    const bool started = shell.start({ "\"/bin/sh\"", "-c", "echo \"$0\"" });
+    expectTrue(started && shell.readAllProcessOutput().trim() == "/bin/sh",
+               "quoted path: the program sees its own name without the quotes");
 }
 
 // ── Case 3 (cause A): a missing interpreter/binary must produce the friendly
