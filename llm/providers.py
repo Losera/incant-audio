@@ -48,6 +48,7 @@ inherits the environment, so setting PLUGINFORGE_PROVIDER in .env reaches the pl
 without a rebuild.
 """
 import json
+import math
 import os
 import re
 import sys
@@ -141,6 +142,14 @@ GROQ_TPM_LIMIT = 8000
 SAFETY_FACTOR = 1.05
 
 
+# PF-081: Faust source and compiler stderr tokenize far denser than the prose the
+# calibration sample is made of. Measured 2026-12-23 with the o200k tokenizer over
+# 2,221 programs recorded under bench/results: median 0.407 tokens/char, p99 0.494,
+# max 0.541, against 0.293 for the system prompt. Pricing a program at the prose
+# rate admitted retries groq would refuse with a 413 that ends the generation.
+DENSE_TOKENS_PER_CHAR = 0.50
+
+
 def estimate_tokens(text: str) -> int:
     """Calibrated linear estimate of what groq will count `text` as.
 
@@ -200,8 +209,12 @@ def headroom_tokens(text: str, max_output_tokens: int = MAX_OUTPUT_TOKENS,
 
 def preflight_prior_source(system_prompt: str, content_with_prior_source: str,
                            max_output_tokens: int = MAX_OUTPUT_TOKENS,
-                           provider: str | None = None) -> bool:
+                           provider: str | None = None, *,
+                           dense_text: str = "") -> bool:
     """True if system_prompt + content_with_prior_source fits `provider`'s admission rule.
+
+    `dense_text` names the part of the content that is code or compiler output; it
+    is priced at DENSE_TOKENS_PER_CHAR instead of the prose rate.
 
     Called by generate_json before the retry loop starts. When this is False the
     caller drops prior_source entirely and marks the response
@@ -220,8 +233,10 @@ def preflight_prior_source(system_prompt: str, content_with_prior_source: str,
     (every pre-existing call site) still applies the old groq-only rule exactly,
     so Groq's measured behavior does not change.
     """
+    dense_extra = max(0, math.ceil(len(dense_text) * DENSE_TOKENS_PER_CHAR)
+                      - estimate_tokens(dense_text))
     return headroom_tokens(system_prompt + content_with_prior_source,
-                           max_output_tokens, provider) > 0
+                           max_output_tokens, provider) > dense_extra
 
 # Free-tier request budgets as advertised 2026-07; they move, and every provider
 # below rate-limits by account age/region. Treat as ordering hints, not contracts.

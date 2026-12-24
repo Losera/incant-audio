@@ -270,7 +270,8 @@ def generate_faust(user_prompt: str, error_context: str = "",
                    kind: str | None = None,
                    prior_source: str | None = None,
                    refine_mode: str | None = None,
-                   system_prompt: str | None = None) -> str:
+                   system_prompt: str | None = None,
+                   failed_source: str | None = None) -> str:
     """One generation attempt.
 
     `truncated` and `error_context` are mutually exclusive repair signals, and the
@@ -303,6 +304,13 @@ def generate_faust(user_prompt: str, error_context: str = "",
 
     if system_prompt is None:
         _, system_prompt = select_prompt(user_prompt, kind)
+    if failed_source and not truncated:
+        # PF-081: measure the exact retry, including feedback and any host
+        # refine context. Only the failed draft is optional, always in full.
+        candidate = content + f"\n\nFailed Faust program to repair:\n```faust\n{failed_source}\n```"
+        if providers.preflight_prior_source(system_prompt, candidate, MAX_OUTPUT_TOKENS, provider,
+                                            dense_text=failed_source + error_context):
+            content = candidate
     return _call_api(content, provider, model, budget, system_prompt)
 
 
@@ -457,6 +465,7 @@ def generate_with_retry(user_prompt: str, max_retries: int = 3,
                         model: str | None = None) -> str:
     """Returns validated Faust code string. Raises RuntimeError after exhausting retries."""
     error_ctx = ""
+    failed_source = None
     truncated = False
     budget = generation_budget()
     for attempt in range(1, max_retries + 1):
@@ -466,10 +475,11 @@ def generate_with_retry(user_prompt: str, max_retries: int = 3,
         repair_context = _classified_error_context(error_ctx) if error_ctx else ""
         try:
             code = generate_faust(user_prompt, repair_context, provider=provider, model=model,
-                                  budget=budget, truncated=truncated)
+                                  budget=budget, truncated=truncated,
+                                  failed_source=failed_source)
         except providers.OutputTruncated as exc:
             print(f"[!] Attempt {attempt} was cut off at the output limit: {exc}\n")
-            truncated, error_ctx = True, ""
+            truncated, error_ctx, failed_source = True, "", None
             continue
         truncated = False
         valid, error = validate_faust(code, budget)
@@ -477,7 +487,7 @@ def generate_with_retry(user_prompt: str, max_retries: int = 3,
             print(f"[+] Valid Faust on attempt {attempt}")
             return code
         print(f"[!] Attempt {attempt} failed:\n{error}\n")
-        error_ctx = error
+        error_ctx, failed_source = error, code
     raise RuntimeError("Failed to generate valid Faust after retries.")
 
 
@@ -580,6 +590,7 @@ def generate_json(request: dict) -> dict:
             return _failure(0, "invalid_recommendation", str(exc))
 
     error_ctx = ""
+    failed_source = None
     truncated = False
     attempt = 0
     for attempt in range(1, max_retries + 1):
@@ -596,6 +607,7 @@ def generate_json(request: dict) -> dict:
                                   truncated=truncated, kind=kind,
                                   prior_source=prior_source,
                                   refine_mode=refine_mode,
+                                  failed_source=failed_source,
                                   system_prompt=system_prompt)
         except providers.RateLimited as exc:
             return _failure(attempt, "rate_limited", str(exc), retry_after=exc.retry_after)
@@ -605,7 +617,7 @@ def generate_json(request: dict) -> dict:
             # Recoverable, and specifically NOT a compile failure — the code never
             # reached the compiler. Retry asking for a shorter program rather than
             # feeding back stderr that belongs to nothing.
-            truncated, error_ctx = True, ""
+            truncated, error_ctx, failed_source = True, "", None
             if attempt == max_retries:
                 return _failure(attempt, "truncated", str(exc))
             if budget.expired():
@@ -634,7 +646,7 @@ def generate_json(request: dict) -> dict:
                 # silently became a regeneration instead of staying quiet.
                 response["prior_source_dropped"] = True
             return response
-        error_ctx = error
+        error_ctx, failed_source = error, code
 
         # Don't start an attempt there is no time to finish — returning the last
         # compiler error now beats being killed mid-request with nothing to show.
