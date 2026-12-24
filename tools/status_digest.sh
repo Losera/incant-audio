@@ -246,7 +246,16 @@ try:
         capture_output=True, text=True, timeout=60,
     )
     out = (p.stdout or "").strip()
-    if out:
+    # The checker exits 0 for both "agrees" and "drifted". Anything else, or any
+    # stderr, means it did not finish comparing, which must not read as agreement.
+    err = (p.stderr or "").strip()
+    if p.returncode != 0 or err:
+        print("### Toolchain doc — UNKNOWN")
+        why = err.splitlines()[-1] if err else "no message"
+        print(f"> The toolchain comparison failed (exit {p.returncode}): {why}")
+        print("> Run it by hand: `python3 tools/check_toolchain_doc.py`")
+        print()
+    elif out:
         print("### Toolchain doc")
         for line in out.splitlines():
             print(f"> {line}" if not line.startswith(" ") else f">{line}")
@@ -396,7 +405,10 @@ else:
     except ValueError:
         newest = None
 
-    n_since = _git("rev-list", "--count", f"--since={stamped}", ref) if newest else ""
+    # git reads a bare `--since=2026-11-02` as that date AT THE CURRENT CLOCK TIME, so
+    # the same day's earlier commits vanished and the digest said "nothing has landed".
+    since = f"{stamped}T00:00:00"
+    n_since = _git("rev-list", "--count", f"--since={since}", ref) if newest else ""
     today = datetime.date.today()
 
     print(f"### STATUS.md — stamped {stamped}")
@@ -417,7 +429,7 @@ else:
             f"changed something. Treat every claim below as that stale."
         )
         subjects = _git(
-            "log", "--no-merges", "--format=%h %s", f"--since={stamped}", ref,
+            "log", "--no-merges", "--format=%h %s", f"--since={since}", ref,
         ).splitlines()
         if subjects:
             print(">")
@@ -425,7 +437,7 @@ else:
             for line in subjects[:10]:
                 print(f">   - {line}")
             if len(subjects) > 10:
-                print(f">   - …and {len(subjects) - 10} more (`git log --since={stamped} {ref}`)")
+                print(f">   - …and {len(subjects) - 10} more (`git log --since={since} {ref}`)")
     elif newest < stamped:
         # Previously silent. A checkout behind the status file is the case where
         # the digest is MOST misleading, because every "current" claim below was
@@ -444,6 +456,9 @@ else:
         )
     else:
         print(f"> Current: {ref_label}'s newest commit is {newest}, and nothing has landed since.")
+    # A shallow clone counts only the commits it holds, which can be 1 instead of 60.
+    if _git("rev-parse", "--is-shallow-repository") == "true":
+        print("> This is a shallow clone, so any count above is a minimum.")
     print()
 
 
