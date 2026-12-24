@@ -51,26 +51,38 @@ generate_script="$data_dir/llm/generate.py"
 # not on whatever python3 (if any) a launcher-started DAW inherits.
 venv_dir="$data_dir/venv"
 python_bin=""
-if "$python" -m venv --help >/dev/null 2>&1; then
-  # An older venv keeps its old Python through an upgrade unless it is rebuilt.
-  rebuild=()
-  if [[ -d "$venv_dir" ]] && ! "$venv_dir/bin/python3" -c 'import tomllib' >/dev/null 2>&1; then
-    rebuild=(--clear)
+venv_works() { "$venv_dir/bin/python3" -c 'import tomllib, pip' >/dev/null 2>&1; }
+
+if ! venv_works; then
+  # Whatever is there keeps an old Python through an upgrade, or was left half built.
+  # Move it aside instead of clearing it: it can be a link, or hold the user's files.
+  old_venv=""
+  if [[ -e "$venv_dir" || -L "$venv_dir" ]]; then
+    old_venv="$(mktemp -u "$venv_dir.old-XXXXXX")"
+    mv -T "$venv_dir" "$old_venv"
   fi
-  "$python" -m venv "${rebuild[@]}" "$venv_dir"
-  if "$venv_dir/bin/python3" -m pip install --quiet -r "$data_dir/requirements.txt"; then
-    python_bin="$venv_dir/bin/python3"
-    printf 'Created a Python venv with the generation dependencies at %s\n' "$venv_dir"
+  if "$python" -m venv "$venv_dir" && venv_works; then
+    [[ -z "$old_venv" ]] || printf 'Moved the old Python venv to %s. You can delete it.\n' "$old_venv"
   else
-    python_bin="$venv_dir/bin/python3"
+    rm -rf "$venv_dir"   # only what the line above made
+    [[ -z "$old_venv" ]] || mv -T "$old_venv" "$venv_dir"
+  fi
+fi
+
+if venv_works; then
+  python_bin="$venv_dir/bin/python3"
+  if "$python_bin" -m pip install --quiet -r "$data_dir/requirements.txt"; then
+    printf 'The generation dependencies are in the Python venv at %s\n' "$venv_dir"
+  else
     printf 'WARNING: pip install failed (offline?). The venv interpreter is recorded;\n'
     printf '         finish it later:  %q -m pip install -r %q\n' \
-           "$venv_dir/bin/python3" "$data_dir/requirements.txt"
+           "$python_bin" "$data_dir/requirements.txt"
   fi
 else
   python_bin="$(command -v "$python")"
-  printf 'WARNING: "python3 -m venv" is unavailable; recording the system Python (%s).\n' "$python_bin"
-  printf '         Install its deps yourself:  %q -m pip install -r %q\n' "$python_bin" "$data_dir/requirements.txt"
+  printf 'WARNING: "%s -m venv" does not work; recording the system Python (%s).\n' "$python" "$python_bin"
+  printf '         On Debian or Ubuntu, install python3-venv and run this again. Or install the deps yourself:\n'
+  printf '         %q -m pip install -r %q\n' "$python_bin" "$data_dir/requirements.txt"
 fi
 
 # ── Credentials file ─────────────────────────────────────────────────────────
