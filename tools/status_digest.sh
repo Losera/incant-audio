@@ -222,6 +222,53 @@ elif behind is None or behind > 0:
     print()
 PY
 
+# ------------------------------------------------------------------ TOOLCHAIN DOC
+# Added 2026-11-02. CLAUDE.md's "The machine this is built on" block promises
+# "every number here is read from the installed tool, not recalled" -- and has
+# broken that promise three times (07-30 four upgrades behind; re-read by hand
+# 09-07; stale on SIX of eight axes on 11-02). Re-reading it by hand has failed
+# as a control, so the comparison runs here instead, where /orient surfaces it
+# every session -- the same placement and the same reason as the CI banner.
+#
+# Quiet when clean: this prints only when an axis has actually drifted, because
+# an always-on line for a usually-correct block is noise that trains the reader
+# to skip the whole section. Deliberately NOT a check.sh gate -- see that
+# script's docstring for why a rolling-release box plus a CI container makes a
+# gate wrong in both directions.
+#
+# Its own failure is reported, never silent (the rule this digest's header states).
+python3 - <<'PY'
+import subprocess, sys
+
+try:
+    p = subprocess.run(
+        [sys.executable, "tools/check_toolchain_doc.py", "--quiet-when-clean"],
+        capture_output=True, text=True, timeout=60,
+    )
+    out = (p.stdout or "").strip()
+    # The checker exits 0 for both "agrees" and "drifted". Anything else, or any
+    # stderr, means it did not finish comparing, which must not read as agreement.
+    err = (p.stderr or "").strip()
+    if p.returncode != 0 or err:
+        print("### Toolchain doc — UNKNOWN")
+        why = err.splitlines()[-1] if err else "no message"
+        print(f"> The toolchain comparison failed (exit {p.returncode}): {why}")
+        print("> Run it by hand: `python3 tools/check_toolchain_doc.py`")
+        print()
+    elif out:
+        print("### Toolchain doc")
+        for line in out.splitlines():
+            print(f"> {line}" if not line.startswith(" ") else f">{line}")
+        print(">")
+        print("> Fix by reading each tool, not by editing from memory: "
+              "`python3 tools/check_toolchain_doc.py`")
+        print()
+except Exception as exc:
+    print("### Toolchain doc — UNKNOWN")
+    print(f"> Could not run the toolchain comparison ({type(exc).__name__}: {exc}).")
+    print()
+PY
+
 # ------------------------------------------------------------------ INTEGRATION
 # A separate interpreter, same reasoning as the CI block above: a failure here
 # must not be able to swallow the STATUS.md-derived sections that follow.
@@ -320,21 +367,100 @@ if not m:
     missing.append("the dated `# PluginForge — Status (YYYY-MM-DD)` title")
 else:
     stamped = datetime.date.fromisoformat(m.group(1))
+
+    # MEASURED AGAINST origin/main, NOT local HEAD -- corrected 2026-11-02.
+    #
+    # This block used to run `git log -1` with no revision, i.e. against whatever
+    # the local checkout happened to be on, and only printed when HEAD was NEWER
+    # than the stamp. Two defects, both of which fired on 2026-11-02 and are the
+    # reason that day's truth pass was needed at all:
+    #
+    #   1. A staler checkout produced a SMALLER warning. Local main was 54
+    #      commits behind origin/main, so this printed "18 day(s)" for what was
+    #      really a 23-day, 59-commit gap. The alarm understated exactly the
+    #      thing it exists to catch, in proportion to how bad the problem was.
+    #   2. When HEAD is OLDER than the stamp it printed NOTHING -- violating this
+    #      script's own rule, stated in its header: silence is the one forbidden
+    #      output.
+    #
+    # origin/main is the right reference because that is what the project
+    # integrates into; a feature branch's own tip says nothing about whether
+    # STATUS.md describes the project. Falls back to HEAD only when there is no
+    # origin/main (a fresh clone with no remote), and says so when it does.
+    def _git(*args: str) -> str:
+        try:
+            return subprocess.run(
+                ["git", *args], capture_output=True, text=True, timeout=10,
+            ).stdout.strip()
+        except Exception:
+            return ""
+
+    ref, ref_label = "origin/main", "origin/main"
+    newest_day = _git("log", "-1", "--format=%ad", "--date=short", ref)
+    if not newest_day:
+        ref, ref_label = "HEAD", "HEAD (no origin/main found)"
+        newest_day = _git("log", "-1", "--format=%ad", "--date=short", ref)
     try:
-        head_day = subprocess.run(
-            ["git", "log", "-1", "--format=%ad", "--date=short"],
-            capture_output=True, text=True, timeout=10,
-        ).stdout.strip()
-        head = datetime.date.fromisoformat(head_day)
-    except Exception:
-        head = None
+        newest = datetime.date.fromisoformat(newest_day) if newest_day else None
+    except ValueError:
+        newest = None
+
+    # git reads a bare `--since=2026-11-02` as that date AT THE CURRENT CLOCK TIME, so
+    # the same day's earlier commits vanished and the digest said "nothing has landed".
+    since = f"{stamped}T00:00:00"
+    n_since = _git("rev-list", "--count", f"--since={since}", ref) if newest else ""
+    today = datetime.date.today()
+
     print(f"### STATUS.md — stamped {stamped}")
-    if head and head > stamped:
+    if newest is None:
+        # Loud, not silent: an unreadable git is a failure to measure, which is
+        # not the same as "nothing to report".
         print(
-            f"> **{(head - stamped).days} day(s) of commits have landed since this file was "
-            f"rewritten** (HEAD is {head}). COLLABORATION.md §5 says it is rewritten at the end "
-            f"of any session that changed something. Treat every claim below as that stale."
+            "> **STALENESS UNKNOWN** — could not read a commit date from git, so "
+            "this digest cannot say whether STATUS.md describes the current repo. "
+            "Treat every claim below as unverified until you check by hand."
         )
+    elif newest > stamped:
+        landed = f"{n_since} commit(s)" if n_since else "Commits"
+        print(
+            f"> **{landed} have landed on {ref_label} since this file was rewritten** "
+            f"({(newest - stamped).days} day(s); newest is {newest}, today is {today}). "
+            f"COLLABORATION.md §5 says it is rewritten at the end of any session that "
+            f"changed something. Treat every claim below as that stale."
+        )
+        subjects = _git(
+            "log", "--no-merges", "--format=%h %s", f"--since={since}", ref,
+        ).splitlines()
+        if subjects:
+            print(">")
+            print("> What landed in the gap — ask whether the lists below still hold:")
+            for line in subjects[:10]:
+                print(f">   - {line}")
+            if len(subjects) > 10:
+                print(f">   - …and {len(subjects) - 10} more (`git log --since={since} {ref}`)")
+    elif newest < stamped:
+        # Previously silent. A checkout behind the status file is the case where
+        # the digest is MOST misleading, because every "current" claim below was
+        # written against commits this tree does not have.
+        print(
+            f"> **THIS CHECKOUT IS BEHIND THE STATUS FILE.** {ref_label}'s newest "
+            f"commit is {newest}, but STATUS.md is stamped {stamped} — it was "
+            f"written against work this tree does not contain. Fetch before "
+            f"trusting anything below, and do not reconcile STATUS.md from here."
+        )
+    elif not n_since:
+        print("> **STALENESS UNKNOWN** — git could not count the commits since the stamp.")
+    elif n_since != "0":
+        print(
+            f"> **{n_since} commit(s) landed on {ref_label} on the same day this file "
+            f"was stamped** ({stamped}). Same-day is not the same as current — check "
+            f"whether the rewrite came before or after them."
+        )
+    else:
+        print(f"> Current: {ref_label}'s newest commit is {newest}, and nothing has landed since.")
+    # A shallow clone counts only the commits it holds, which can be 1 instead of 60.
+    if _git("rev-parse", "--is-shallow-repository") == "true":
+        print("> This is a shallow clone, so any count above is a minimum.")
     print()
 
 
