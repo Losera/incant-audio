@@ -58,11 +58,11 @@ EXAMPLES
     can't reach it. Start it with  OLLAMA_HOST=0.0.0.0 ollama serve.
 
 FREE-ONLY
-    A model on this machine (localhost, 127.0.0.1, ::1) always runs. So does any
-    model on Groq, and an OpenRouter model whose name ends in ":free". Everything
-    else might cost money and is refused before the first request, unless you set
-    PLUGINFORGE_ALLOW_PAID=1. From inside a container, a model on the host counts
-    as "everything else" too.
+    A model on this machine always runs: localhost, 127.0.0.1, ::1, or
+    host.docker.internal, which is this machine seen from inside a container. So
+    does any model on Groq, and an OpenRouter model whose name ends in ":free".
+    Everything else might cost money and is refused before the first request,
+    unless you set PLUGINFORGE_ALLOW_PAID=1.
 
 TRANSPORT FAILURES ARE NOT REPAIR FAILURES
     A 429 / 5xx / timeout / truncated response is retried (exp backoff,
@@ -188,7 +188,9 @@ def strip_code_fences(text: str) -> str:
 # hosted endpoints, each with the ending a model name needs to be free there.
 # tests/test_repair_ab_standalone.py pins both tables to the provider registry.
 
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+# host.docker.internal is this script's own addition: it is this machine, seen from
+# inside the repro container.
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "host.docker.internal")
 FREE_HOSTED = {
     "https://api.groq.com/openai/v1": "",
     "https://openrouter.ai/api/v1": ":free",

@@ -58,6 +58,7 @@ PAID = [
     ("openai", OPENROUTER, "deepseek/deepseek-chat-v3-0324"),       # no ":free"
     ("openai", "https://api.groq.com.example.com/openai/v1", "m"),  # not Groq
     ("openai", "https://localhost@api.example.com/v1", "m"),        # not this machine
+    ("openai", "http://host.docker.internal.example.com/v1", "m"),  # not the host
     ("openai", "http://api.groq.com/openai/v1", "m"),               # not https
     ("openai", "http://[::1", "m"),                                 # not a URL
     ("ollama", "https://ollama.example.com", "qwen2.5-coder:3b"),
@@ -93,6 +94,7 @@ def test_only_the_value_1_allows_a_paid_model(drive, monkeypatch):
     ("ollama", "http://localhost:11434", "qwen2.5-coder:3b"),
     ("ollama", "http://127.0.0.1:11434", "qwen2.5-coder:3b"),
     ("openai", "http://[::1]:8080/v1", "any-model"),
+    ("ollama", "http://host.docker.internal:11434", "qwen2.5-coder:3b"),
     ("openai", GROQ, "llama-3.3-70b-versatile"),       # the example in --help
     ("openai", GROQ + "/", "llama-3.3-70b-versatile"),
     ("openai", OPENROUTER, "deepseek/deepseek-chat-v3-0324:free"),
@@ -111,4 +113,4 @@ def test_the_free_list_matches_the_provider_registry():
         for spec in providers.PROVIDERS.values()
         if spec.free and spec.base_url and spec.prompt_use != "local"}
     assert standalone.FREE_HOSTED == registry
-    assert standalone.LOCAL_HOSTS == providers._LOCAL_HOSTS
+    assert standalone.LOCAL_HOSTS == (*providers._LOCAL_HOSTS, "host.docker.internal")

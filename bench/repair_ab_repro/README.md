@@ -275,11 +275,8 @@ proprietary file is in the image.
 
 ```bash
 make -C bench/repair_ab_repro docker-verify        # builds if needed, then verifies
-# 20-program smoke run against a host ollama, then scored. From inside the container
-# the host is another machine, so the free-only rule needs PLUGINFORGE_ALLOW_PAID=1.
-# API_KEY_ENV is how the Makefile passes a variable in; ollama is sent no key.
-PLUGINFORGE_ALLOW_PAID=1 make -C bench/repair_ab_repro docker-replay \
-  API_KEY_ENV=PLUGINFORGE_ALLOW_PAID BACKEND=ollama \
+# 20-program smoke run against a host ollama, then scored:
+make -C bench/repair_ab_repro docker-replay BACKEND=ollama \
   ENDPOINT=http://host.docker.internal:11434 MODEL=qwen2.5-coder:3b ARMS=A,B,C LIMIT=20
 ```
 
