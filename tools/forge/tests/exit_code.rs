@@ -24,11 +24,9 @@ fn a_problem_fails_the_command() {
     )
     .unwrap();
     let step = "[[next]]\ntitle = \"One\"\ntext = \"Do it.\"\nevidence = true\n";
-    std::fs::write(
-        root.join("registry/next.toml"),
-        format!("reviewed = 2026-11-18\n{}", step.repeat(3)),
-    )
-    .unwrap();
+    let next = root.join("registry/next.toml");
+    let steps = format!("reviewed = 2026-11-18\n{}", step.repeat(3));
+    std::fs::write(&next, &steps).unwrap();
     let code = |command: &str| {
         let out = Command::new(env!("CARGO_BIN_EXE_forge"))
             .args([command, "--root"])
@@ -43,5 +41,11 @@ fn a_problem_fails_the_command() {
     std::fs::write(&bug, good.replace("high", "huge")).unwrap();
     assert_eq!(code("check"), Some(1), "a bad record");
     assert_eq!(code("render"), Some(1), "a bad record");
+    std::fs::write(&bug, good.replace("found = 2026", "found = 9998")).unwrap();
+    assert_eq!(code("check"), Some(1), "a bug found in the future");
+    std::fs::write(&bug, good).unwrap();
+    assert_eq!(code("check"), Some(0));
+    std::fs::write(&next, steps.replace("2026", "9998")).unwrap();
+    assert_eq!(code("check"), Some(1), "a review in the future");
     std::fs::remove_dir_all(&root).unwrap();
 }

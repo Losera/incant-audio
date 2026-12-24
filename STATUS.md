@@ -16,7 +16,7 @@ How to change anything here: `registry/README.md`.
 - **Runs interactively in a real DAW, both plugin targets.** *(checked 2026-08-28)* [Details](registry/claims/runs-in-a-daw.md).
 - **Sample search via Internet Archive and Openverse, credential-free.** *(checked 2026-09-13)* [Details](registry/claims/sample-search.md).
 - **Spectral judge produces a per-prompt verdict.** *(no check date)* [Details](registry/claims/spectral-judge.md). Check: `python3 -m pytest tests/test_spectral_judge.py`
-- **A saved project reopens with its patch and knob values.** *(no check date)* [Details](registry/claims/state-persistence.md). Check: `tools/check.sh full`
+- **A saved project reopens with its patch and knob values.** *(no check date)* [Details](registry/claims/state-persistence.md). Check: `cmake --build host/build --target StatePersistenceTest && $(find host/build -type f -name StatePersistenceTest)`
 
 ## Broken — ranked
 
