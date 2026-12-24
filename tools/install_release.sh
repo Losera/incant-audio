@@ -14,8 +14,18 @@ set -euo pipefail
 # config.json is a non-secret preferences file (ADR-032 §4). Credentials stay in
 # .env, which this script only ever seeds from the example — it never writes a key.
 
-command -v python3 >/dev/null 2>&1 || {
-  printf 'error: python3 is required (it runs the generation backend).\n' >&2
+# 3.11 for tomllib. Checked before anything is copied: with an older one the install
+# would look fine and every generation would fail.
+python=""
+for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+  if "$candidate" -c 'import tomllib' >/dev/null 2>&1; then
+    python="$candidate"
+    break
+  fi
+done
+[[ -n "$python" ]] || {
+  printf 'error: Python 3.11 or newer is required (it runs the generation backend). Found: %s\n' \
+         "$(python3 --version 2>/dev/null || printf 'none')" >&2
   exit 1
 }
 
@@ -41,21 +51,38 @@ generate_script="$data_dir/llm/generate.py"
 # not on whatever python3 (if any) a launcher-started DAW inherits.
 venv_dir="$data_dir/venv"
 python_bin=""
-if python3 -m venv --help >/dev/null 2>&1; then
-  python3 -m venv "$venv_dir"
-  if "$venv_dir/bin/python3" -m pip install --quiet -r "$data_dir/requirements.txt"; then
-    python_bin="$venv_dir/bin/python3"
-    printf 'Created a Python venv with the generation dependencies at %s\n' "$venv_dir"
+venv_works() { "$venv_dir/bin/python3" -c 'import tomllib, pip' >/dev/null 2>&1; }
+
+if ! venv_works; then
+  # Whatever is there keeps an old Python through an upgrade, or was left half built.
+  # Move it aside instead of clearing it: it can be a link, or hold the user's files.
+  old_venv=""
+  if [[ -e "$venv_dir" || -L "$venv_dir" ]]; then
+    old_venv="$(mktemp -u "$venv_dir.old-XXXXXX")"
+    mv -T "$venv_dir" "$old_venv"
+  fi
+  if "$python" -m venv "$venv_dir" && venv_works; then
+    [[ -z "$old_venv" ]] || printf 'Moved the old Python venv to %s. You can delete it.\n' "$old_venv"
   else
-    python_bin="$venv_dir/bin/python3"
+    rm -rf "$venv_dir"   # only what the line above made
+    [[ -z "$old_venv" ]] || mv -T "$old_venv" "$venv_dir"
+  fi
+fi
+
+if venv_works; then
+  python_bin="$venv_dir/bin/python3"
+  if "$python_bin" -m pip install --quiet -r "$data_dir/requirements.txt"; then
+    printf 'The generation dependencies are in the Python venv at %s\n' "$venv_dir"
+  else
     printf 'WARNING: pip install failed (offline?). The venv interpreter is recorded;\n'
     printf '         finish it later:  %q -m pip install -r %q\n' \
-           "$venv_dir/bin/python3" "$data_dir/requirements.txt"
+           "$python_bin" "$data_dir/requirements.txt"
   fi
 else
-  python_bin="$(command -v python3)"
-  printf 'WARNING: "python3 -m venv" is unavailable; recording the system python3 (%s).\n' "$python_bin"
-  printf '         Install its deps yourself:  python3 -m pip install -r %q\n' "$data_dir/requirements.txt"
+  python_bin="$(command -v "$python")"
+  printf 'WARNING: "%s -m venv" does not work; recording the system Python (%s).\n' "$python" "$python_bin"
+  printf '         On Debian or Ubuntu, install python3-venv and run this again. Or install the deps yourself:\n'
+  printf '         %q -m pip install -r %q\n' "$python_bin" "$data_dir/requirements.txt"
 fi
 
 # ── Credentials file ─────────────────────────────────────────────────────────
@@ -73,7 +100,7 @@ fi
 # Merge into any existing file: never clobber active_provider / active_model /
 # soundfetch_interpreter_path that the in-plugin picker may already have written.
 config_file="$config_dir/config.json"
-CFG_FILE="$config_file" GEN_SCRIPT="$generate_script" PY_BIN="$python_bin" python3 - <<'PY'
+CFG_FILE="$config_file" GEN_SCRIPT="$generate_script" PY_BIN="$python_bin" "$python" - <<'PY'
 import json, os, pathlib
 
 path = pathlib.Path(os.environ["CFG_FILE"])

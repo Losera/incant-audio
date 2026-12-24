@@ -3947,3 +3947,96 @@ pilot. Stealth state is not delivered by cloning this Git repository. To stop
 the pilot, stop deck dispatch and beads writes, sync the native backup, and
 retain the store; no database deletion or history rewrite is needed. Any future
 remote sync or retirement of existing workflow machinery needs a new decision.
+
+---
+
+## ADR-049 — Generation layer: many providers, two different models, the render oracle picks
+
+| | |
+|---|---|
+| **Status** | Proposed. Merging this ADR accepts it |
+| **Date** | 2026-12-24 |
+| **Relates to** | ADR-012 (free by default, kept), ADR-030 and ADR-032 (no LangGraph, no LiteLLM, no silent failover, kept), ADR-039 (cloud to local fallback, folded in here), ADR-043 (escalation and best-of-N, narrowed here), PF-060 (per-provider limits) |
+
+ADR-047 and ADR-048 are reserved for the typed registries and the generated-plugin folder.
+
+**Context**
+
+Every provider was sent an effect prompt trimmed to groq's 8,000-token limit, because the
+prompt builder never knew which provider it was building for. Gemini lost part of the Faust
+reference with about 992,000 tokens to spare. The instrument prompt is short enough that no
+benchmark prompt was trimmed.
+
+The committed archives, re-scored with the render oracle, give the reason for step 3. They
+cover 100 prompts that can be judged for both models. Two more hit groq's rate limit and are
+left out:
+
+| | Renders safely |
+|---|---|
+| groq `gpt-oss-120b` | 80% |
+| local `qwen2.5-coder:7b` | 77% |
+| either one | 93% |
+
+This is one run per prompt, so some of the gain may come from trying twice rather than from
+using two models. Safe to render does not mean faithful to the request.
+
+**What the owner decided, 2026-12-24**
+
+1. **Cost:** free providers only for now. A spending cap for experiments comes later and needs
+   its own go-ahead.
+2. **Privacy:** sending a prompt to a second cloud vendor is opt-in. A local model is always
+   allowed.
+3. **Audience:** the owner, other musicians, and researchers.
+4. **Speed:** a longer wait is fine for a better patch.
+5. **Hardware:** measure local models on the owner's machine. Kaggle or rented compute is also
+   allowed.
+
+**Decision**
+
+Keep `llm/providers.py` as our own layer and build in this order. Each step is its own pull
+request.
+
+1. **Size the prompt per provider, and log real token use.** Done with this ADR. Each request
+   records prompt, cached, output and reasoning tokens. A count the provider omits is `null`,
+   never 0. Compare counts within one vendor only: vendors differ on whether the prompt count
+   includes cached tokens. Design-plan and face requests are not logged. Records go to the prompt log only; the host's response is unchanged.
+2. **Providers become data.** A typed file holds each provider's address, default model, limits,
+   whether it is free, and whether it may keep or train on prompts. Adding an
+   OpenAI-compatible provider then needs no code. Its limits are checked against the provider's
+   live model list.
+3. **Generate with two models and let the oracle choose.** Show the first patch that renders
+   safely, then offer the other if it scores better. The response names the model that ran. The
+   default pair is one cloud model and one local model; two cloud vendors need the opt-in.
+4. **Benchmark before shipping a model.** Three runs per prompt, scored on render-safety and
+   including one model tried twice, so the value of a second model is separated from the value
+   of a second try. Only models that beat the current pair ship by default.
+
+For the audience in decision 3: musicians bring their own keys or run locally, and no key is
+ever shipped. Researchers get archives that record the exact model, prompt hash and token
+counts, so a result can be repeated.
+
+**Tools**
+
+- **OpenRouter** is the wide cloud catalogue, used through the existing adapter with data
+  collection denied.
+- **llama.cpp `llama-server`** is the local engine to test next to ollama. It can keep part of
+  a larger model in RAM, and it speaks the API the existing adapter uses.
+- **Kaggle or rented GPUs** are for batch experiments that write archives, not for serving the
+  plugin. Rented compute costs money, so it waits for the cap in decision 1.
+- **LiteLLM stays rejected.** Its PyPI releases carried credential stealers in March and
+  October 2026.
+- **Gateway servers** (Bifrost, Otari) are not needed: the plugin sends one request at a time.
+
+**Consequences**
+
+- Providers with room now see the whole reference. Whether that improves their patches is
+  unmeasured. Earlier product runs on those providers used the shorter prompt.
+- Groq's prompt is byte-for-byte what it was.
+- ollama's limit is still what `PLUGINFORGE_OLLAMA_NUM_CTX` claims. A model with a smaller
+  context than that is not detected.
+- Step 3 adds an `alternate` request and leaves the existing messages alone. The first patch
+  is not delayed: the host asks for the second one after the first is playing.
+- A prompt written for the local model is never sent to a cloud vendor unless
+  `PLUGINFORGE_SECOND_PROVIDER` names one.
+- The render oracle needs `bench/`, numpy, scipy and `faust2sndfile`. A release archive has
+  none of these, so both patches come back unchecked there. Instruments are always unchecked.

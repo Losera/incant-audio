@@ -23,16 +23,18 @@ import traceback
 from pathlib import Path
 from dotenv import load_dotenv
 
+# Before the imports: providers reads PLUGINFORGE_OLLAMA_NUM_CTX when it loads.
+load_dotenv(Path(__file__).parent.parent / ".env")
+
 sys.path.insert(0, str(Path(__file__).parent))
 import providers  # noqa: E402
 import router  # noqa: E402
 import generation_profiles  # noqa: E402
 import recommendation  # noqa: E402
 import ui_face  # noqa: E402
+import alternate  # noqa: E402
 import error_classes  # noqa: E402
 import voice_contract  # noqa: E402
-
-load_dotenv(Path(__file__).parent.parent / ".env")
 
 # Resolved at import, AFTER load_dotenv — so PLUGINFORGE_PROVIDER in PluginForge/.env
 # reaches the plugin (which shells out to this script) with no C++ change and no
@@ -309,7 +311,7 @@ def generate_faust(user_prompt: str, error_context: str = "",
         # refine context. Only the failed draft is optional, always in full.
         candidate = content + f"\n\nFailed Faust program to repair:\n```faust\n{failed_source}\n```"
         if providers.preflight_prior_source(system_prompt, candidate, MAX_OUTPUT_TOKENS, provider,
-                                            dense_text=failed_source + error_context):
+                                            dense_text=(prior_source or "") + failed_source + error_context):
             content = candidate
     return _call_api(content, provider, model, budget, system_prompt)
 
@@ -545,7 +547,7 @@ def generate_json(request: dict) -> dict:
         try:
             import prompt_builder
             system_prompt = prompt_builder.build_dynamic_prompt(
-                prompt, base_system_prompt=system_prompt
+                prompt, base_system_prompt=system_prompt, provider=provider
             )
         except Exception:
             pass
@@ -638,7 +640,9 @@ def generate_json(request: dict) -> dict:
             # request is currently indistinguishable from a failed effect one.
             response = {"success": True, "faust_code": code, "attempts": attempt,
                        "error": None, "reason": "ok", "kind": kind,
-                       "family": profile.id, "family_source": family_source}
+                       "family": profile.id, "family_source": family_source,
+                       "provider": provider,
+                       "model": providers.resolve_model(provider, model)}
             if prior_source_dropped:
                 # Additive, same treatment as `kind` above: every existing
                 # consumer reads success/faust_code/error and is unaffected by
@@ -659,12 +663,14 @@ def generate_json(request: dict) -> dict:
 
 
 def process_json_request(request: dict) -> dict:
-    """Dispatch the additive recommend / ui_face actions; absent action stays generation."""
+    """Dispatch the additive recommend / ui_face / alternate actions; absent action stays generation."""
     action = request.get("action", "generate")
     if action == "generate":
         return generate_json(request)
     if action == "ui_face":
         return _process_ui_face_request(request)
+    if action == "alternate":
+        return _process_alternate_request(request)
     if action != "recommend":
         return _failure(0, "error", f"unknown action: {action}")
 
@@ -695,6 +701,21 @@ def process_json_request(request: dict) -> dict:
         response = _failure(0, "error", str(exc))
         response["action"] = "recommend"
         return response
+
+
+def _process_alternate_request(request: dict) -> dict:
+    """ADR-049 step 3. The first patch in, a second model's patch and both render checks
+    out. Additive like `ui_face`: the host already has a patch playing, so no failure
+    here is worth more than a status line.
+    """
+    try:
+        return alternate.generate_alternate(request, generate_json)
+    except alternate.NoSecondModel as exc:
+        response = _failure(0, "no_second_model", str(exc))
+    except (ValueError, providers.PaidProviderError) as exc:
+        response = _failure(0, "error", str(exc))
+    response["action"] = "alternate"
+    return response
 
 
 def _process_ui_face_request(request: dict) -> dict:
@@ -829,6 +850,9 @@ def log_user_prompt(request: dict, response: dict) -> None:
             "attempts": response.get("attempts", 0),
             "faust_code": response.get("faust_code"),
             "error": response.get("error"),
+            # One entry per answered request. A process serves one generation, so
+            # this is that generation's usage (ADR-011).
+            "usage": list(providers.USAGE),
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         # One open/append/close per generation: generations are seconds apart and
@@ -910,11 +934,17 @@ def _run_subprocess_mode(build_request):
     """
     try:
         request = build_request()
+        action = request.get("action", "generate")
     except Exception as exc:  # noqa: BLE001 - a malformed request fails the same
                               # ADR-011-JSON way a malformed generation would
         traceback.print_exc(file=sys.stderr)
         print(json.dumps(_exception_response(exc)))
         return
+
+    def reply(response: dict) -> None:
+        if action != "generate":
+            response.setdefault("action", action)
+        print(json.dumps(response))
 
     # Provider-aware precheck: names whichever credential THIS request's own
     # provider needs — `request.get("provider", DEFAULT_PROVIDER)`, the same
@@ -925,60 +955,45 @@ def _run_subprocess_mode(build_request):
     # per-request override cannot walk around it.
     try:
         provider = providers.resolve_provider(request.get("provider", DEFAULT_PROVIDER))
-        providers.assert_free(provider)
+        providers.assert_free(provider, request.get("model"))
     except providers.PaidProviderError as exc:
-        print(json.dumps(_exception_response(exc)))
+        reply(_exception_response(exc))
         return
     except Exception as exc:  # noqa: BLE001 - an unknown provider string in the request
                               # (resolve_provider's get_spec validates eagerly) fails
                               # the same ADR-011-JSON way any other bad request would
         traceback.print_exc(file=sys.stderr)
-        print(json.dumps(_exception_response(exc)))
+        reply(_exception_response(exc))
         return
     credential_error = providers.check_credentials(provider)
     if credential_error:
         legacy_text = provider == "anthropic"
-        print(json.dumps(_missing_api_key_response(None if legacy_text else credential_error)))
+        reply(_missing_api_key_response(None if legacy_text else credential_error))
         return
 
     try:
         response = process_json_request(request)
         # PF-014 is a generation corpus, not an interaction-event log. A normal
         # recommendation flow invokes this subprocess twice for one generation.
-        if request.get("action", "generate") == "generate":
+        if action == "generate":
             log_user_prompt(request, response)
             _capture(request, response)
-        print(json.dumps(response))
+        reply(response)
     except Exception as exc:  # noqa: BLE001 - convert to ADR-011 JSON, never a stdout traceback
         traceback.print_exc(file=sys.stderr)
         response = _exception_response(exc)
         # A prompt that blew up is the most interesting kind to have recorded.
         # `request` is always a real dict here -- a malformed one already
         # returned above, before this try block.
-        if request.get("action", "generate") == "generate":
+        if action == "generate":
             log_user_prompt(request, response)
             _capture(request, response)
-        print(json.dumps(response))
+        reply(response)
 
 
 if __name__ == "__main__":
-    # Free-only guard. Lives here rather than in the library functions so that
-    # every path that can actually spend money is covered (the plugin invokes this
-    # script as a subprocess) without blocking unit tests that drive the functions
-    # directly with a mocked transport. See llm/providers.py.
-    _subprocess_mode = ("--json" in sys.argv or "--prompt" in sys.argv
-                        or "--request-file" in sys.argv)
-    try:
-        providers.assert_free(DEFAULT_PROVIDER)
-    except providers.PaidProviderError as exc:
-        if _subprocess_mode:
-            # ADR-011: exactly one JSON line on stdout, exit 0 — the host reads the
-            # structured error and shows it as a status label.
-            print(json.dumps(_exception_response(exc)))
-            sys.exit(0)
-        print(f"[!] {exc}", file=sys.stderr)
-        sys.exit(1)
-
+    # The free-only rule is checked where the provider is known: per request in
+    # _run_subprocess_mode, and below for the command line.
     if "--json" in sys.argv:
         _run_subprocess_mode(lambda: json.loads(sys.stdin.read()))
     elif "--prompt" in sys.argv:
@@ -990,6 +1005,11 @@ if __name__ == "__main__":
         path_arg = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else ""
         _run_subprocess_mode(lambda: _read_request_file(path_arg))
     else:
+        try:
+            providers.assert_free(DEFAULT_PROVIDER)
+        except providers.PaidProviderError as exc:
+            print(f"[!] {exc}", file=sys.stderr)
+            sys.exit(1)
         prompt = " ".join(a for a in sys.argv[1:] if not a.startswith("-")) \
                  or "a warm analog chorus with rate and depth controls"
         print(f"Prompt: {prompt}\n")

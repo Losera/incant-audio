@@ -228,7 +228,7 @@ public:
 
     void setParamValue(const std::string& label, float value);
 
-    FaustEngine()  = default;
+    FaustEngine();
     ~FaustEngine();
 
     void prepare(double sampleRate, int blockSize);

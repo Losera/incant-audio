@@ -66,6 +66,12 @@ class TestEstimator:
         # which is exactly why fundamental_hz() is not built on argmax(|FFT|).
         assert abs(ro.cents(ro.fft_peak_hz(y), 220.0)) < 5.0
 
+    @pytest.mark.parametrize("n", [2, 3, 1000, 1023, 1024, 1025])
+    def test_fft_autocorrelation_matches_the_direct_sum(self, n):
+        x = np.random.default_rng(n).standard_normal(n)
+        direct = np.array([np.dot(x[:n - lag], x[lag:]) for lag in range(n)])
+        assert np.allclose(ro.autocorrelate(x), direct, rtol=0, atol=1e-9 * direct[0])
+
     def test_220_is_1200_cents_from_110(self):
         assert abs(ro.cents(220.0, 110.0) - 1200.0) < 1e-6
 

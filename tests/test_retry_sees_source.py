@@ -21,7 +21,8 @@ def run_loop(request):
                 assert response["faust_code"] == GOOD
                 assert response["attempts"] == len(outputs)
                 assert set(response) == {"success", "faust_code", "attempts", "error",
-                                         "reason", "kind", "family", "family_source"}
+                                         "reason", "kind", "family", "family_source",
+                                         "provider", "model"}
             else:
                 assert generate.generate_with_retry(PROMPT, provider="gemini") == GOOD
         return [call.args for call in api.call_args_list]
@@ -82,6 +83,17 @@ def test_a_program_is_priced_as_code_not_prose():
     assert providers.headroom_tokens(program, provider="groq") > 0
     assert providers.preflight_prior_source("", program, provider="groq")
     assert not providers.preflight_prior_source("", program, provider="groq", dense_text=program)
+
+
+def test_refine_retry_prices_the_existing_patch_as_code():
+    original = "process = _;"
+    with patch.object(generate, "_call_api", side_effect=[FIRST, SECOND]), \
+         patch.object(generate, "validate_faust", return_value=(False, "raw error")), \
+         patch.object(generate.providers, "preflight_prior_source", return_value=True) as fit:
+        generate.generate_json({"prompt": PROMPT, "prior_source": original,
+                                "refine_mode": "surgical", "provider": "gemini",
+                                "max_retries": 2})
+    assert fit.call_args.kwargs["dense_text"] == original + FIRST + "raw error"
 
 
 def test_dense_rate_covers_recorded_programs():
