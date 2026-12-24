@@ -3926,18 +3926,20 @@ ADR-047 and ADR-048 are reserved for the typed registries and the generated-plug
 
 **Context**
 
-Every provider was sent a prompt trimmed to groq's 8,000-token limit, because the prompt
-builder never knew which provider it was building for. Gemini lost part of the Faust reference
-with about 992,000 tokens to spare.
+Every provider was sent an effect prompt trimmed to groq's 8,000-token limit, because the
+prompt builder never knew which provider it was building for. Gemini lost part of the Faust
+reference with about 992,000 tokens to spare. The instrument prompt is short enough that no
+benchmark prompt was trimmed.
 
 The committed archives, re-scored with the render oracle, give the reason for step 3. They
-cover 102 prompts that can be judged for both models:
+cover 100 prompts that can be judged for both models. Two more hit groq's rate limit and are
+left out:
 
 | | Renders safely |
 |---|---|
-| groq `gpt-oss-120b` | 80 (78%) |
-| local `qwen2.5-coder:7b` | 77 (75%) |
-| either one | 93 (91%) |
+| groq `gpt-oss-120b` | 80% |
+| local `qwen2.5-coder:7b` | 77% |
+| either one | 93% |
 
 This is one run per prompt, so some of the gain may come from trying twice rather than from
 using two models. Safe to render does not mean faithful to the request.
@@ -3960,7 +3962,8 @@ request.
 
 1. **Size the prompt per provider, and log real token use.** Done with this ADR. Each request
    records prompt, cached, output and reasoning tokens. A count the provider omits is `null`,
-   never 0. Records go to the prompt log only; the host's response is unchanged.
+   never 0. Compare counts within one vendor only: vendors differ on whether the prompt count
+   includes cached tokens. Design-plan and face requests are not logged. Records go to the prompt log only; the host's response is unchanged.
 2. **Providers become data.** A typed file holds each provider's address, default model, limits,
    whether it is free, and whether it may keep or train on prompts. Adding an
    OpenAI-compatible provider then needs no code. Its limits are checked against the provider's

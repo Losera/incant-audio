@@ -23,6 +23,9 @@ import traceback
 from pathlib import Path
 from dotenv import load_dotenv
 
+# Before the imports: providers reads PLUGINFORGE_OLLAMA_NUM_CTX when it loads.
+load_dotenv(Path(__file__).parent.parent / ".env")
+
 sys.path.insert(0, str(Path(__file__).parent))
 import providers  # noqa: E402
 import router  # noqa: E402
@@ -31,8 +34,6 @@ import recommendation  # noqa: E402
 import ui_face  # noqa: E402
 import error_classes  # noqa: E402
 import voice_contract  # noqa: E402
-
-load_dotenv(Path(__file__).parent.parent / ".env")
 
 # Resolved at import, AFTER load_dotenv — so PLUGINFORGE_PROVIDER in PluginForge/.env
 # reaches the plugin (which shells out to this script) with no C++ change and no
