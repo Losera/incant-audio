@@ -57,6 +57,10 @@ def _run(*cmd: str) -> str:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return ""
+    # A failing tool can still print a version ("needs libfoo 2.88.0"). That is a
+    # failure to measure, so report nothing and let compare() say "unreadable".
+    if p.returncode != 0:
+        return ""
     return (p.stdout or "") + (p.stderr or "")
 
 

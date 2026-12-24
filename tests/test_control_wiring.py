@@ -38,6 +38,7 @@ call. Done 2026-07-25; see docs/research/ and the git history for this commit.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -2014,6 +2015,27 @@ class TestToolchainDocDrift:
             f"reformatted; update AXES[...]['pattern'] in tools/check_toolchain_doc.py."
         )
 
+    def test_check_exits_nonzero_on_drift_and_zero_on_agreement(self, monkeypatch, capsys):
+        mod = self._mod()
+        good = dict(mod.declared())
+        monkeypatch.setenv(mod.SEAM, json.dumps(good))
+        assert mod.main(["--check"]) == 0
+        monkeypatch.setenv(mod.SEAM, json.dumps({**good, "cmake": "0.0.0"}))
+        assert mod.main(["--check"]) == 1
+
+    def test_a_number_missing_from_the_doc_is_not_agreement(self):
+        mod = self._mod()
+        real = dict(mod.declared())
+        rows = {r["axis"]: r["verdict"] for r in mod.compare({**real, "faust": ""}, real)}
+        assert rows["faust"] == "undeclared", rows
+
+    def test_a_failing_tool_that_prints_a_version_is_not_measured(self):
+        """`faust` failing with "needs libfoo 2.88.0" counted as a 2.88.0 install."""
+        mod = self._mod()
+        say = "import sys; print('needs libfoo 2.88.0'); sys.exit(%d)"
+        assert mod._run(sys.executable, "-c", say % 1) == ""
+        assert "2.88.0" in mod._run(sys.executable, "-c", say % 0)
+
     def test_the_real_run_never_exits_nonzero_without_check(self):
         """Report-only. Drift must not fail anyone's build by accident."""
         assert self._run(None).returncode == 0
@@ -2045,98 +2067,114 @@ class TestDigestStalenessIsMeasuredAgainstOriginMain:
     """
 
     @staticmethod
-    def _stamp(date_str: str) -> str:
-        """Rewrite STATUS.md's title stamp, returning the original text.
+    def _git(repo: Path, *args: str, day: str = "2026-06-01") -> str:
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
+               "GIT_AUTHOR_DATE": f"{day}T00:00:01", "GIT_COMMITTER_DATE": f"{day}T00:00:01"}
+        p = subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True,
+                           text=True, timeout=20)
+        assert p.returncode == 0, p.stderr
+        return p.stdout.strip()
 
-        Same backup/restore discipline as TestAssumedCounterHasTeeth above --
-        the real file, restored in a `finally`, so a crash mid-test cannot leave
-        the repo's own status record corrupted.
+    @pytest.fixture
+    def scratch(self, tmp_path):
+        """A throwaway repo whose HEAD is older than its origin/main.
+
+        HEAD has one commit on 2026-06-01. origin/main adds two on 2026-06-10, both
+        just after midnight, so "the same day" always means "earlier in that day".
+        The real STATUS.md is copied, never edited: a killed run cannot corrupt it.
         """
-        original = STATUS.read_text()
+        repo = tmp_path / "repo"
+        (repo / "tools").mkdir(parents=True)
+        for rel in ("tools/status_digest.sh", "tools/check_toolchain_doc.py",
+                    "STATUS.md", "CLAUDE.md"):
+            shutil.copy(ROOT / rel, repo / rel)
+        self._git(repo, "init", "-q", "-b", "work")
+        self._git(repo, "add", ".")
+        self._git(repo, "commit", "-qm", "base")
+        self._git(repo, "checkout", "-q", "--detach")
+        for n in (1, 2):
+            self._git(repo, "commit", "-q", "--allow-empty", "-m", f"landed {n}",
+                      day="2026-06-10")
+        self._git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self._git(repo, "checkout", "-q", "work")
+        return repo
+
+    @staticmethod
+    def _digest_in(repo: Path, stamp: str, **env) -> str:
+        """Stamp the scratch STATUS.md and run the scratch digest."""
+        status = repo / "STATUS.md"
         swapped, n = re.subn(
             r"^(#\s*PluginForge\s*—\s*Status\s*\()\d{4}-\d{2}-\d{2}(\))",
-            rf"\g<1>{date_str}\g<2>", original, count=1, flags=re.M,
+            rf"\g<1>{stamp}\g<2>", status.read_text(), count=1, flags=re.M,
         )
         assert n == 1, "STATUS.md has no dated '# PluginForge — Status (…)' title"
-        STATUS.write_text(swapped)
-        return original
+        status.write_text(swapped)
+        return subprocess.run(
+            ["bash", "tools/status_digest.sh"], cwd=repo, capture_output=True, text=True,
+            timeout=120, env={**os.environ, "PLUGINFORGE_CI_RUNS_JSON": "[]", **env},
+        ).stdout
 
-    @staticmethod
-    def _newest_origin_main_day() -> str:
-        out = subprocess.run(
-            ["git", "log", "-1", "--format=%ad", "--date=short", "origin/main"],
-            cwd=ROOT, capture_output=True, text=True, timeout=10,
-        ).stdout.strip()
-        if not out:
-            pytest.skip("no origin/main in this clone")
-        return out
-
-    @staticmethod
-    def _staleness_section(out: str) -> str:
+    def _staleness(self, repo: Path, stamp: str) -> str:
+        out = self._digest_in(repo, stamp)
         m = re.search(r"^### STATUS\.md.*?$(.*?)(?=^###\s|\Z)", out, re.S | re.M)
         assert m, f"the digest printed no '### STATUS.md' section at all:\n{out}"
         return m.group(0)
 
     # ------------------------------------------------------------------ teeth
 
-    def test_a_stamp_behind_origin_main_names_a_commit_COUNT_not_just_days(self):
-        """Half of the old defect: it reported days and never commits, so a
-        23-day/59-commit gap and a 23-day/1-commit gap read identically."""
-        original = self._stamp("2026-01-01")
-        try:
-            section = self._staleness_section(_digest("[]").stdout)
-        finally:
-            STATUS.write_text(original)
-        # CI's shallow PR checkout has no origin/main; the digest then says so and
-        # counts against HEAD instead. Both are a correct banner.
-        assert re.search(r"have landed on (origin/main|HEAD \(no origin/main found\))",
-                         section), section
-        assert re.search(r"\*\*\d+ commit\(s\) have landed", section), (
-            "The banner must name how many commits landed, not only how many "
-            "days passed. Reporting days alone is the defect this test pins:\n"
-            + section
-        )
+    def test_the_gap_is_counted_on_origin_main_not_on_the_checkout(self, scratch):
+        """The defect this class is named for. Measured on HEAD this says 1 commit."""
+        section = self._staleness(scratch, "2026-05-01")
+        assert "**3 commit(s) have landed on origin/main" in section, section
+        assert "newest is 2026-06-10" in section, section
 
-    def test_a_stamp_AHEAD_of_the_checkout_is_announced_not_silent(self):
-        """THE red case. Under the old `if head > stamped` this printed nothing,
-        which reads as 'no problem' -- in the one situation where every claim
-        below the banner was written against commits this tree lacks."""
-        original = self._stamp("2099-01-01")
-        try:
-            section = self._staleness_section(_digest("[]").stdout)
-        finally:
-            STATUS.write_text(original)
-        assert "BEHIND THE STATUS FILE" in section, (
-            "A checkout older than the status file produced no banner. This is "
-            "the exact silence the digest's own header forbids:\n" + section
-        )
+    def test_without_origin_main_the_digest_says_it_used_HEAD(self, scratch):
+        self._git(scratch, "update-ref", "-d", "refs/remotes/origin/main")
+        section = self._staleness(scratch, "2026-05-01")
+        assert "1 commit(s) have landed on HEAD (no origin/main found)" in section, section
 
-    def test_a_same_day_stamp_does_not_read_as_current(self):
-        """Same-day is not the same as current -- the rewrite may have come
-        before that day's commits."""
-        original = self._stamp(self._newest_origin_main_day())
-        try:
-            section = self._staleness_section(_digest("[]").stdout)
-        finally:
-            STATUS.write_text(original)
-        assert "same day" in section.lower() or "nothing has landed since" in section, section
+    def test_a_stamp_AHEAD_of_the_checkout_is_announced_not_silent(self, scratch):
+        """Under the old `if head > stamped` this printed nothing, which reads as
+        'no problem', when every claim below was written against missing commits."""
+        assert "BEHIND THE STATUS FILE" in self._staleness(scratch, "2099-01-01")
 
-    def test_every_stamp_state_prints_a_line(self):
-        """The generalisation: silence is the one forbidden output, whatever the
-        dates say. Three reachable states, three non-empty sections."""
-        newest = self._newest_origin_main_day()
-        for label, date_str in (("behind", "2026-01-01"),
-                                ("ahead", "2099-01-01"),
-                                ("same-day", newest)):
-            original = self._stamp(date_str)
-            try:
-                section = self._staleness_section(_digest("[]").stdout)
-            finally:
-                STATUS.write_text(original)
-            body = section.split("\n", 1)[1].strip()
-            assert body.startswith(">"), (
-                f"the {label} state printed a heading with no banner under it:\n{section}"
-            )
+    def test_commits_from_the_stamped_day_are_not_called_current(self, scratch):
+        """git reads a bare `--since=DATE` as DATE at the current clock time, so the
+        digest used to say "nothing has landed since" about that morning's commits."""
+        section = self._staleness(scratch, "2026-06-10")
+        assert "**2 commit(s) landed on origin/main on the same day" in section, section
+        assert "nothing has landed since" not in section, section
+
+    def test_no_readable_git_history_is_unknown_not_current(self, scratch):
+        shutil.rmtree(scratch / ".git")
+        assert "STALENESS UNKNOWN" in self._staleness(scratch, "2026-06-10")
+
+    def test_a_shallow_clone_says_its_count_is_a_minimum(self, scratch, tmp_path):
+        assert "shallow clone" not in self._staleness(scratch, "2026-05-01")
+        self._git(tmp_path, "clone", "-q", "--depth=1", "-b", "work",
+                  scratch.as_uri(), "shallow")
+        assert "shallow clone" in self._staleness(tmp_path / "shallow", "2026-05-01")
+
+    # The same digest's toolchain section, driven in the same scratch repo.
+
+    @pytest.mark.parametrize("body", [
+        "raise SystemExit(3)", "raise RuntimeError('boom')", "import sys; print('x', file=sys.stderr)",
+    ], ids=["exits-nonzero", "crashes", "complains-on-stderr"])
+    def test_a_broken_toolchain_checker_is_announced(self, scratch, body):
+        (scratch / "tools/check_toolchain_doc.py").write_text(body + "\n")
+        assert "### Toolchain doc — UNKNOWN" in self._digest_in(scratch, "2026-06-10")
+
+    @pytest.mark.parametrize("gone", ["tools/check_toolchain_doc.py", "CLAUDE.md"])
+    def test_a_missing_toolchain_input_is_announced(self, scratch, gone):
+        (scratch / gone).unlink()
+        assert "### Toolchain doc — UNKNOWN" in self._digest_in(scratch, "2026-06-10")
+
+    def test_toolchain_drift_reaches_the_digest(self, scratch):
+        out = self._digest_in(scratch, "2026-06-10",
+                              PLUGINFORGE_TOOLCHAIN_JSON='{"cmake": "0.0.0"}')
+        assert "### Toolchain doc\n" in out and "installed is 0.0.0" in out, out
 
     # -------------------------------------------------------------- no overreach
 
