@@ -1,6 +1,6 @@
 ---
 name: cockpit
-description: Launch the PluginForge dev-cockpit — the localhost:8765 server that mirrors the running Standalone plugin with live screenshots and param-state polling. Use when iterating on plugin UI and you need to see the real rendered interface rather than reason about the code. Trigger on "launch the cockpit", "show me the plugin UI", "start dev-cockpit", "/cockpit".
+description: Launch the PluginForge dev-cockpit — the localhost:8766 server that mirrors the running Standalone plugin with live screenshots and param-state polling. Use when iterating on plugin UI and you need to see the real rendered interface rather than reason about the code. Trigger on "launch the cockpit", "show me the plugin UI", "start dev-cockpit", "/cockpit".
 ---
 
 # /cockpit — Launch the PluginForge dev-cockpit
@@ -15,7 +15,7 @@ Standalone with live screenshots and state polling.
 ```
 
 This skill:
-1. Starts the dev-cockpit HTTP server at http://localhost:8765/
+1. Starts the dev-cockpit HTTP server at http://localhost:8766/
 2. Opens the browser to the iterate surface
 3. The cockpit reads state from `/tmp/pluginforge_state.json` (written by the
    running Standalone at ~10 Hz, IF armed -- see Requirements) and serves live

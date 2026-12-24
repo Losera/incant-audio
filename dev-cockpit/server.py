@@ -3,7 +3,7 @@
 Dev-cockpit server for PluginForge.
 
 A localhost HTTP server that mirrors the running PluginForge Standalone:
-- Serves a static HTML iterate surface at http://localhost:8765/
+- Serves a static HTML iterate surface at http://localhost:8766/
 - Exposes /api/screenshot to capture live UI via tools/screenshot_ui.sh
 - Exposes /api/state to read plugin state from /tmp/pluginforge_state.json
 
@@ -12,10 +12,11 @@ This is a development tool, not a product feature. It is not shipped with the pl
 Usage:
     python dev-cockpit/server.py [--port PORT] [--host HOST]
 
-Default: http://localhost:8765/
+Default: http://localhost:8766/
 """
 
 import argparse
+import errno
 import json
 import os
 import subprocess
@@ -52,15 +53,17 @@ class CockpitHandler(SimpleHTTPRequestHandler):
 
     def _handle_state(self):
         """Return current plugin state from the state file."""
-        if not STATE_FILE.exists():
-            self.send_error(503, "State file not found — is the plugin running?")
-            return
-
+        # send_error puts its message in the status line, which is latin-1 only:
+        # a character outside it drops the connection. Keep these ASCII.
         try:
-            state = json.loads(STATE_FILE.read_text())
-            self._send_json(state)
-        except json.JSONDecodeError as e:
+            state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            self.send_error(503, "State file not found - is the plugin running?")
+            return
+        except ValueError as e:  # malformed JSON, or not UTF-8
             self.send_error(500, f"Invalid state JSON: {e}")
+            return
+        self._send_json(state)
 
     def _handle_screenshot(self):
         """Capture a screenshot via tools/screenshot_ui.sh and return PNG.
@@ -160,8 +163,8 @@ def main():
     parser.add_argument(
         "--port",
         type=int,
-        default=8765,
-        help="Port to listen on (default: 8765)",
+        default=8766,
+        help="Port to listen on (default: 8766)",
     )
     parser.add_argument(
         "--host",
@@ -171,7 +174,13 @@ def main():
     args = parser.parse_args()
 
     server_address = (args.host, args.port)
-    httpd = HTTPServer(server_address, CockpitHandler)
+    try:
+        httpd = HTTPServer(server_address, CockpitHandler)
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE:
+            raise
+        sys.exit(f"[cockpit] Port {args.port} is already in use. "
+                 "Choose another with --port PORT.")
 
     print(f"[cockpit] Dev-cockpit server running at http://{args.host}:{args.port}/")
     print("[cockpit] Endpoints:")
