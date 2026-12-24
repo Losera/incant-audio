@@ -5,8 +5,8 @@
 
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://isocpp.org/)
 [![JUCE 7](https://img.shields.io/badge/JUCE-7.0-orange.svg)](https://juce.com/)
-[![Faust DSP](https://img.shields.io/badge/Faust-2.85.9-red.svg)](https://faust.grame.fr/)
-[![LLVM JIT](https://img.shields.io/badge/LLVM-22.1.8-green.svg)](https://llvm.org/)
+[![Faust DSP](https://img.shields.io/badge/Faust-2.88.0-red.svg)](https://faust.grame.fr/)
+[![LLVM JIT](https://img.shields.io/badge/LLVM-23.1.1-green.svg)](https://llvm.org/)
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietary-red.svg)](LICENSE)
 
 **Incant Audio** turns natural language descriptions into real-time VST3 audio effects and monophonic synthesizers. Describe the sound or signal processor you want in plain English, and Incant Audio generates, validates, JIT-compiles, and loads native machine code into a live audio plugin—complete with dynamic GUI controls—without stopping playback.
@@ -32,7 +32,7 @@
 ## ✨ Key Capabilities
 
 - 🎹 **Audio Effects & Monophonic Synths**: Describe lowpass filters, tube saturators, stereo choruses, ADSR monophonic synthesizers, or multi-stage effect chains.
-- ⚡ **Zero-Drop JIT Compilation**: Faust DSL is compiled to native machine code via `libfaust` and `LLVM` on a background thread. Dynamic DSP swapping occurs atomically with zero audio dropouts or lock contention.
+- ⚡ **Lock-Free JIT Hot-Swap**: Faust DSL is compiled to native machine code via `libfaust` and `LLVM` on a background thread, then swapped under the running audio callback with no lock, no restart, and no reload of the host project. The swap drains in-flight audio blocks rather than blocking them, so the live patch is replaced within about one audio callback; LLVM teardown happens after the new DSP is already sounding. An audible discontinuity on a second-generation swap is a known open defect (PF-073, `docs/BUGS.md`).
 - 🔄 **Self-Correcting LLM Feedback Loop**: If generated DSP fails compilation, compiler error output (`stderr`) is automatically fed back to the LLM for up to 3 repair retries.
 - 🎛️ **Pre-allocated Dynamic Parameter Pool**: A fixed 64-slot dynamic parameter pool maps parameters to physical units (Hz, dB, ms, exponential/logarithmic curves) instantly exposed to host DAWs.
 - 💬 **Live Iteration & Code Inspector**: View generated Faust source code directly inside the host UI. Check the **Refine** toggle to iterate on an existing DSP patch while preserving parameter settings.
@@ -57,7 +57,9 @@ graph LR
 ```
 
 ### Why Faust DSL over raw C++ or JSON IR?
-Generating Faust algebraic DSL instead of raw C++ or JSON intermediate representations guarantees high LLM generation reliability, mathematical conciseness, built-in real-time safety, and instant target-agnostic compilation.
+Generating Faust algebraic DSL instead of raw C++ or a JSON intermediate representation buys a small, dense grammar that an LLM writes more reliably, built-in real-time safety in the generated signal processing, and instant target-agnostic compilation. An early comparison against Cmajor also favoured Faust (ADR-001, ADR-007), but its scores are void: they were measured on a prompt that has since been replaced, with an undetected truncation bug (ADR-009 verdict).
+
+**On reliability, stated honestly.** Compile success is necessary and not sufficient: the compiler accepts patches that render silent, blow up in gain, or sit at DC. Of the patches the oracle can judge, groq compiles 91% and renders 80% safely; local ollama compiles 87% and renders 73% safely. That is a gap of **11 to 14 percentage points** (PF-079). Two root causes have been traced to specific Faust stdlib lines and fixed in the system prompt; the general gap is open, tracked, and the reason this project measures render-safety with an offline oracle rather than quoting a compile rate. See `docs/BUGS.md` and `STATUS.md` for the current numbers — and note that whether a generated plugin *sounds* like what was asked for has no instrument here and is not claimed.
 
 ---
 
