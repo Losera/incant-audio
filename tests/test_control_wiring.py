@@ -2151,6 +2151,16 @@ class TestDigestStalenessIsMeasuredAgainstOriginMain:
         shutil.rmtree(scratch / ".git")
         assert "STALENESS UNKNOWN" in self._staleness(scratch, "2026-06-10")
 
+    def test_a_failed_count_is_unknown_not_current(self, scratch, tmp_path, monkeypatch):
+        real = shutil.which("git")
+        shim = tmp_path / "bin" / "git"
+        shim.parent.mkdir()
+        shim.write_text(f'#!/bin/sh\n[ "$1" = rev-list ] && exit 1\nexec {real} "$@"\n')
+        shim.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{shim.parent}{os.pathsep}{os.environ['PATH']}")
+        section = self._staleness(scratch, "2026-06-10")
+        assert "STALENESS UNKNOWN" in section and "Current" not in section, section
+
     def test_a_shallow_clone_says_its_count_is_a_minimum(self, scratch, tmp_path):
         assert "shallow clone" not in self._staleness(scratch, "2026-05-01")
         self._git(tmp_path, "clone", "-q", "--depth=1", "-b", "work",
