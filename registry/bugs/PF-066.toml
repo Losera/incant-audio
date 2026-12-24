@@ -1,0 +1,9 @@
+title = "`EditorSessionTest` scenario 20 checks octave buttons that a non-instrument editor never lays out"
+severity = "low"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`host/Source/PluginEditor.cpp:648-654`, `host/tests/EditorSessionTest.cpp:1560-1561`"
+found = 2026-08-25
+closed = 2026-08-25
+closed_by = ["unrecorded"]
+detail = ["PF-066.md"]

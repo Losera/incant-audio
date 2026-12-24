@@ -1,0 +1,9 @@
+title = "Both published reproduction paths for the faust-rs study were broken for an outside reader"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`bench/repair_ab_repro/Dockerfile`, `bench/issue26/README.md`"
+found = 2026-09-24
+closed = 2026-09-24
+closed_by = ["unrecorded"]
+detail = ["PF-080.md"]

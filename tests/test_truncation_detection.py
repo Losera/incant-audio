@@ -212,4 +212,8 @@ class TestGenerateHandlesTruncation:
         # `kind` is additive, 2026-08-01; "a filter" routes to the effects prompt.
         assert payload == {"success": True, "faust_code": FAUST, "attempts": 1,
                            "error": None, "reason": "ok", "kind": "effect",
-                           "family": "effect", "family_source": "auto"}
+                           "family": "effect", "family_source": "auto",
+                           # Additive with ADR-049 step 3: the host names who wrote it.
+                           "provider": generate.DEFAULT_PROVIDER,
+                           "model": generate.providers.resolve_model(
+                               generate.DEFAULT_PROVIDER)}

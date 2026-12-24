@@ -1,0 +1,9 @@
+title = "Shutdown use-after-free on the detached compile thread"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`FaustEngine.cpp`"
+found = 2026-07-21
+closed = 2026-07-22
+closed_by = ["d10f59e"]
+detail = ["PF-003.md"]

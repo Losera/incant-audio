@@ -580,6 +580,25 @@ void FaustEngine::silenceVoice()
     exitAudio();
 }
 
+FaustEngine::FaustEngine()
+{
+    // libfaust keeps its compiler state in globals, so two compiles in one process
+    // corrupt each other. This turns on libfaust's own process-wide lock, which then
+    // covers factory creation, instance creation and both deletions
+    // (faust/dsp/llvm-dsp.h, startMTDSPFactories). It has to be libfaust's rather
+    // than ours: the Fx and Synth plugins are separate binaries sharing one
+    // libfaust.so. Never paired with stopMTDSPFactories, which would remove the lock
+    // from under every other instance.
+    //
+    // Here, not at the first compile: the call is an unsynchronised "create it if
+    // null", and a function-local static guards it only within one binary. Two
+    // workers in two binaries could each create a lock and then overlap. Construction
+    // normally happens on the host's main thread, one instance at a time, but nothing
+    // here enforces that.
+    static const bool libfaustLocked = startMTDSPFactories();
+    jassertquiet(libfaustLocked);
+}
+
 FaustEngine::~FaustEngine()
 {
     // Backstop only — PluginForgeProcessor's destructor calls shutdown() first,
@@ -823,18 +842,6 @@ void FaustEngine::workerLoop()
 void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb)
 {
     {
-        // libfaust keeps its compiler state in globals, so two compiles in one
-        // process corrupt each other -- and every plugin instance has its own
-        // worker, so reopening a project with two instances crashed the host.
-        // This turns on libfaust's own process-wide lock, which then covers
-        // factory creation, instance creation and both deletions
-        // (faust/dsp/llvm-dsp.h, startMTDSPFactories). It has to be libfaust's
-        // rather than ours: the Fx and Synth plugins are separate binaries
-        // sharing one libfaust.so. Never paired with stopMTDSPFactories, which
-        // would remove the lock from under every other instance.
-        static const bool libfaustLocked = startMTDSPFactories();
-        jassertquiet(libfaustLocked);
-
         // Per instance: orders this swap against prepare(). Never held on the
         // audio thread.
         std::lock_guard<std::mutex> lock(compileMutex);

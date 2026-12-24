@@ -128,8 +128,13 @@ def filter_stdlib_block(stdlib_block: str, domains: Set[str]) -> str:
 
 
 def build_dynamic_prompt(user_prompt: str, base_system_prompt_path: Optional[Path] = None,
-                         base_system_prompt: Optional[str] = None) -> str:
-    """Build a dynamic system prompt with headroom-optimized stdlib references."""
+                         base_system_prompt: Optional[str] = None,
+                         provider: Optional[str] = None) -> str:
+    """Build a dynamic system prompt with headroom-optimized stdlib references.
+
+    The stdlib reference is trimmed only when it does not fit `provider`. None
+    means groq's limit, the smallest one.
+    """
     if base_system_prompt is not None and base_system_prompt_path is not None:
         raise ValueError("pass base_system_prompt or base_system_prompt_path, not both")
     target_path = base_system_prompt_path or SYSTEM_PROMPT_PATH
@@ -166,7 +171,8 @@ def build_dynamic_prompt(user_prompt: str, base_system_prompt_path: Optional[Pat
     # says yes, promoting it means deleting the gate below, not keeping this
     # flag around as a permanent toggle.
     if (os.environ.get("PLUGINFORGE_STDLIB_FILTER_ALWAYS", "0") == "0"
-            and providers.headroom_tokens(unfiltered + user_prompt) > _MIN_UNFILTERED_HEADROOM):
+            and providers.headroom_tokens(unfiltered + user_prompt, provider=provider)
+            > _MIN_UNFILTERED_HEADROOM):
         return unfiltered
 
     domains = extract_relevant_domains(user_prompt)

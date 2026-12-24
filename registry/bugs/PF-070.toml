@@ -1,0 +1,9 @@
+title = "A Faust compiler hang crashes the whole efficacy run"
+severity = "high"
+status = "fixed"
+lane = "S4 Testing"
+where = "`bench/run_benchmark.py:230-254` (`validate_faust`, `except subprocess.TimeoutExpired` at `:247`)"
+found = 2026-08-29
+closed = 2026-08-29
+closed_by = ["73b538a"]
+detail = ["PF-070.md"]

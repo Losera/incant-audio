@@ -1,0 +1,9 @@
+title = "Generation timeout cliff — 120s frozen UI under sustained groq use; one stalled/429'd POST eats the whole retry budget"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`providers.py:143-160,508`, `generate.py:76-85`"
+found = 2026-07-24
+closed = 2026-07-25
+closed_by = ["4bea5f3"]
+detail = ["PF-019.md"]

@@ -1,0 +1,9 @@
+title = "No state persistence — saving a DAW session discards the plugin"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginProcessor.cpp:197,229`"
+found = 2026-07-19
+closed = 2026-07-23
+closed_by = ["c34bbb6"]
+detail = ["PF-002.md"]

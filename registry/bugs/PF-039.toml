@@ -1,0 +1,9 @@
+title = "The rotary fallback in `ParamGridPanel::applyPresentation` was dead code"
+severity = "low"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`host/Source/ParamGridPanel.cpp` (`applyPresentation`'s switch), `docs/ui_design_plan.md:143-160`"
+found = 2026-07-28
+closed = 2026-08-14
+closed_by = ["unrecorded"]
+detail = ["PF-039.md", "PF-037-038-039.md"]

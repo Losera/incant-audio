@@ -1,0 +1,7 @@
+title = "A refine produced a single dry/wet knob where a new prompt gave a full patch"
+severity = "medium"
+status = "open"
+lane = "S2 Prompting UX"
+where = "`llm/generate.py` refine path; `llm/prompts/system_prompt.txt`"
+found = 2026-08-28
+detail = ["PF-072.md", "PF-072-073-074-075.md"]

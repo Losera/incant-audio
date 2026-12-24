@@ -7,7 +7,7 @@ description: Verified Faust patterns for the four failure classes PF-024 records
 
 Every pair below was reproduced and re-verified against **Faust 2.85.5** on this machine
 on 2026-07-27. The failing forms are the ones PF-024 recorded from the 2026-07-24 P6
-battery (`docs/BUGS.md:288-298`) and `bench/results/results.json`. Do not paste an idiom
+battery (`registry/bugs/PF-024.md`) and `bench/results/results.json`. Do not paste an idiom
 from here into `llm/prompts/system_prompt.txt` without re-running
 `tools/check.sh audio` — a prompt edit is Tier 2 and owes a benchmark statement.
 

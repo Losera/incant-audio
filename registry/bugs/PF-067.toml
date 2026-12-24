@@ -1,0 +1,9 @@
+title = "`anthropic>=0.40.0` has no upper bound, and 1.0.0 dropped the `httpx` that `llm/providers.py` imports"
+severity = "critical"
+status = "fixed"
+lane = "S1 Backend"
+where = "`requirements.txt:1`, `llm/providers.py:56`"
+found = 2026-08-25
+closed = 2026-08-25
+closed_by = ["73f3263"]
+detail = ["PF-067.md"]

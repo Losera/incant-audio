@@ -1,0 +1,7 @@
+title = "The groq efficacy grid has one run per cell, and the reporting rule needs three"
+severity = "medium"
+status = "open"
+lane = "S1 Backend"
+where = "`bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` + its `.PROVENANCE.md`, `bench/run_efficacy_study.py`, `docs/BUGS.md` PF-031 (the closed noise-floor defect this was conflated with)"
+found = 2026-11-02
+detail = ["PF-087.md"]

@@ -1,0 +1,8 @@
+title = "Generated Faust is invalid for stereo routing, unbounded delays, ping-pong and artist-reference prompts"
+severity = "high"
+status = "in-progress"
+lane = "S1 Backend"
+where = "`llm/prompts/system_prompt.txt`"
+found = 2026-07-24
+note = "`a4f942e` prompt-side; dynamics sub-case mitigated PR #75; named-mono sub-case WP2a/b on `fix/pf024-named-mono-routing`, groq still owed"
+detail = ["PF-024.md"]

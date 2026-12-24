@@ -8,7 +8,7 @@ docs/records/efficacy-adversarial-review-2026-09-23.md, finding B1/F2)
 rate" — both are `faust -lang cpp -> /dev/null` accept/reject, the front end's
 opinion only. That is not efficacy. `faust` happily accepts a Karplus-Strong
 patch that renders +79.6 dB runaway, DC offset 2.35, peak 4541
-(docs/BUGS.md:828-832) — a real regression already on file, just never rolled
+(registry/bugs/PF-024.md) — a real regression already on file, just never rolled
 into a tier table. This module reuses the render oracle
 (bench/render_oracle.py) — the repo's one instrument that measures whether
 compiled output is actually safe audio — over an efficacy archive, broken out

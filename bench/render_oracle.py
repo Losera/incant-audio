@@ -183,6 +183,11 @@ class RenderError(RuntimeError):
     """faust2sndfile failed to build, or the built binary failed to render."""
 
 
+class PatchCrashed(RenderError):
+    """A signal killed the patch while it rendered, for example an integer division by
+    zero. In the plugin the same code runs inside the host's process."""
+
+
 class UnsupportedPatch(RenderError):
     """The patch is outside this harness's coverage, and that is not the patch's fault.
 
@@ -270,6 +275,8 @@ class Tail:
     """
     evaluated: bool = False
     note: str = ""
+    # The noise render can be clean while silence, which a burst has, divides 0 by 0.
+    has_nan_inf: bool = False
     tail_ms: float = 0.0
     tail_truncated: bool = False      # still above the floor at the end of the window
     tail_ratio_db: float = -np.inf    # post-drive energy vs drive-window energy
@@ -399,6 +406,9 @@ def render_many(dsp_source: str, signals: list[np.ndarray],
             run = subprocess.run([str(binary), in_wav, out_wav], cwd=d,
                                  capture_output=True, text=True,
                                  encoding="utf-8", errors="replace", timeout=timeout)
+            if run.returncode < 0:
+                raise PatchCrashed(f"the patch crashed with signal {-run.returncode} "
+                                   "while rendering")
             out = d / out_wav
             if not out.exists():
                 raise RenderError(
@@ -484,6 +494,10 @@ def tail(x: np.ndarray, y: np.ndarray, sr: int = SR,
     silence in it.
     """
     t = Tail(frame_ms=frame_ms)
+    if not np.isfinite(y).all():
+        t.has_nan_inf = True
+        t.note = "output contains NaN or Inf"
+        return t
     frame = max(1, int(sr * frame_ms / 1000.0))
 
     # Where does the drive stop? -60 dB relative to the input's own peak.
@@ -539,6 +553,11 @@ def apply_tail_gate(m: Measurement, t: Tail) -> Measurement:
     Only `never_decays` is a gate. "Has a tail" is not, and must not become one —
     a gain plugin correctly has none. Mutates and returns `m`.
     """
+    if t.has_nan_inf and not m.has_nan_inf:
+        m.ok = False
+        m.has_nan_inf = True
+        m.reasons.append("output contains NaN or Inf after the input stops")
+        m.codes.append("nan_inf")
     if not t.evaluated:
         return m
     m.tail_gate_evaluated = True
@@ -603,6 +622,19 @@ def cents(f_hz: float, ref_hz: float) -> float:
     return float(1200.0 * np.log2(f_hz / ref_hz))
 
 
+def autocorrelate(x: np.ndarray) -> np.ndarray:
+    """Autocorrelation at lags 0..n-1, by FFT.
+
+    Same numbers as np.correlate(x, x, "full")[n-1:] to rounding, in O(n log n)
+    rather than O(n^2). The direct form also calls threaded BLAS once per lag, and
+    on a busy machine those threads spin: one second of audio took over a minute.
+    Zero-padding to at least 2n-1 keeps the circular wrap out of the result.
+    """
+    size = 1 << (2 * x.size - 1).bit_length()
+    spectrum = np.fft.rfft(x, size)
+    return np.fft.irfft(spectrum.real ** 2 + spectrum.imag ** 2, size)[:x.size]
+
+
 def fundamental_hz(y: np.ndarray, sr: int = SR,
                    f_min: float = PITCH_F_MIN, f_max: float = PITCH_F_MAX,
                    peak_ratio: float = 0.9) -> tuple[float, float]:
@@ -623,7 +655,7 @@ def fundamental_hz(y: np.ndarray, sr: int = SR,
     if x.size < 2 or not np.any(x):
         return 0.0, 0.0
 
-    ac = np.correlate(x, x, mode="full")[x.size - 1:]
+    ac = autocorrelate(x)
     if ac[0] <= 0:
         return 0.0, 0.0
     ac = ac / ac[0]

@@ -62,6 +62,12 @@ level_fast() {
   # green suite with dead hooks is what this project already shipped once.
   run "pytest (unit, no network, no faust)" \
       python -m pytest tests/ -m "not integration" -q
+  if have cargo; then
+    run "project records are valid and docs/BUGS.md matches them" \
+        cargo run --quiet --locked --manifest-path tools/forge/Cargo.toml -- check
+  else
+    skip "project records" "cargo not on PATH; CI still checks them"
+  fi
 }
 
 level_full() {

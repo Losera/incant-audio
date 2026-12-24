@@ -1,0 +1,8 @@
+title = "Auto routed \"a generative synth\" to a family that takes no MIDI notes"
+severity = "medium"
+status = "fixed"
+lane = "S2 Prompting UX"
+where = "`generation_profiles.py` `resolve`; `GenerationProfiles.generated.h` `resolveAuto`"
+found = 2026-08-13
+closed_by = ["addfd57"]
+detail = ["PF-058.md"]

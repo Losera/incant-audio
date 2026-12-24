@@ -1,0 +1,7 @@
+title = "A chord played on the monophonic engine sounded like up to five voices"
+severity = "low"
+status = "open"
+lane = "S3 Plugin UX"
+where = "`host/Source/FaustEngine.cpp:547-562`"
+found = 2026-08-28
+detail = ["PF-075.md", "PF-072-073-074-075.md"]

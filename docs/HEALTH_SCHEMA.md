@@ -5,7 +5,7 @@ and the GREEN/AMBER/RED rule. It is deliberately the only hand-written document 
 this system. Everything it scores is computed by `tools/health_report.py` from
 existing artifacts (test output, `docs/BUGS.md`, `docs/decisions.md`, STATUS.md) —
 not retyped here, not re-asserted here. A rubric cannot drift from the state it
-describes; a second scoreboard can, and `docs/BUGS.md`'s own preamble already
+describes; a second scoreboard can, and `docs/BUGS.md`'s old preamble already
 records this project's two worst instances of exactly that drift.
 
 **What this file is not:** a dashboard, a current-status report, or a replacement
@@ -151,12 +151,10 @@ counter agree, because the drift *is* the finding.
    re-runs the counter's exact regex and separately counts bolded prose in the same
    section; a mismatch is reported, not patched.
 2. **`docs/BUGS.md` and `STATUS.md` have drifted on a row's status before** (PF-011,
-   resolved 2026-09-24 after 16 days of disagreement). `docs/BUGS.md`'s own preamble
-   instructs a reader to "believe neither, read the code at HEAD" when they
-   disagree. `lane_product()` reports `docs/BUGS.md`'s registry as the durable
-   source — consistent with that file's own stated authority — and does not attempt
-   a second cross-file reconciliation pass; `tests/test_bugs_registry_integrity.py`
-   already owns BUGS.md's internal (registry-vs-detail-section) consistency.
+   resolved 2026-09-24 after 16 days of disagreement). `lane_product()` reports
+   `docs/BUGS.md`, which is generated from `registry/bugs/`, and does not attempt a
+   second cross-file reconciliation pass. `tools/forge` checks the records, and
+   `tests/test_bugs_registry_integrity.py` checks them against the detail files.
 
 ## Reuse, don't reimplement
 

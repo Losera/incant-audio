@@ -101,7 +101,8 @@ def build_graph() -> dict:
     #     README family, everything under .claude/ — skills and agents are
     #     entrypoints the harness dispatches by name);
     #   - point-in-time / append-only trees (docs/sessions, docs/research,
-    #     docs/records, the ADR log) — COLLABORATION.md §8.
+    #     docs/records, the ADR log) — COLLABORATION.md §8;
+    #   - bug stories, which their TOML record names (`forge check` looks for strays).
     ANCHORS = {"CLAUDE.md", "COLLABORATION.md", "STATUS.md", "README.md",
                "OPEN_QUESTIONS.md", "PLUGIN_HEALTH_PLAN.md", "INTERFACE.md"}
 
@@ -111,7 +112,7 @@ def build_graph() -> dict:
             or d.startswith(".claude/")
             or Path(d).name == "README.md"
             or d.startswith(("docs/sessions/", "docs/research/", "docs/records/",
-                             "docs/architectural_decisions/"))
+                             "docs/architectural_decisions/", "registry/"))
             or d == decisions
         )
 

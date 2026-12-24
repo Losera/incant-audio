@@ -1,0 +1,9 @@
+title = "Cross-generation state contamination — no fresh/iterate mode; old APVTS values leak into new patches by slot index; headless never seeds defaults"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginProcessor.h:58-73`, `PluginProcessor.cpp:166-170`"
+found = 2026-07-24
+closed = 2026-07-25
+closed_by = ["4a84c1c"]
+detail = ["PF-020.md"]

@@ -1,0 +1,8 @@
+title = "A patch with `Freq` instead of `freq` passed validation but had a dead keyboard"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`generate.py` `_validate_profile_metadata`; `voice_contract.py`"
+found = 2026-08-13
+closed_by = ["2b8d4e3"]
+detail = ["PF-059.md"]

@@ -1,0 +1,9 @@
+title = "Reopening the plugin window in a VST3 host loses the generated grid and face"
+severity = "high"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`PluginEditor.cpp` (`rebuildGridAndFace`, constructor), `PluginEditor.h`, `PluginProcessor.h:333-342,480+`, `PluginProcessor.cpp` (compile-success critical section)"
+found = 2026-10-09
+closed = 2026-10-09
+closed_by = ["unrecorded"]
+detail = ["PF-082.md"]

@@ -1,0 +1,9 @@
+title = "~~The judge's 0/1/2 rubric collapses to binary in practice — score `1` used **once in 44** gradings, so \"partially implements\" is not a category the instrument actually returns~~"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`bench/score_efficacy.py:458-490`"
+found = 2026-07-30
+closed = 2026-08-16
+closed_by = ["unrecorded"]
+detail = ["PF-041-042-043.md"]
