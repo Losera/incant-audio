@@ -5155,11 +5155,66 @@ process = _ * hgroup("All", tone + space) * 0.001, _ * hgroup("All", tone + spac
         pump(20);
         checkLook(grid, name);
     }
+    // A picture is always drawn afresh, so it can't tell whether the window would be.
+    struct Repaints : juce::CachedComponentImage
+    {
+        explicit Repaints(int& n) : count(n) {}
+        void paint(juce::Graphics&) override {}
+        bool invalidateAll() override { ++count; return true; }
+        bool invalidate(const juce::Rectangle<int>&) override { return true; }   // a control in it
+        void releaseResources() override {}
+        int& count;
+    };
+    int repaints = 0;
+    grid.setCachedComponentImage(new Repaints(repaints));
+    repaints = 0;   // installing it repaints once
+    grid.setFaceAccent(true, juce::Colours::blue);
+    check(repaints > 0, "a new face is drawn at once, background and titles too");
+    grid.setCachedComponentImage(nullptr);
+
     s.editor.applyGeneratedFace({});
+
+    // The Paths window. It used to open outside the plugin, in JUCE's own look.
+    s.editor.setOptionsOpenForTest(true);
+    juce::TextButton* paths = nullptr;
+    forEachVisible(s.editor, [&](juce::Component& c) {
+        if (auto* b = dynamic_cast<juce::TextButton*>(&c); b != nullptr && b->getButtonText().startsWith("Paths")) paths = b;
+    });
+    check(paths != nullptr, "a Paths button");
+    if (paths != nullptr)
+    {
+        paths->onClick();
+        juce::CallOutBox* box = nullptr;
+        for (auto* child : s.editor.getChildren())
+            if (auto* b = dynamic_cast<juce::CallOutBox*>(child)) box = b;
+        check(box != nullptr && s.editor.getLocalBounds().contains(box->getBounds()), "it opens a window inside the plugin's");
+        if (box != nullptr)
+        {
+            int boxes = 0;
+            forEachVisible(*box, [&](juce::Component& c) {
+                auto* e = dynamic_cast<juce::TextEditor*>(&c);
+                if (e == nullptr) return;
+                ++boxes;
+                check(e->getFont().getTypefaceName() == s.editor.promptBoxForTest().getFont().getTypefaceName(), "its text boxes use the plugin's font");
+            });
+            check(boxes == 2 && &box->getLookAndFeel() == &s.editor.promptBoxForTest().getLookAndFeel(), "and the plugin's look");
+            snapshot(s.editor, "67c_paths");
+            box->dismiss();
+        }
+        pump(50);
+        auto closing = std::make_unique<Session>();
+        closing->editor.setOptionsOpenForTest(true);
+        forEachVisible(closing->editor, [&](juce::Component& c) {
+            if (auto* b = dynamic_cast<juce::TextButton*>(&c); b != nullptr && b->getButtonText().startsWith("Paths")) paths = b;
+        });
+        paths->onClick();
+        closing.reset();
+        pump(300);
+        check(true, "closing the plugin with it open is safe");
+    }
 
     // The prompt with a word selected, the options, a plan, and an error over the knobs.
     s.editor.setSize(900, 900);
-    s.editor.setOptionsOpenForTest(true);
     s.editor.requestRecommendationForTest("a warm filter");
     check(pumpUntil([&] { return s.editor.recommendationModuleCountForTest() > 0; }), "a plan");
     s.processor.loadFaustCode("import(\"stdfaust.lib\");\ngain = 0.5;\nprocess = this is not faust;\n", "look");

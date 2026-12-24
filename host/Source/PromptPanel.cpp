@@ -536,7 +536,7 @@ void PromptPanel::openPathsCallout()
                                            Theme::textSecondary);
             resolvedLine.setColour(juce::Label::textColourId, Theme::textSecondary);
             resolvedLine.setJustificationType(juce::Justification::topLeft);
-            setSize(460, 176);
+            setSize(460, 190);
         }
 
         void parentHierarchyChanged() override
