@@ -42,6 +42,17 @@ class TestWhoMaySeeThePrompt:
         monkeypatch.setenv("PLUGINFORGE_SECOND_PROVIDER", "gemini")
         assert alternate.second_model("groq")[0] == "gemini"
 
+    def test_the_plugins_own_setting_is_an_opt_in_too(self, monkeypatch):
+        assert alternate.second_model("groq", "gemini")[0] == "gemini"
+        monkeypatch.setenv("PLUGINFORGE_SECOND_PROVIDER", "ollama")
+        assert alternate.second_model("groq", "gemini")[0] == "ollama"
+
+    def test_the_plugins_setting_reaches_the_choice(self):
+        response = generate.process_json_request(
+            {"action": "alternate", "prompt": "x", "provider": "groq", "faust_code": GAIN,
+             "second_provider": "off"})
+        assert "turned off" in response["error"]
+
     @pytest.mark.parametrize("value", ["off", "groq"])
     def test_off_or_the_same_provider_means_no_second_patch(self, monkeypatch, value):
         monkeypatch.setenv("PLUGINFORGE_SECOND_PROVIDER", value)

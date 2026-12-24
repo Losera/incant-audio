@@ -35,15 +35,16 @@ class NoSecondModel(ValueError):
     """There is no second model this prompt may be sent to."""
 
 
-def second_model(first: str) -> tuple[str, str]:
+def second_model(first: str, configured: str = "") -> tuple[str, str]:
     """(provider, model) for the second patch.
 
     Privacy rule (ADR-049 decision 2): a local model is always allowed, and a cloud
-    vendor only when the user names one in PLUGINFORGE_SECOND_PROVIDER.
+    vendor only when the user names one, in PLUGINFORGE_SECOND_PROVIDER or in the
+    plugin's config file (`configured`). The environment wins.
     """
-    chosen = os.environ.get("PLUGINFORGE_SECOND_PROVIDER", "").strip()
+    chosen = os.environ.get("PLUGINFORGE_SECOND_PROVIDER", "").strip() or configured.strip()
     if chosen.lower() in {"off", "none", "0"}:
-        raise NoSecondModel("PLUGINFORGE_SECOND_PROVIDER turns the second model off")
+        raise NoSecondModel("the second model is turned off")
     if not chosen:
         chosen = next((name for name, spec in providers.PROVIDERS.items()
                        if spec.prompt_use == "local" and name != first), "")
@@ -127,7 +128,8 @@ def generate_alternate(request: dict[str, Any],
         raise ValueError("alternate needs 'provider', the one that wrote the first patch")
     deadline = time.monotonic() + TOTAL_S
     # Not resolve_model's default: PLUGINFORGE_MODEL names a model for the FIRST provider.
-    provider, model = second_model(providers.resolve_provider(request["provider"]))
+    provider, model = second_model(providers.resolve_provider(request["provider"]),
+                                   str(request.get("second_provider") or ""))
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         first_check = pool.submit(check_render, first_code)

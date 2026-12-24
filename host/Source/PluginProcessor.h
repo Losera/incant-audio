@@ -5,7 +5,9 @@
 #include "OutputGuard.h"
 #include "NoteRing.h"
 #include "UiIr.h"
+#include "LoudnessMatch.h"
 #include <atomic>
+#include <map>
 #include <mutex>
 
 // Is this build the instrument target?
@@ -157,10 +159,17 @@ public:
     // the previous patch's knob positions by slot index is the PF-020 defect.
     // State restore must pass Iterate — it has just written the saved values and
     // resetting them would discard exactly what it restored.
+    //
+    // `values` applies to Fresh only: after the reset to defaults, each parameter named
+    // in it takes the value given. The A/B strip uses it to bring a version back with
+    // the knobs where the user left them.
+    using SlotValues = std::map<std::string, float>;   // ParamIdentity id -> 0..1
     void loadFaustCode(const juce::String& faustCode, const juce::String& prompt = {},
                        LoadMode mode = LoadMode::Fresh,
                        const juce::String& family = {},
-                       const juce::String& familySource = {});
+                       const juce::String& familySource = {},
+                       const SlotValues& values = {});
+    SlotValues currentSlotValues() const;
 
     // Set by the editor to surface a Faust compile failure (as opposed to an
     // LLM-generation failure, which the editor already handles from its own
@@ -199,6 +208,13 @@ public:
     // no allocation); read by the editor's 30Hz repaint timer. Relaxed is enough —
     // a meter tolerates seeing a stale block, there is no ordering dependency.
     std::atomic<float> outputLevel { 0.0f };
+
+    // For comparing two versions of a patch at equal loudness (LoudnessMatch.h). The
+    // reading starts again with every compile. The gain is applied after the output
+    // guard and glides, and it is 1 whenever nothing is being compared.
+    Loudness loudness() const { return loudnessMeter.read(); }
+    void setMatchGain(float gain) { matchGain.store(juce::jlimit(0.0f, 1.0f, gain), std::memory_order_relaxed); }
+    float matchGainForTest() const { return matchGain.load(std::memory_order_relaxed); }
 
     // ── On-screen / computer keyboard notes ─────────────────────────────────
     // Called from the MESSAGE THREAD only — the editor's MidiKeyboardState
@@ -299,9 +315,9 @@ public:
     // empty stub. The name is now honest about who reads it.
     juce::String currentSource() const;
 
-    // Test-only accessor for the retained prompt, so the state round-trip test
-    // can assert what setState restored without reaching into private members.
-    juce::String currentPromptForTest() const;
+    // The prompt retained with the source, which reloading a version passes on.
+    juce::String livePrompt() const;
+    juce::String currentPromptForTest() const { return livePrompt(); }
     juce::String currentFamily() const;
     juce::String currentFamilySource() const;
 
@@ -425,6 +441,10 @@ private:
     FaustEngine faustEngine;
     ParamPool   paramPool;
     OutputGuard outputGuard;
+
+    LoudnessMeter      loudnessMeter;
+    std::atomic<float> matchGain { 1.0f };
+    float              gainNow = 1.0f;        // audio thread only
 
     // Notes from the on-screen / computer keyboard, message thread -> audio
     // thread. Written by pushKeyboardNote(), drained inline in processBlock.
