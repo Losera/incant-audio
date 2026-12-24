@@ -196,9 +196,10 @@ class TestRenderCheck:
         """The host kills only generate.py, when the user moves on or closes the window."""
         pytest.importorskip("scipy")
         began, survived = tmp_path / "began", tmp_path / "survived"
-        slow = tmp_path / "faust2sndfile"
-        slow.write_text(f"#!/bin/sh\ntouch {began}\nsleep 2\ntouch {survived}\n")
-        slow.chmod(0o755)
+        for name in ("faust", "faust2sndfile"):   # the check runs one, then the other
+            slow = tmp_path / name
+            slow.write_text(f"#!/bin/sh\ntouch {began}\nsleep 2\ntouch {survived}\n")
+            slow.chmod(0o755)
         parent = subprocess.Popen(
             [sys.executable, "-c", f"import alternate; alternate.check_render({GAIN!r})"],
             cwd=ROOT / "llm", env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
