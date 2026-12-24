@@ -70,16 +70,24 @@ def load_adrs(root: Path) -> dict[str, dict]:
             if re.fullmatch(r"ADR-\d{3,}", p.stem)}
 
 
+def _load(root: Path, folder: str, name: str, kind: str, others: str = "") -> dict[str, dict]:
+    """Every record by its file name without the ending. Anything else in the folder is kept
+    under its whole name, with an `error`: a mistyped name must not hide a record."""
+    where = root / folder
+    return {p.stem if re.fullmatch(name, p.name) else p.name:
+            _read(p, kind) if re.fullmatch(name, p.name) else {"error": "not a record's file name"}
+            for p in (sorted(where.iterdir()) if where.is_dir() else [])
+            if not (others and re.fullmatch(others, p.name))}
+
+
 def load_bugs(root: Path) -> dict[str, dict]:
-    """Every bug by ID. A file with any other name is kept under that name, with an `error`."""
-    return {p.stem: _read(p, "bug") if re.fullmatch(r"PF-\d{3,}", p.stem)
-            else {"error": "not a bug's file name"}
-            for p in sorted((root / BUG_DIR).glob("*.toml"))}
+    """Every bug by ID. The .md files hold the long stories."""
+    return _load(root, BUG_DIR, r"PF-\d{3,}\.toml", "bug", others=r"PF-[\d-]+\.md")
 
 
 def load_claims(root: Path) -> dict[str, dict]:
     """Every claim by file name: the broken ones first, in rank order."""
-    claims = {p.stem: _read(p, "claim") for p in (root / CLAIM_DIR).glob("*.md")}
+    claims = _load(root, CLAIM_DIR, r"[a-z0-9-]+\.md", "claim")
 
     def rank(named: tuple[str, dict]) -> tuple[int, str]:
         place = named[1].get("rank")
@@ -101,8 +109,9 @@ def load_next(root: Path) -> dict:
 def unreadable(root: Path) -> list[str]:
     """Every bug, claim and list of next steps that a reader can't count, one line each."""
     bugs, claims, steps = load_bugs(root), load_claims(root), load_next(root)
-    found = [f"{BUG_DIR}/{name}.toml: {b['error']}" for name, b in bugs.items() if "error" in b]
-    found += [f"{CLAIM_DIR}/{name}.md: {c['error']}" for name, c in claims.items() if "error" in c]
+    found = [f"{folder}/{name if '.' in name else name + ending}: {record['error']}"
+             for folder, ending, records in ((BUG_DIR, ".toml", bugs), (CLAIM_DIR, ".md", claims))
+             for name, record in records.items() if "error" in record]
     found += [f"{folder}/: empty" for folder, records in ((BUG_DIR, bugs), (CLAIM_DIR, claims))
               if not records]
     if "error" in steps:

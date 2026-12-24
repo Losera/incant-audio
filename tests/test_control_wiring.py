@@ -2184,15 +2184,18 @@ class TestDigestStalenessIsMeasuredAgainstOriginMain:
         assert "DIGEST INCOMPLETE" in out.stdout and f"- {rel}: " in out.stdout, out.stdout
         assert "### Waiting on you" in out.stdout, "the rest is still shown"
 
-    @pytest.mark.parametrize("change", ["renamed", "no bugs", "no claims"])
-    def test_a_record_it_cannot_find_is_named_and_fails(self, scratch, change):
-        bugs = scratch / "registry/bugs"
-        if change == "renamed":
-            (bugs / "PF-086.toml").rename(bugs / "PF-86.toml")
-        else:
-            shutil.rmtree(scratch / "registry" / change[3:])
+    @pytest.mark.parametrize("old, new, named", [
+        (BUG, "registry/bugs/PF-86.toml", "registry/bugs/PF-86.toml: "),
+        (BUG, "registry/bugs/PF-086.TOML", "registry/bugs/PF-086.TOML: "),
+        (BUG, "registry/bugs/old/PF-086.toml", "registry/bugs/old"),
+        (CLAIM, CLAIM + "arkdown", CLAIM + "arkdown: "),
+        ("registry/bugs", "registry/gone", "registry/bugs/: empty"),
+        ("registry/claims", "registry/gone", "registry/claims/: empty"),
+    ])
+    def test_a_record_it_cannot_find_is_named_and_fails(self, scratch, old, new, named):
+        (scratch / new).parent.mkdir(exist_ok=True)
+        (scratch / old).rename(scratch / new)
         out = self._run(scratch)
-        named = {"renamed": "registry/bugs/PF-86.toml: "}.get(change, f"registry/{change[3:]}/: empty")
         assert out.returncode == 1 and f"- {named}" in out.stdout, out.stdout
 
     def test_what_is_open_reaches_the_digest(self, scratch):
