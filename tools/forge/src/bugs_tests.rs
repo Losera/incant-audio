@@ -21,7 +21,8 @@ impl Repo {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(DIR)).unwrap();
         std::fs::create_dir_all(root.join("tests")).unwrap();
-        std::fs::write(root.join("tests/test_a.py"), "").unwrap();
+        std::fs::write(root.join("tests/test_a.py"), "def test_it(): ...").unwrap();
+        std::fs::write(root.join("notes.md"), "not a test").unwrap();
         let repo = Repo(root);
         repo.write("PF-001.toml", GOOD);
         repo
@@ -116,7 +117,74 @@ fn each_kind_of_bad_record_is_named() {
         (
             "closed_by = [\"efbb5a5\"]",
             "closed_by = [\"test:../tests/test_a.py\"]",
-            "does not exist",
+            "outside a tests/ folder",
+        ),
+        (
+            "closed_by = [\"efbb5a5\"]",
+            "closed_by = [\"test:notes.md\"]",
+            "outside a tests/ folder",
+        ),
+        (
+            "closed_by = [\"efbb5a5\"]",
+            "closed_by = [\"test:tests/test_a.py::test_gone\"]",
+            "does not have",
+        ),
+        (
+            "closed_by = [\"efbb5a5\"]",
+            "closed_by = [\"test:tests/test_a.py::\"]",
+            "does not have",
+        ),
+        (
+            "closed_by = [\"efbb5a5\"]",
+            "closed_by = [\"test:tests/test_a.py|x\"]",
+            "closed_by can't contain |",
+        ),
+        (
+            "closed_by = [\"efbb5a5\"]",
+            "closed_by = [\"efbb5a\"]",
+            "must be a commit or test",
+        ),
+        (
+            "closed_by = [\"efbb5a5\"]",
+            "closed_by = [\"efbb5ag\"]",
+            "must be a commit or test",
+        ),
+        (
+            "title = \"Knobs jump\"",
+            "title = \"two\\nlines\"",
+            "title can't contain |",
+        ),
+        ("`ParamPool.cpp:75`", "a | b", "where can't contain |"),
+        ("`ParamPool.cpp:75`", " ", "where is empty"),
+        (
+            "status = \"fixed\"",
+            "status = \"fixed\"\nnote = \"a | b\"",
+            "note can't contain |",
+        ),
+        (
+            "closed = 2026-07-22",
+            "closed = 2026-07-22T10:00:00Z",
+            "closed must be a date",
+        ),
+        (
+            "status = \"fixed\"\nlane = \"S1 Backend\"\nwhere = \"`ParamPool.cpp:75`\"\nfound = 2026-07-21\nclosed = 2026-07-22",
+            "status = \"open\"\nlane = \"S1 Backend\"\nwhere = \"x\"\nfound = 2026-07-21",
+            "is not closed",
+        ),
+        (
+            "status = \"fixed\"\nlane = \"S1 Backend\"\nwhere = \"`ParamPool.cpp:75`\"\nfound = 2026-07-21\nclosed = 2026-07-22\nclosed_by = [\"efbb5a5\"]",
+            "status = \"open\"\nlane = \"S1 Backend\"\nwhere = \"x\"\nfound = 2026-07-21\nclosed = 2026-07-22",
+            "is not closed",
+        ),
+        (
+            "closed_by = [\"efbb5a5\"]",
+            "closed_by = [\"efbb5a5\"]\ndetail = [\"notes.txt\"]",
+            "detail file does not exist",
+        ),
+        (
+            "closed_by = [\"efbb5a5\"]",
+            "closed_by = [\"efbb5a5\"]\ndetail = [\"../../notes.md\"]",
+            "detail file does not exist",
         ),
         (
             "closed_by = [\"efbb5a5\"]",
@@ -167,10 +235,14 @@ fn wontfix_needs_a_reason() {
 fn files_that_are_not_records_are_named() {
     let repo = Repo::new("names");
     repo.write("PF-1.toml", GOOD);
+    repo.write("PF-000.toml", GOOD);
+    repo.write("PF-4294967295.toml", GOOD);
     repo.write("notes.txt", "");
     repo.write("PF-001.md", "a story nobody links to");
     let all = repo.problems().join("\n");
     assert!(all.contains("PF-1.toml: expected"), "{all}");
+    assert!(all.contains("PF-000.toml: expected"), "{all}");
+    assert!(all.contains("PF-4294967295.toml: expected"), "{all}");
     assert!(all.contains("notes.txt: expected"), "{all}");
     assert!(all.contains("PF-001.md: no bug lists it"), "{all}");
 }
@@ -180,6 +252,44 @@ fn a_deleted_record_is_noticed() {
     let repo = Repo::new("gap");
     repo.write("PF-003.toml", GOOD);
     assert!(repo.problems()[0].contains("PF-002.toml: missing"));
+}
+
+#[test]
+fn the_skipped_number_stays_unused() {
+    let repo = Repo::new("skipped");
+    for n in (2..=89).filter(|n| *n != 88) {
+        repo.write(&format!("PF-{n:03}.toml"), GOOD);
+    }
+    assert_eq!(repo.problems(), Vec::<String>::new());
+    repo.write("PF-088.toml", GOOD);
+    assert!(repo.problems()[0].contains("stays unused"));
+}
+
+#[test]
+fn an_old_bug_may_say_unrecorded() {
+    let repo = Repo::new("unrecorded");
+    for n in 2..=7 {
+        repo.write(&format!("PF-{n:03}.toml"), GOOD);
+    }
+    repo.write("PF-007.toml", &GOOD.replace("efbb5a5", "unrecorded"));
+    assert_eq!(repo.problems(), Vec::<String>::new());
+}
+
+#[test]
+fn a_detail_file_must_be_a_real_file_with_text() {
+    let repo = Repo::new("detail");
+    repo.write("PF-001.toml", &format!("{GOOD}detail = [\"PF-001.md\"]\n"));
+    repo.write("PF-001.md", "the story");
+    assert_eq!(repo.problems(), Vec::<String>::new());
+    repo.write("PF-001.md", "");
+    assert!(repo.problems()[0].contains("is empty"));
+    #[cfg(unix)]
+    {
+        let link = repo.0.join(DIR).join("PF-001.md");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(repo.0.join("notes.md"), &link).unwrap();
+        assert!(repo.problems()[0].contains("does not exist"));
+    }
 }
 
 #[test]

@@ -4,5 +4,6 @@ status = "fixed"
 lane = "S4 Testing"
 where = "`bench/results/results_20260730_*`"
 found = 2026-07-23
+closed = 2026-07-30
 closed_by = ["unrecorded"]
 detail = ["PF-012.md"]

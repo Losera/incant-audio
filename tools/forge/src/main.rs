@@ -38,15 +38,31 @@ fn main() -> ExitCode {
         eprintln!("forge: no registry/ folder here or in any parent folder");
         return ExitCode::from(2);
     };
-    let loaded = bugs::load(&root);
+    let (count, problems) = run(&root, &cli.command);
+    for problem in &problems {
+        eprintln!("{problem}");
+    }
+    if !problems.is_empty() {
+        eprintln!("forge: {} problem(s)", problems.len());
+        return ExitCode::FAILURE;
+    }
+    println!("forge: {count} bugs, no problems");
+    ExitCode::SUCCESS
+}
+
+/// The number of bugs, and everything wrong with them. Anything wrong fails the command.
+fn run(root: &Path, command: &Command) -> (usize, Vec<String>) {
+    let loaded = bugs::load(root);
     let mut problems = loaded.problems;
-    problems.extend(bugs::check(&root, &loaded.bugs));
+    problems.extend(bugs::check(root, &loaded.bugs));
 
     let page = root.join(bugs::PAGE);
+    let current = std::fs::read_to_string(&page).unwrap_or_default();
+    problems.extend(bugs::check_none_lost(&current, &loaded.bugs));
     let rendered = bugs::render(&loaded.bugs);
-    match cli.command {
+    match command {
         Command::Check => {
-            if std::fs::read_to_string(&page).ok().as_deref() != Some(rendered.as_str()) {
+            if current != rendered {
                 problems.push(format!(
                     "{}: out of date or edited by hand. Edit registry/bugs/ and run `forge render`",
                     bugs::PAGE
@@ -61,14 +77,9 @@ fn main() -> ExitCode {
         }
         Command::Render => {}
     }
-
-    for problem in &problems {
-        eprintln!("{problem}");
-    }
-    if !problems.is_empty() {
-        eprintln!("forge: {} problem(s)", problems.len());
-        return ExitCode::FAILURE;
-    }
-    println!("forge: {} bugs, no problems", loaded.bugs.len());
-    ExitCode::SUCCESS
+    (loaded.bugs.len(), problems)
 }
+
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod tests;

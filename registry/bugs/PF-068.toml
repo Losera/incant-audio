@@ -4,5 +4,6 @@ status = "fixed"
 lane = "S2 Prompting UX"
 where = "`PromptPanel.cpp` `updateAutoFamilyLabel`; `/home/losera/JUCE/modules/juce_gui_basics/widgets/juce_ComboBox.cpp:250-256,133-139`"
 found = 2026-08-25
+closed = 2026-08-25
 closed_by = ["unrecorded"]
 detail = ["PF-068.md"]

@@ -4,5 +4,6 @@ status = "fixed"
 lane = "S4 Testing"
 where = "`tools/status_digest.sh`"
 found = 2026-07-28
+closed = 2026-07-28
 closed_by = ["unrecorded"]
 detail = ["PF-026.md"]

@@ -16,7 +16,7 @@ const UNUSED_IDS: &[u32] = &[88];
 /// Closed before the registry asked for a commit or test. Do not add to this list.
 const UNRECORDED: &[u32] = &[
     7, 8, 9, 10, 11, 12, 14, 16, 17, 25, 26, 28, 31, 34, 36, 37, 38, 39, 40, 41, 42, 43, 44, 47,
-    48, 51, 60, 62, 65, 66, 67, 68, 69, 70, 71, 76, 77, 78, 80, 82,
+    48, 51, 60, 62, 65, 66, 68, 71, 76, 77, 78, 80, 82,
 ];
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,10 +88,11 @@ fn id(n: u32) -> String {
     format!("PF-{n:03}")
 }
 
-/// "PF-081" -> 81. Rejects "PF-81" and "PF-0081", which would be a second name for one bug.
+/// "PF-081" -> 81. Rejects "PF-81" and "PF-0081", which would be a second name for one bug,
+/// and a number so large that it can only be a typo.
 fn parse_id(name: &str) -> Option<u32> {
     let n = name.strip_prefix("PF-")?.parse().ok()?;
-    (id(n) == name).then_some(n)
+    (id(n) == name && (1..=9999).contains(&n)).then_some(n)
 }
 
 pub fn load(root: &Path) -> Loaded {
@@ -137,15 +138,28 @@ pub fn load(root: &Path) -> Loaded {
 /// What closed_by may hold, or why it may not.
 fn check_evidence(root: &Path, item: &str) -> Result<(), String> {
     if let Some(test) = item.strip_prefix("test:") {
-        let file = test.split("::").next().unwrap_or_default();
-        return if inside(file) && root.join(file).is_file() {
-            Ok(())
-        } else {
-            Err(format!(
+        let (file, name) = test.split_once("::").unwrap_or((test, ""));
+        if test.contains(['|', '\n', '\r']) {
+            return Err("closed_by can't contain | or a line break".into());
+        }
+        if !inside(file) || !file.split('/').any(|dir| dir == "tests") {
+            return Err(format!(
+                "closed_by names a test outside a tests/ folder: {file}"
+            ));
+        }
+        let Ok(text) = std::fs::read_to_string(root.join(file)) else {
+            return Err(format!(
                 "closed_by names a test file that does not exist: {file}"
-            ))
+            ));
+        };
+        let name = name.rsplit("::").next().unwrap_or_default();
+        return if test.contains("::") && (name.is_empty() || !text.contains(name)) {
+            Err(format!("closed_by names a test that {file} does not have"))
+        } else {
+            Ok(())
         };
     }
+    // Also keeps | and line breaks out of the page's table.
     if (7..=40).contains(&item.len())
         && item.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     {
@@ -189,6 +203,12 @@ pub fn check(root: &Path, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
         }
         // These become cells of one table row.
         let note = bug.note.as_deref().unwrap_or_default();
+        if bug.location.trim().is_empty() {
+            say("where is empty".into());
+        }
+        if UNUSED_IDS.contains(&n) {
+            say("this number was skipped and stays unused".into());
+        }
         for (name, text) in [
             ("title", bug.title.as_str()),
             ("where", &bug.location),
@@ -245,8 +265,12 @@ pub fn check(root: &Path, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
         for file in &bug.detail {
             linked.insert(file);
             let plain = file.ends_with(".md") && inside(file) && !file.contains('/');
-            if !plain || !root.join(DIR).join(file).is_file() {
+            // symlink_metadata doesn't follow a link, so a link is not a file here.
+            let found = std::fs::symlink_metadata(root.join(DIR).join(file));
+            if !plain || !found.as_ref().is_ok_and(|f| f.is_file()) {
                 say(format!("detail file does not exist: {file}"));
+            } else if found.is_ok_and(|f| f.len() == 0) {
+                say(format!("detail file is empty: {file}"));
             }
         }
     }
@@ -277,6 +301,21 @@ pub fn check(root: &Path, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
         }
     }
     problems
+}
+
+/// Every bug on the page as it stands must still have a record. This is what notices that the
+/// newest one was deleted, which leaves no gap in the numbers.
+pub fn check_none_lost(page: &str, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
+    page.lines()
+        .filter_map(|line| parse_id(line.strip_prefix("| ")?.split(' ').next()?))
+        .filter(|n| !bugs.contains_key(n))
+        .map(|n| {
+            format!(
+                "{DIR}/{}.toml: missing or unreadable, but {PAGE} lists it. Bug records are never deleted",
+                id(n)
+            )
+        })
+        .collect()
 }
 
 fn closed_cell(bug: &Bug) -> String {

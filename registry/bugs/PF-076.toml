@@ -1,4 +1,4 @@
-title = "faust-rs diagnostics lower the repair loop's success rate instead of raising it"
+title = "Showing a small model its own broken line lowers the repair rate, whichever compiler reports it"
 severity = "none"
 status = "closed"
 lane = "S4 Testing"

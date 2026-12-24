@@ -1,4 +1,4 @@
-title = "Faust bargraphs were dropped at capture, so no patch can show a meter"
+title = "A patch's level meters (Faust bargraphs) are captured but never drawn"
 severity = "medium"
 status = "in-progress"
 lane = "S3 Plugin UX"

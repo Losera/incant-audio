@@ -4,6 +4,7 @@ status = "fixed"
 lane = "S4 Testing"
 where = "`host/tests/AwaitDspReady.h`"
 found = 2026-12-21
+closed = 2026-12-21
 closed_by = ["23d33b3"]
 note = "#130"
 detail = ["PF-091.md"]

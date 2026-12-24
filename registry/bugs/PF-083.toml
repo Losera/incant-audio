@@ -1,4 +1,4 @@
-title = "`~PluginForgeEditor` never clears the processor's compile callbacks"
+title = "No test finishes a compile while the plugin window is closed and then reopens it"
 severity = "medium"
 status = "open"
 lane = "S3 Plugin UX"

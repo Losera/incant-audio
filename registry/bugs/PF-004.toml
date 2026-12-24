@@ -4,5 +4,6 @@ status = "fixed"
 lane = "S1 Backend"
 where = "`ParamPool.cpp:75`"
 found = 2026-07-21
+closed = 2026-07-21
 closed_by = ["efbb5a5"]
 detail = ["PF-004.md"]

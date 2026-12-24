@@ -104,7 +104,7 @@ def repo_relative(file_path: str, cwd: str) -> str | None:
 ALLOWED_DIRS = (
     "docs/records/",      # point-in-time: reviews, audits, measurements, snapshots
     "docs/sessions/",     # numbered session records (COLLABORATION.md)
-    "registry/",          # the long stories behind typed records; `forge check` rejects strays
+    "registry/",          # the long stories behind typed records (ADR-047)
     "bench/results/",     # archived benchmark runs and their provenance notes
     "llm/prompts/",       # the generation prompts ARE .txt and are the product
     ".beads/",            # the beads tracker's own JSONL/markdown state (ADR-046)

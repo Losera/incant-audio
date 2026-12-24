@@ -23,6 +23,9 @@ import traceback
 from pathlib import Path
 from dotenv import load_dotenv
 
+# Before the imports: providers reads PLUGINFORGE_OLLAMA_NUM_CTX when it loads.
+load_dotenv(Path(__file__).parent.parent / ".env")
+
 sys.path.insert(0, str(Path(__file__).parent))
 import providers  # noqa: E402
 import router  # noqa: E402
@@ -31,8 +34,6 @@ import recommendation  # noqa: E402
 import ui_face  # noqa: E402
 import error_classes  # noqa: E402
 import voice_contract  # noqa: E402
-
-load_dotenv(Path(__file__).parent.parent / ".env")
 
 # Resolved at import, AFTER load_dotenv — so PLUGINFORGE_PROVIDER in PluginForge/.env
 # reaches the plugin (which shells out to this script) with no C++ change and no
@@ -545,7 +546,7 @@ def generate_json(request: dict) -> dict:
         try:
             import prompt_builder
             system_prompt = prompt_builder.build_dynamic_prompt(
-                prompt, base_system_prompt=system_prompt
+                prompt, base_system_prompt=system_prompt, provider=provider
             )
         except Exception:
             pass
@@ -829,6 +830,9 @@ def log_user_prompt(request: dict, response: dict) -> None:
             "attempts": response.get("attempts", 0),
             "faust_code": response.get("faust_code"),
             "error": response.get("error"),
+            # One entry per answered request. A process serves one generation, so
+            # this is that generation's usage (ADR-011).
+            "usage": list(providers.USAGE),
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         # One open/append/close per generation: generations are seconds apart and

@@ -28,6 +28,7 @@ detail = ["PF-073.md"]        # optional, the long story, in the same folder
 - **To add one,** take the next free number. Records are never deleted and numbers are never reused.
 - **To close one,** read the code first: a commit message that claims a fix is not evidence.
   If the fix has no commit yet, name the test that fails without it.
+  The file must be in a `tests/` folder and contain that test.
 - `closed_by = ["unrecorded"]` marks bugs closed before this was required. No new bug can use it.
 - A detail file may cover several bugs. Its headings may state a status, and a test checks
   that they agree with the record.

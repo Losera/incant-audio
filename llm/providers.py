@@ -150,6 +150,18 @@ SAFETY_FACTOR = 1.05
 DENSE_TOKENS_PER_CHAR = 0.50
 
 
+def _env_tokens(name: str) -> int | None:
+    """A token limit from the environment. A bad value must not stop the other providers."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return None
+    if value.isdecimal() and int(value) > 0:
+        return int(value)
+    print(f"[providers] ignoring {name}={value!r}: expected a number of tokens, such as 16384",
+          file=sys.stderr)
+    return None
+
+
 def estimate_tokens(text: str) -> int:
     """Calibrated linear estimate of what groq will count `text` as.
 
@@ -441,7 +453,7 @@ class ProviderSpec:
 # admission math. Anyone pointing PLUGINFORGE_MODEL at a different local model
 # must still set this override themselves — PluginForge cannot read a
 # Modelfile's num_ctx back from the running server.
-_OLLAMA_NUM_CTX = int(os.environ.get("PLUGINFORGE_OLLAMA_NUM_CTX", "16384"))
+_OLLAMA_NUM_CTX = _env_tokens("PLUGINFORGE_OLLAMA_NUM_CTX") or 16384
 
 PROVIDERS: dict[str, ProviderSpec] = {
     "gemini": ProviderSpec(
@@ -682,6 +694,30 @@ def strip_code_fences(text: str) -> str:
     return body or stripped
 
 
+# ── Token usage ───────────────────────────────────────────────────────────────
+
+# What each answered request really cost, as the provider reported it. Until this
+# existed the only token numbers here were estimates, and nothing could show
+# whether a provider's prompt cache was working.
+USAGE: list[dict] = []
+
+
+def _obj(data, key) -> dict:
+    """data[key] when it is an object, else {}: odd usage must not cost a patch."""
+    value = data.get(key) if isinstance(data, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _record_usage(spec, model, *, prompt=None, cached=None, output=None, reasoning=None):
+    """Append one request's token counts. A count the provider omits is None, never 0."""
+    def count(value):
+        return value if type(value) is int else None
+
+    USAGE.append({"provider": spec.name, "model": model,
+                  "prompt_tokens": count(prompt), "cached_tokens": count(cached),
+                  "output_tokens": count(output), "reasoning_tokens": count(reasoning)})
+
+
 # ── Adapters ──────────────────────────────────────────────────────────────────
 
 _anthropic_client = None
@@ -715,6 +751,11 @@ def _make_anthropic(spec, model, system_prompt, temperature, max_tokens, budget=
         if temperature is not None:
             kwargs["temperature"] = temperature
         response = client.messages.create(**kwargs)
+        usage = getattr(response, "usage", None)
+        _record_usage(spec, model,
+                      prompt=getattr(usage, "input_tokens", None),
+                      cached=getattr(usage, "cache_read_input_tokens", None),
+                      output=getattr(usage, "output_tokens", None))
         # anthropic signals the output cap as stop_reason == "max_tokens"
         # (messages API). Raise rather than return a half-written program.
         if getattr(response, "stop_reason", None) == "max_tokens":
@@ -744,6 +785,12 @@ def _make_gemini(spec, model, system_prompt, temperature, max_tokens, budget=Non
             contents=user_message,
             config=gai_types.GenerateContentConfig(**config_kwargs),
         )
+        usage = getattr(response, "usage_metadata", None)
+        _record_usage(spec, model,
+                      prompt=getattr(usage, "prompt_token_count", None),
+                      cached=getattr(usage, "cached_content_token_count", None),
+                      output=getattr(usage, "candidates_token_count", None),
+                      reasoning=getattr(usage, "thoughts_token_count", None))
         # google-genai reports the cap as candidates[0].finish_reason MAX_TOKENS.
         # The enum stringifies with a class prefix, so match on the name.
         for candidate in (getattr(response, "candidates", None) or []):
@@ -773,6 +820,12 @@ def _make_openai_compat(spec, model, system_prompt, temperature, max_tokens, bud
         if temperature is not None:
             payload["temperature"] = temperature
         data = _post_with_backoff(url, headers, payload, budget)
+        usage = _obj(data, "usage")
+        _record_usage(spec, model,
+                      prompt=usage.get("prompt_tokens"),
+                      cached=_obj(usage, "prompt_tokens_details").get("cached_tokens"),
+                      output=usage.get("completion_tokens"),
+                      reasoning=_obj(usage, "completion_tokens_details").get("reasoning_tokens"))
         try:
             choice = data["choices"][0]
             # OpenAI-compatible servers (groq/openrouter/ollama) all report the

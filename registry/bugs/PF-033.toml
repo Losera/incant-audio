@@ -4,5 +4,6 @@ status = "fixed"
 lane = "S3 Plugin UX"
 where = "`ParamGridPanel.cpp` `refreshParamKnobs`"
 found = 2026-07-28
+closed = 2026-07-28
 closed_by = ["81fc75b"]
 detail = ["PF-033.md"]

@@ -4,5 +4,6 @@ status = "fixed"
 lane = "S1 Backend"
 where = "`requirements.txt:1`, `llm/providers.py:56`"
 found = 2026-08-25
-closed_by = ["unrecorded"]
+closed = 2026-08-25
+closed_by = ["73f3263"]
 detail = ["PF-067.md"]

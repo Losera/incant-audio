@@ -4,6 +4,7 @@ status = "fixed"
 lane = "S4 Testing"
 where = "`host/tests/OfflineRenderTest.cpp` `main()`"
 found = 2026-07-28
+closed = 2026-07-28
 closed_by = ["144e023"]
 note = "green run `30409357504`"
 detail = ["PF-027.md"]

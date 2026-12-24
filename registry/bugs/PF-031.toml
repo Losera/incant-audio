@@ -4,5 +4,6 @@ status = "fixed"
 lane = "S4 Testing"
 where = "`bench/run_benchmark.py`"
 found = 2026-07-28
+closed = 2026-07-30
 closed_by = ["unrecorded"]
 detail = ["PF-031.md"]

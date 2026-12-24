@@ -4,5 +4,6 @@ status = "fixed"
 lane = "S4 Testing"
 where = "`host/tools/pf_cpu_shim.cpp`, `.github/workflows/test.yml`"
 found = 2026-07-30
+closed = 2026-07-30
 closed_by = ["unrecorded"]
 detail = ["PF-036.md"]

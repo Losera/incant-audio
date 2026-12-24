@@ -1,4 +1,4 @@
-title = "`tools/export_repo.py` exports a plugin that cannot make sound"
+title = "No plugin exported by `tools/export_repo.py` has been built, loaded and heard, and MIDI is not wired"
 severity = "medium"
 status = "open"
 lane = "S1 Backend"

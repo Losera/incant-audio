@@ -4,6 +4,7 @@ status = "fixed"
 lane = "S1 Backend"
 where = "`host/Source/FaustEngine.cpp` constructor"
 found = 2026-12-21
+closed = 2026-12-21
 closed_by = ["b72fee9"]
 note = "#130, constructor move in #133"
 detail = ["PF-089.md"]
