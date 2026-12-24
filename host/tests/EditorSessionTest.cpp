@@ -4519,6 +4519,36 @@ process = _ * (g + o), _ * (g + o);)", 4), "four controls, two names");
     }
     check(apart, "every control has its own place: " + cells);
     check(oscBottom <= filterTop, "Osc's controls are in Osc's section, above Filter's: " + cells);
+
+    // A layout that knows no groups, only titles. "Voice" is a renamed Filter, and it
+    // comes first, but Osc's knob is not its to take.
+    check(loadAndSettle(s, R"(import("stdfaust.lib");
+o = vgroup("Osc",    hslider("Level", 0.3, 0, 1, 0.01));
+f = vgroup("Filter", hslider("Level", 0.1, 0, 1, 0.01));
+e = vgroup("Amp", vgroup("Env", hslider("Level", 0.2, 0, 1, 0.01)));
+process = _ * hgroup("All", o + f + e), _ * hgroup("All", o + f + e);)", 3), "three controls, one name");
+    ParamGridPanel* grid = nullptr;
+    for (auto* child : s.editor.getChildren())
+        if (auto* g = dynamic_cast<ParamGridPanel*>(child)) grid = g;
+    check(grid != nullptr, "the grid");
+    if (grid == nullptr) return;
+    UiIr::Layout titles;
+    titles.schema = 2;
+    for (const char* title : { "Voice", "ENV", "Osc" })
+    {
+        UiIr::Section section;
+        section.id = section.title = title;
+        section.controls.push_back({ "Level", "", "", "" });
+        titles.sections.push_back(section);
+    }
+    grid->applyUiIr(titles);
+    std::map<int, juce::String> down;
+    for (int i = 0; i < s.editor.gridControlCountForTest(); ++i)
+        down[s.editor.gridControlBoundsForTest(i).getY() * 10000 + s.editor.gridControlBoundsForTest(i).getX()]
+            = s.editor.gridControlGroupForTest(i).fromLastOccurrenceOf("/", false, false);
+    juce::String order;
+    for (const auto& [at, group] : down) order << group << " ";
+    check(order == "Filter Env Osc ", "a title keeps its own knob, and a renamed section gets the one left: " + order);
 }
 
 } // namespace

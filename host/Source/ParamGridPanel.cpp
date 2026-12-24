@@ -1025,37 +1025,53 @@ void ParamGridPanel::applyUiIr(const UiIr::Layout& ir)
     // The IR addresses params by their FaustEngine label (the same key
     // ParamPool::slotId uses for the identity scheme). Two groups may each have a
     // "Level", so among controls with one label the ref's group decides, then the
-    // section's title, then the first one not placed yet.
+    // section's title. Whatever matches neither takes the first one left, after every
+    // section has had its own: a renamed section must not take another one's knob.
     std::vector<Control*> unplaced;
     for (auto& c : controls)
         unplaced.push_back(&c);
 
-    // Copy only the sections that name at least one known control.
+    std::vector<std::vector<Control*>> places;
     for (const auto& section : ir.sections)
+        places.emplace_back(section.controls.size(), nullptr);
+
+    for (const bool byGroup : { true, false })
+        for (size_t s = 0; s < ir.sections.size(); ++s)
+            for (size_t i = 0; i < places[s].size(); ++i)
+            {
+                if (places[s][i] != nullptr)
+                    continue;
+                const auto& ref  = ir.sections[s].controls[i];
+                const auto  want = juce::String(ref.group.empty() ? ir.sections[s].title : ref.group);
+                const auto  it   = std::find_if(unplaced.begin(), unplaced.end(), [&](const Control* c) {
+                    const auto group = juce::String(c->meta.group);   // "Voice/Osc" when nested
+                    return c->meta.label == ref.paramLabel
+                        && (! byGroup || group.equalsIgnoreCase(want)
+                            || (want.isNotEmpty() && group.endsWithIgnoreCase("/" + want)));
+                });
+                if (it == unplaced.end())
+                    continue;      // unknown label — silently ignored, never a crash
+                places[s][i] = *it;
+                unplaced.erase(it);
+            }
+
+    // Copy only the sections that name at least one known control.
+    for (size_t s = 0; s < ir.sections.size(); ++s)
     {
-        UiIr::Section s;
-        s.id = section.id;
-        s.title = section.title;
-        s.span = section.span;
+        UiIr::Section kept;
+        kept.id = ir.sections[s].id;
+        kept.title = ir.sections[s].title;
+        kept.span = ir.sections[s].span;
         std::vector<Control*> placed;
-        for (const auto& ref : section.controls)
+        for (size_t i = 0; i < places[s].size(); ++i)
+            if (places[s][i] != nullptr)
+            {
+                placed.push_back(places[s][i]);
+                kept.controls.push_back(ir.sections[s].controls[i]);
+            }
+        if (! placed.empty())
         {
-            const auto group = juce::String(ref.group.empty() ? section.title : ref.group);
-            const auto named = [&ref](const Control* c) { return c->meta.label == ref.paramLabel; };
-            auto it = std::find_if(unplaced.begin(), unplaced.end(), [&](const Control* c) {
-                return named(c) && group.equalsIgnoreCase(juce::String(c->meta.group));
-            });
-            if (it == unplaced.end())
-                it = std::find_if(unplaced.begin(), unplaced.end(), named);
-            if (it == unplaced.end())
-                continue;      // unknown label — silently ignored, never a crash
-            placed.push_back(*it);
-            unplaced.erase(it);
-            s.controls.push_back(ref);
-        }
-        if (! s.controls.empty())
-        {
-            activeSections.push_back(std::move(s));
+            activeSections.push_back(std::move(kept));
             sectionControls.push_back(std::move(placed));
         }
     }
