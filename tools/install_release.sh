@@ -52,7 +52,12 @@ generate_script="$data_dir/llm/generate.py"
 venv_dir="$data_dir/venv"
 python_bin=""
 if "$python" -m venv --help >/dev/null 2>&1; then
-  "$python" -m venv "$venv_dir"
+  # An older venv keeps its old Python through an upgrade unless it is rebuilt.
+  rebuild=()
+  if [[ -d "$venv_dir" ]] && ! "$venv_dir/bin/python3" -c 'import tomllib' >/dev/null 2>&1; then
+    rebuild=(--clear)
+  fi
+  "$python" -m venv "${rebuild[@]}" "$venv_dir"
   if "$venv_dir/bin/python3" -m pip install --quiet -r "$data_dir/requirements.txt"; then
     python_bin="$venv_dir/bin/python3"
     printf 'Created a Python venv with the generation dependencies at %s\n' "$venv_dir"

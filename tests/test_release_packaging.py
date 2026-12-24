@@ -154,6 +154,27 @@ def test_installer_uses_a_newer_python_when_the_default_is_old(tmp_path):
                    check=True)
 
 
+def test_an_upgrade_replaces_a_venv_with_an_old_python(tmp_path):
+    package = _fake_package(tmp_path)
+    old = tmp_path / "data/pluginforge/venv/bin"
+    old.mkdir(parents=True)
+    (old / "python3").write_text("#!/bin/sh\nexit 1\n")
+    (old / "python3").chmod(0o755)
+    env = _install_env(tmp_path)
+    subprocess.run(["bash", str(package / "install.sh")], env=env, check=True, capture_output=True)
+    subprocess.run([str(old / "python3"), "-c", "import tomllib"], check=True)
+
+
+def test_an_upgrade_keeps_a_good_venv(tmp_path):
+    package = _fake_package(tmp_path)
+    env = _install_env(tmp_path)
+    subprocess.run(["bash", str(package / "install.sh")], env=env, check=True, capture_output=True)
+    kept = tmp_path / "data/pluginforge/venv/kept"
+    kept.touch()
+    subprocess.run(["bash", str(package / "install.sh")], env=env, check=True, capture_output=True)
+    assert kept.exists()
+
+
 def test_installer_writes_a_config_the_plugin_can_read(tmp_path):
     """PF-065: the installer's job is a config.json the plugin finds with no
     PLUGINFORGE_* env var — generate_script_path + a venv interpreter."""

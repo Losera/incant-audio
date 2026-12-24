@@ -149,6 +149,18 @@ SAFETY_FACTOR = 1.05
 DENSE_TOKENS_PER_CHAR = 0.50
 
 
+def _env_tokens(name: str) -> int | None:
+    """A token limit from the environment. A bad value must not stop the other providers."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return None
+    if value.isdecimal() and int(value) > 0:
+        return int(value)
+    print(f"[providers] ignoring {name}={value!r}: expected a number of tokens, such as 16384",
+          file=sys.stderr)
+    return None
+
+
 def estimate_tokens(text: str) -> int:
     """Calibrated linear estimate of what groq will count `text` as.
 
@@ -483,8 +495,8 @@ def _spec_from(name: str, table: dict) -> ProviderSpec:
     if budget_env is not None:
         if type(budget_env) is not str:
             fail("request_token_budget_env must be str")
-        if os.environ.get(budget_env):
-            table["request_token_budget"] = int(os.environ[budget_env])
+        if limit := _env_tokens(budget_env):
+            table["request_token_budget"] = limit
     table["no_temperature_models"] = tuple(table.get("no_temperature_models", ()))
     return ProviderSpec(name=name, **table)
 
