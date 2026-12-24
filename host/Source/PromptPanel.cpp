@@ -519,6 +519,17 @@ void PromptPanel::openPathsCallout()
         juce::TextEditor pyField;
         juce::Label   resolvedLine;
         juce::TextButton saveButton { "Save" };
+        juce::String savedScript, savedPy;
+
+        // Escape: leave without saving what was typed. Leaving a field saves it, so put the
+        // old text back first.
+        void cancel()
+        {
+            scriptField.setText(savedScript, juce::dontSendNotification);
+            pyField.setText(savedPy, juce::dontSendNotification);
+            if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+                box->dismiss();
+        }
 
         PathsContent()
         {
@@ -528,6 +539,7 @@ void PromptPanel::openPathsCallout()
             {
                 addAndMakeVisible(e);
                 e->setMultiLine(false);
+                e->onEscapeKey = [this] { cancel(); };
             }
             addAndMakeVisible(saveButton);
             scriptField.setTextToShowWhenEmpty("blank = auto (dev walk / XDG install)",
@@ -536,7 +548,7 @@ void PromptPanel::openPathsCallout()
                                            Theme::textSecondary);
             resolvedLine.setColour(juce::Label::textColourId, Theme::textSecondary);
             resolvedLine.setJustificationType(juce::Justification::topLeft);
-            setSize(460, 190);
+            setSize(460, 226);   // five lines: a long path can take two
         }
 
         void parentHierarchyChanged() override
@@ -567,6 +579,8 @@ void PromptPanel::openPathsCallout()
     auto content = std::make_unique<PathsContent>();
     content->scriptField.setText(cfg.generateScriptPath, juce::dontSendNotification);
     content->pyField.setText(cfg.pythonPath, juce::dontSendNotification);
+    content->savedScript = cfg.generateScriptPath;
+    content->savedPy     = cfg.pythonPath;
     content->resolvedLine.setText(runtimeTooltip(), juce::dontSendNotification);
 
     auto* raw = content.get();
@@ -575,7 +589,9 @@ void PromptPanel::openPathsCallout()
     {
         if (safeThis != nullptr)
         {
-            safeThis->applyRuntimePaths(raw->scriptField.getText(), raw->pyField.getText());
+            raw->savedScript = raw->scriptField.getText();
+            raw->savedPy     = raw->pyField.getText();
+            safeThis->applyRuntimePaths(raw->savedScript, raw->savedPy);
             raw->resolvedLine.setText(safeThis->runtimeTooltip(), juce::dontSendNotification);
         }
     };
