@@ -49,7 +49,9 @@ enum is closed to the generation path.
 The third action does produce `faust_code`:
 - `"alternate"` (ADR-049 step 3): a second model's patch for the same prompt, asked for
   after the first is playing. The request is the original generate request plus
-  `faust_code` (the first patch) and `provider` (what wrote it). Success adds `checks`
+  `faust_code` (the first patch) and `provider` (what wrote it), and optionally
+  `second_provider` (who to ask: a provider name, or `"off"`. `PLUGINFORGE_SECOND_PROVIDER`
+  wins over it). Success adds `checks`
   (`first` and `second`, each `{status: "safe" | "unsafe" | "unchecked", why: [...]}`)
   and `prefer`: `"second"` when the first patch is broken and the second is safe, else
   `null`, and the user decides by ear. Extra failure `reason`s: `no_second_model`, and

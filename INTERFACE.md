@@ -84,6 +84,18 @@ the following `generate`, **pins that generation** and overrides the config
 default; absent an echoed pin, the config default applies. The pin is the
 per-generation immutable snapshot (ADR-032 §5).
 
+**The second version of a patch (ADR-049 step 3).** Once a patch from New or Generate
+from Plan is playing, the same worker sends an `alternate` request (llm/CONTRACT.md) behind
+any other job. It is the original request plus `faust_code`, `provider` and `model` from the
+answer. It is killed after 300 s, or at once on a submit, on Cancel, when the window closes,
+or when any other source goes live. Add and Redo get none. A safe or unchecked answer opens
+the A/B strip (`CompareStrip.h`). Any failure is only logged.
+
+`second_provider` in `config.json` is optional, has no control in the window yet, and is sent
+along when set: a provider name to ask that one, `"off"` to ask nobody. Without it only the
+local model is asked. Naming a cloud vendor is the consent to send it the prompt.
+`PLUGINFORGE_SECOND_PROVIDER` wins over it.
+
 Credentials are **not** here — they stay in `.env` / the environment, read by
 the Python side (ADR-032 §4).
 **Read** (in `PromptPanel::runGeneration`): `child.readAllProcessOutput()` merges
