@@ -12,9 +12,9 @@
 #   orders it by what it costs to run, so there is never a reason to skip a level.
 #
 # USAGE
-#   tools/check.sh fast        ~2 s     before every commit
-#   tools/check.sh full        ~2 min   before every push
-#   tools/check.sh audio       ~1 min   after touching llm/ or the prompt   ($0)
+#   tools/check.sh fast        minutes  before every commit
+#   tools/check.sh full        ~4 min   before every push (warm build, 2026-11-26)
+#   tools/check.sh audio       full + corpus, not timed; after touching llm/ ($0)
 #   tools/check.sh generation  minutes  after touching a prompt, report-only ($0)
 #   tools/check.sh quota       minutes  only with explicit authorization    (quota)
 #
@@ -121,6 +121,18 @@ level_full() {
         python bench/render_oracle.py --self-test
   else
     skip "render oracle self-test" "faust2sndfile not on PATH"
+  fi
+
+  # Structural sibling of the line above, on the SAME two PF-079 fixtures (it
+  # imports them from render_oracle._SELF_TEST rather than keeping a copy). It
+  # needs only `faust`, NOT faust2sndfile, so it runs in strictly more
+  # environments than the render oracle -- CI included, which deliberately has
+  # no faust2sndfile. ~70 ms for the whole suite.
+  if have faust; then
+    run "signal-graph structural self-test (PF-079 red cases)" \
+        python bench/sig_check.py --self-test
+  else
+    skip "signal-graph structural self-test" "faust not on PATH"
   fi
 
   if have cmake && [[ -d "${JUCE_PATH:-$HOME/JUCE}" ]]; then

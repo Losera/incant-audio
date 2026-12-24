@@ -167,14 +167,33 @@ def make_generation_budget() -> providers.Budget:
 
 
 def make_generator(provider: str = "claude", model: str | None = None,
-                   budget: providers.Budget | None = None):
+                   budget: providers.Budget | None = None,
+                   temperature: float = 0.0):
     """Callable(user_message) -> code string. Matches run_benchmark._make_generators:
-    temperature=0, max_tokens=providers.MAX_OUTPUT_TOKENS, pinned model per provider."""
+    temperature=0, max_tokens=providers.MAX_OUTPUT_TOKENS, pinned model per provider.
+
+    `temperature` DEFAULTS TO 0.0 AND MUST STAY THAT WAY.  It is a locked confound
+    control (docs/prompt_efficacy_study.md §4, and run_benchmark.py:202 says the
+    same thing about its own copy): every compile-rate number in bench/results/
+    was measured at 0.0, so changing this default silently makes every historical
+    comparison incomparable rather than wrong-and-obvious.
+
+    The parameter exists for ONE caller — a deliberate sampling-diversity
+    measurement, where byte-identical draws are the thing being avoided rather
+    than the thing being guaranteed.  Verified 2026-11-02 on
+    bench/results/generation_lane/rep{1,2,3}.json (qwen2.5-coder:7b-16k, 12
+    effects, 3 draws each, all at this default): 11 of 12 effects produced
+    BYTE-IDENTICAL programs across all three draws.  That is the control working,
+    not a model defect — and it is also why best-of-N sampling cannot be measured
+    at all without this flag.  Any run that passes temperature > 0 is NOT
+    comparable to the archives in bench/results/efficacy/ and the caller is
+    responsible for saying so where it writes them.
+    """
     return providers.make_generator(
         registry_name(provider),
         system_prompt=SYSTEM_PROMPT,
         model=model or run_benchmark.model_for(provider),
-        temperature=0.0,
+        temperature=temperature,
         max_tokens=providers.MAX_OUTPUT_TOKENS,
         budget=budget,
     )
@@ -265,7 +284,8 @@ def write_results(out_file: Path, records: list) -> None:
 def run_study(tasks: list, retries: int, out_file: Path,
               generator=None, dry_run: bool = False,
               provider: str = "claude", model: str | None = None,
-              initial_records: list | None = None) -> list:
+              initial_records: list | None = None,
+              temperature: float = 0.0) -> list:
     if dry_run:
         tasks = tasks[:1]
         print("DRY RUN — 1 generation to verify setup.", file=sys.stderr)
@@ -279,9 +299,16 @@ def run_study(tasks: list, retries: int, out_file: Path,
         # like one product generation.  Reusing one Budget for the whole study
         # would expire every later cell after the first 140 seconds.
         cell_generator = generator or make_generator(
-            provider, model, budget=make_generation_budget())
+            provider, model, budget=make_generation_budget(),
+            temperature=temperature)
         record = run_effect_tier(cell_generator, effect, tier, prompt, retries,
                                  provider=provider, model=model)
+        # Provenance, in the spirit of ADR-042's system_prompt_sha/faust_version:
+        # a temperature>0 archive is NOT comparable to the pinned ones, and the
+        # only thing that can say so reliably is the record itself.  Written
+        # unconditionally so the absence of the key means "written before this
+        # existed", never "was 0.0".
+        record["temperature"] = temperature
         records.append(record)
         # Incremental write: a crashed run keeps everything up to this record.
         write_results(out_file, records)
@@ -406,6 +433,12 @@ def main(argv=None) -> int:
                              "PLUGINFORGE_ALLOW_PAID=1. NOTE: a provider change is a "
                              "confound against the §4-locked study design — see "
                              "docs/prompt_efficacy_study.md.")
+    parser.add_argument("--temperature", type=float, default=0.0, metavar="T",
+                        help="Sampling temperature. DEFAULT 0.0 is a locked confound "
+                             "control -- every number in bench/results/ was measured "
+                             "there. Pass >0 ONLY for a deliberate sampling-diversity "
+                             "measurement, and do not compare the output to the "
+                             "efficacy archives (see make_generator's docstring).")
     parser.add_argument("--model", metavar="ID", default=None,
                         help="Override the provider's pinned model id.")
     args = parser.parse_args(argv)
@@ -479,7 +512,8 @@ def main(argv=None) -> int:
         preflight_check(args.provider)
         records = run_study(tasks, retries=args.retries, out_file=out_file,
                             dry_run=args.dry_run, provider=args.provider, model=args.model,
-                            initial_records=initial_records)
+                            initial_records=initial_records,
+                            temperature=args.temperature)
     finally:
         release_lock()
 

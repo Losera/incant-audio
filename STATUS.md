@@ -1,89 +1,69 @@
-# PluginForge — Status  (2026-10-10)
+# PluginForge — Status  (2026-11-18)
 
-Rewritten each session per COLLABORATION.md §5. Single writer, no merge conflicts.
-Narrative history lives in git and in `docs/sessions/`.
+**Workflow update, 2026-11-28.** The header date is deliberately retained: the
+product inventory below has not been reconciled since the prior status pass.
+Do not interpret this workflow update as verification of those product claims.
+The existing staleness banner should continue to draw attention to that gap.
 
-**2026-10-10 — targeted reconciliation, not a from-scratch rewrite.** Three weeks of
-merges (PRs #95–#98) had landed with nothing here reflecting them. Folded in below:
+**2026-11-18 — targeted reconciliation of the open half; the "Works" archive is carried
+forward untouched.** This file had gone 39 days without a rewrite against its own §5 rule,
+and several of its claims had been overtaken by work that landed on `origin/main`. Folded in:
 
-1. **PF-082 fixed** (PR #96) — a plug-in window reopen (REAPER tab-away/tab-back, not a
-   project reload) was destroying and recreating the editor without replaying the
-   generated grid/face; the editor now replays from a processor-held snapshot.
-   `EditorSessionTest` scenario 58 is the red-then-green proof. Two adjacent lifetime
-   bugs found during that fix were filed, not folded in: **PF-083** (medium, open —
-   compile callbacks never cleared in the editor destructor) and **PF-084** (low, open —
-   two simultaneously-open editors race on one callback slot).
-2. **The health schema landed** (PR #97) — `tools/health_report.py` had run exactly once
-   since July; it now has a fourth `product` lane ($0, document-only) wired into
-   `tools/check.sh full`, scoring defect burden, every `Proposed` ADR, and two known
-   drifts. One of those drifts is this file's own "Assumed" counter — see that section
-   below; it is now a *named*, not a silent, gap. See `docs/HEALTH_SCHEMA.md`.
-3. **ADR-043 and ADR-044 drafted, both `Proposed`, neither decided** (PR #98). ADR-043
-   (model routing) scopes landing PF-081 *before* any routing change — nothing in it has
-   landed. ADR-044 (GUI generation) diagnoses the shipping `UiIr`/`ui_face` path as
-   capped by vocabulary, not by archetype count, and proposes raising it to a design
-   system rather than widening the archetype list. Full research grounding, a competitor
-   audit, and five additional shell-GUI recommendations (none yet an ADR) are in the
-   session artifact: `https://claude.ai/code/artifact/b20c80d3-4762-4fb5-b9b0-4ca129f994fa`.
-4. **A sibling session corrected the faust-rs study** (PR #95, merged the same day) —
-   the published repair-loop *mechanism* (PF-076) was withdrawn (the A/B result stands,
-   the caret-anchoring explanation does not — neither arm's request ever contains the
-   program being repaired), and a new finding was added: faust-rs's own repair-suggestion
-   list is stripped from the feedback text 87% of the time for `syntax`-class failures.
-   **The GRAME correction draft needs this finding added before posting** — see "Waiting
-   on you" #1, which was last touched 2026-09-24 and predates PR #95.
-5. **A sibling session is live right now, do not disturb it.** `.worktrees/efficacy-semantics`
-   is on branch docs/adr-045-usage-pattern-axis, **PR #99 open, not merged** ("a usage-pattern
-   axis for efficacy studies"), and an untracked bench/results/repair_ab/wp3_20261009.json
-   suggests the pre-registered WP3 experiment (named in PR #95 as "implemented, never
-   run") may now be running or done. Check that worktree's own state before assuming
-   either way.
-6. **Worktree cleanup, partial.** The three worktrees this session's own work used
-   (`pf082-gui-reopen`, `health-schema`, `adr-drafts`) are removed — their branches are
-   fully merged. The nine flagged stale-but-unremoved below from 2026-09-12→15 are
-   untouched; still a human/future-session call, not mechanical from here.
+1. **PF-032 is closed and was still ranked Broken #2.** `docs/BUGS.md` has read `fixed`
+   since the shipping-model re-measurement: 6 fresh `openai/gpt-oss-120b` generations of
+   "a noise gate with threshold and hold time" against today's `system_prompt.txt`, each
+   run through `bench/render_oracle.py`, **6/6 pass** — threshold a clean dB literal, hold
+   correctly converted from ms to seconds, none silent
+   (`docs/records/pf032-groq-remeasurement-2026-10-20.md`). That also retires the "groq
+   re-measurement" item this file carried as Next-three #3.
+2. **PF-079's prompt fix landed 2026-10-20 and this file still said it had not.** `ff7ec5b`
+   added the expander gain clamp and the `ba.if` arm-order rule, paid for with a measured
+   headroom trim, and spent quota to prove it: **6/6 render-safe on fresh groq generations
+   for the two exact PF-079 prompts, with zero occurrences of either original mechanism**
+   (`docs/records/pf079-prompt-fix-landed-2026-10-20.md`). What is still owed is the
+   *measurement*, not the fix — see Broken #1 and the Assumed section.
+3. **The Broken list had drifted out of agreement with the registry.** Seven open rows
+   were missing or buried in another item's prose: PF-079 and PF-081 sat in a pre-list note
+   rather than the ranking, PF-085 was a sentence inside PF-074's item, and PF-013, PF-035,
+   PF-052, PF-053 and PF-086 appeared nowhere. All **eighteen** `open`/`in-progress` rows
+   — 16 `open`, 2 `in-progress`, counted with `parse_registry()`, the registry's own parser,
+   not a fresh regex — are now reachable from this section, with PF-056 under "Waiting on
+   you" where a credential belongs.
 
-**2026-09-18 — full rewrite, reconciled against `origin/main` (`d54d8fe`) and `docs/BUGS.md`.**
-Prompted by an adversarial review this session ran across all three concurrently-running
-sessions on this checkout (findings: artifact `28036260-0d47-4fa1-b4e7-2c7cde41f4c0`), which
-surfaced three separate truth defects in this file and one in a published artifact — all now
-fixed here:
+Not folded in, deliberately: `docs/phases/phase-4.md` still reads "Release-critical,
+blocked" on PF-065/PF-071, both closed 2026-09-01 by the clean-machine rehearsal. Corrected
+in that file, not duplicated here.
 
-1. **"Waiting on you #7" was stale** — it asked for review on PR #78 before merge; #78
-   merged 2026-09-12 as `55fc78d`. Removed; see "Landed 2026-09-12 → 2026-09-15" below.
-2. **"Broken #7" (PF-043) was marked fixed in its own text and left in the ranked list
-   anyway** — its own parenthetical said to remove it "on the next full STATUS.md rewrite."
-   This is that rewrite; it's gone.
-3. **PF-011 disagrees with `docs/BUGS.md`'s own registry** — this file's "Assumed" section
-   says PF-011 closed 2026-09-08; `docs/BUGS.md`'s registry row still lists it `open`. Both
-   are partly right and the drift is now stated explicitly rather than picked a side (see
-   "Assumed," below).
-4. **Landed work since the last full rewrite (2026-09-09) was under-recorded**: PR #82
-   (F1, bipolar-knob), #83 (soundfetch 0.4.0), #84 (PF-043 fix), #85 (ADR-039/040), #86
-   (ADR-041 accepted), #87 (PF-032 WP2), #88 (ADR reclassification), #89 (PF-024 named-mono
-   sub-case), #90 (ADR-041 step 1) are folded in below.
-5. **The false artifact** (a 2026-09-17 UI-roadmap page written from a checkout 38 commits
-   behind `origin/main`, presenting shipped ADR-035 steps 2–6 as "nothing like this exists
-   yet") was corrected and republished to its original URL this session.
+**Deck/beads pilot, 2026-11-28.** The deck/beads pilot is implemented on `chore/deck-beads-adoption`. ADR-046 is
+accepted for the bounded local pilot. On 2026-11-28 the operator approved the
+review corrections, scoped commit, integration with current main, and draft PR
+for CI. Publication and CI results are recorded in the PR and session handoff;
+this authorization does not permit a merge.
 
-Also newly true and worth stating plainly: **ADR-038's explicitly-first move, E1 (AOT
-export emit), has not started** — `tools/export_repo.py:100` is still
-`// Placeholder: passthrough`, no branch existed for it before today. Two sessions were
-dispatched today (`feat/e1-aot-emit`, `feat/interactive-capture-harness`) to work on E1 and
-on an interactive-session capture harness respectively — see the artifact above for why.
+- Local beads use embedded Dolt without generated agent integrations or Git
+  hooks. Cleanup backlog bead: `pfwork-iki`. The PF registry was not migrated.
+- Native backup at `~/.local/state/pluginforge/beads-backup` was restored into
+  a disposable database and matched the actual bead, comments and history.
+  This remains a same-machine backup, not off-machine recovery.
+- Prior pilot verification: `tools/check.sh full` passed 35 stages outside the sandbox in 248 seconds.
+  The sandboxed attempt failed on sanitizer ptrace restrictions and the VST3
+  copy destination. No sanitizer settings or native code were changed.
+- On 2026-11-28, focused contract/control checks passed 175 tests, with 15 existing
+  skips; the fast ladder passed and startup collected 1060 tests without errors.
+  Path-resolution errors now fail closed, and an unreadable ladder reports unknown
+  coverage. The lane checker passed in the `PluginForge` tmux session.
+  Prior pilot evidence: deck's short lane passed in a linked worktree in the `PluginForge` tmux
+  session in 35.6 seconds. The agent's separate session `44` selects the wrong
+  deck config; use `PluginForge` for deck tasks.
 
-**Start a session with `/orient`**, not by reading this file top to bottom. It injects live
-repo state, **the CI line**, this file's open sections, and a staleness banner if it falls
-behind HEAD. `/brief` is the heavier cold-re-entry read.
-
-The 759-line "targeted update" that preceded the 2026-08-29 rewrite was compressed to the
-current picture; this file is kept current by §5 update, not re-narrated from scratch each
-time. The blow-by-blow of every closed defect and past session is in `git log` and
-`docs/sessions/NNN-*.md`.
-
----
+Publication is complete only when the committed head is pushed and CI is green;
+the PR and session handoff hold that evidence. Reproducible acceptance commands
+are in ADR-046. Prose/registry cleanup stays
+in the backlog; unrelated branches were not merged to make this pilot work.
 
 ## Works — and how we know
+
+- **Local workflow pilot.** `python3 tools/check_beads_pilot.py` proved safe stealth initialization, Dolt backup/restore (including version history), and explicit linked-worktree store access. `tests/test_deck_task_contract.py` exercises lane drift and task readiness without granting dispatch. No live hook callback or remote recovery is claimed.
 
 One line per capability, each naming its evidence. "Builds clean" is not a capability.
 
@@ -454,25 +434,56 @@ repaired-within-2 on `qwen2.5-coder:3b`). Caveat: all of it is small models on C
 
 Registry with IDs, severity, discovery dates: `docs/BUGS.md`.
 
-**Added 2026-09-24, not yet folded into the ranking below — read this first.** *(PF-079,
-high, open.)* The compile gate this whole ladder is ranked against systematically overstates
-success: real render-safety runs 25–40pp below compile rate on the committed groq/ollama
-125-cell archives (`docs/records/efficacy-adversarial-review-2026-09-23.md` §B1). Two
-`dynamics`-category idioms fail identically across two independent generator models and are
-now root-caused directly against the Faust stdlib (not "unidentified" as first filed): an
-**upward expander's makeup gain has no ceiling** (`gain_db = select2(level_db < threshold, 0,
-(threshold-level_db)*(ratio-1))` — `ba.linear2db` floors at −758.6 dB single-precision,
-so the gain follows the signal to +728.6 dB at the silence limit; measured +715 dB), and a
-**brick-wall limiter's `select2` arms are inverted** (`select2(c,a,b)` returns `a` when `c`
-is *false* — every sample at or below threshold gets replaced by the threshold constant,
-0.98855 at the default; measured DC 0.95–0.98). Both are promptable; neither fix is landed
-yet (`docs/BUGS.md` PF-079). Also landed this date: PF-076's public mechanism
-(caret-anchoring) was withdrawn — the A/B *result* is unchanged, the *causal story* was
-wrong, because the repair loop (and the shipping Fresh-mode retry path, PF-081) never shows
-the model the program it is repairing. See PF-076/PF-080/PF-081 in `docs/BUGS.md`.
+**1. The compile gate systematically overstates success.** *(PF-079, high, open.)*
+Of the patches the oracle can judge, groq compiles 91% and renders **80%** safely (n=100);
+ollama compiles 87% and renders **73%** safely (n=112). *(Corrected 2026-12-24: this said
+"25–40pp below compile rate", which counted patches the oracle cannot judge as unsafe. The
+26 broken patches are real; the gap is 11–14pp.)*
+26 compiled-but-broken patches: silence, NaN/Inf, up to **+715 dB** runaway gain, DC offset
+up to 39.5 (`docs/records/efficacy-adversarial-review-2026-09-23.md` §B1). Two
+`dynamics`-category idioms fail *identically* across two independent generator models and
+are root-caused directly against the Faust stdlib, not inferred: an **upward expander's
+makeup gain has no floor** before `ba.linear2db` (`basics.lib:163`; `ma.MIN` at single
+precision puts the floor at −758.6 dB, so the gain follows the signal to +728.6 dB at the
+silence limit), and a **brick-wall limiter's `select2` arms are inverted**
+(`basics.lib:1888` — `select2(c,a,b)` returns `a` when `c` is *false*, so every sample at
+or below threshold is replaced by the threshold constant). Both compile and type-check
+silently, which is the entire point.
+  **The prompt fix landed 2026-10-20** (`ff7ec5b`): a STRICT RULES clause clamping
+  `gain_db` and steering threshold logic to `ba.if`, funded by a measured stdlib trim, with
+  a same-day quota-spending benchmark — **6/6 render-safe on fresh groq generations for the
+  two exact prompts, zero occurrences of either original mechanism**
+  (`docs/records/pf079-prompt-fix-landed-2026-10-20.md`). Two oracle red cases
+  (`runaway_expander`, `inverted_limiter`) landed 2026-10-18.
+  **Three things keep this open.** No post-fix base rate exists across the wider `dynamics`
+  category; none of the six samples reached for `select2` at all, so the arm-order half of
+  the rule is unexercised; and a third instance — `dynamics-01`/L3, "a compressor with
+  threshold, ratio, attack, and release", calling the real `co.compressor_stereo` rather
+  than a hand-rolled formula — compiles, renders **completely silent**, and is not traced
+  (`bench/results/oracle_20261014_session_kit.json`). Until that number exists, every
+  reliability claim this project makes is downstream of an unmeasured quantity.
 
-**1. One generation defect is evidenced; the rest is sampling.** *(PF-024/PF-032, high,
-open.)* Karplus-Strong's `recursion_cycle` fails to compile across every archive and the one
+**2. The retry loop never saw the program it was repairing.** *(PF-081, high, open.)*
+**The product path was fixed 2026-12-23 (#131):** a retry now carries the failed program when
+it fits the provider's limit. On groq that is 46 of 207 recorded retries. It stays open because nobody has measured whether that rescues
+more patches. What follows describes the behaviour before the fix.
+The corrective message is the original natural-language prompt plus the diagnostic; the
+failing code is used only to *compute* the diagnostic and is never placed in the message,
+and there is no conversation history — so every attempt regenerates from the unchanged spec
+instead of editing a visible program (`bench/repair_ab_core.py:107`). The shipping product
+mirrors it exactly: `prior_source` is read only from an Iterate/refine request
+(`llm/generate.py:570`), while a Fresh-mode compile-error retry sends `prompt + error_context`
+(`:297-302`) with the same blindness. The corroborating signal was already on record without
+the cause named — `llm/generate.py:183-186`, "a simple reverb" failing the **identical**
+delay-range error three attempts running despite the fix already being in the system prompt.
+This is what falsified PF-076's caret-anchoring mechanism; the A/B *result* stands, and the
+pre-registered WP3 experiment behind it found source-line visibility dominant at
+**p ≈ 5.3e-10** against p = 0.545 for diagnostic content, over 960 records. The fix names
+its own reusable part: `preflight_prior_source` (`llm/generate.py:578`) is the existing
+token-budget guard. ADR-043 scopes this as step 1, before any routing change.
+
+**3. One generation defect is evidenced; the rest is sampling.** *(PF-024, high,
+in-progress.)* Karplus-Strong's `recursion_cycle` fails to compile across every archive and the one
 tier that compiles renders +79.6 dB runaway; the sidechain compressor fails every run with a
 *different* error. `routing_arity` is now PF-024's dominant first-attempt failure class
 (22/44 error strings on the 125-cell grid).
@@ -502,35 +513,19 @@ tier that compiles renders +79.6 dB runaway; the sidechain compressor fails ever
   the dynamics mitigation, this is a real but partial result; groq (the shipping model) is
   not yet measured.
 
-**2. The noise gate still renders silent.** *(PF-032's surviving half, high, open.)* Warm-LP
-renders silent 1/4 at L4 on the grid. The gate: real defect is the att/hold/rel
-time-constant arguments (`misceffects.lib` wants seconds; the model variously pre-converts
-to samples, writes implausible whole-second literals, or runs a time value through
-`ba.db2linear`) — not the standing thresh/`db2linear` hypothesis, which did not reproduce.
-**2026-09-15: WP2 landed** (`fix/pf032-gate-time-units`) — the STRICT RULES unit-contract
-clause and `gen_stdlib_block.py`'s Dynamics descriptions now name the seconds contract
-explicitly, plus a new worked gate few-shot; paid for by trimming three unused stdlib
-entries from the effect profile. **Free-tier result: 6/6 pass** vs. a confound-corrected
-control's 5/6 broken (the original 2026-09-12 5/6-silent number ran on ollama's stock
-4096-token context, before PF-043's fix — re-measured clean before claiming the delta).
-Honest caveat: most passing generations reproduced the new few-shot near-verbatim, so this
-is a real but not yet a generalization-proven result. **Groq (the shipping model) is still
-not measured** — needs `--i-authorize-spend`, gated on separate authorization per this
-project's own consult rule. Detail: `docs/BUGS.md` PF-032.
-
-**3. The DAW still sees raw slots.** *(follow-up to PF-037, medium, open, unfiled.)* No
+**4. The DAW still sees raw slots.** *(follow-up to PF-037, medium, open, unfiled.)* No
 section grouping / titled cards in the host parameter view.
 
-**4. `en.*` envelope time units on the frozen ladder record.** *(PF-045, medium, open,
+**5. `en.*` envelope time units on the frozen ladder record.** *(PF-045, medium, open,
 deliberately not spent.)* Reproduces at L0 on the grid.
 
-**5. Refine produced a degenerate 1-knob patch.** *(PF-072, medium, open, found 2026-08-28,
+**6. Refine produced a degenerate 1-knob patch.** *(PF-072, medium, open, found 2026-08-28,
 needs a captured repro.)* `groq`/`gpt-oss-120b`, "reverb with chorus" as a refine over a
 working reverb → a single dry/wet knob where New mode gave a full patch. Refine *mechanism*
 verified correct on `gemini` afterward — this is model variance, not routing, but a bad
 experience regardless.
 
-**6. A generated instrument patch went NaN during play.** *(PF-074, medium, open, found
+**7. A generated instrument patch went NaN during play.** *(PF-074, medium, open, found
 2026-08-28.)* **Repro captured 2026-10-12** (`bench/repro/pf074/`) and it falsified every
 internal hypothesis tested: `fi.resonlp`'s `a1 = 1/Q` NaN at `Q==0` is real on the bare DSP
 (immediate, every time) but is shielded by `si.smoo` through the real `apvts`/`pushToFaust`
@@ -545,38 +540,78 @@ floor (`ParamMap.h:130`) -- filed as **PF-085**, not fixed (a range decision, Ti
 `OfflineSynthRenderTest` is 184/0 on fixtures, so the original incident was a specific
 patch under a specific runtime state, not a systemic gap.
 
-**7. `score_efficacy.py --judge` spends quota.** *(unfiled, medium, open.)* Takes a lock
+**8. A generated patch can declare `min = 0` on a resonance control.** *(PF-085, medium,
+open, filed 2026-10-12.)* No prompt rule, no generator check and no host floor stops it, and
+`ParamMap::mapSlotToZone` (`host/Source/ParamMap.h:130`) delivers the declared minimum to
+the Faust zone verbatim — `fi.resonlp`'s `a1 = 1/Q` is then an immediate NaN. Real and
+immediate on the bare DSP; shielded in practice only because `si.smoo` slews between the
+host value and the zone, which is why it has never been observed live. The fix is a range
+decision, not a one-line patch (Tier 2).
+
+**9. `score_efficacy.py --judge` spends quota.** *(unfiled, medium, open.)* Takes a lock
 (`bench/score_efficacy.py:558,569`); the quota cost is the real remaining half.
 
-**8. Audible discontinuity on the 2nd-generation DSP swap in a host.** *(PF-073, low, open,
+**10. Audible discontinuity on the 2nd-generation DSP swap in a host.** *(PF-073, low, open,
 found 2026-08-28, needs a captured repro.)* "Not a very smooth transition." No `setParamValue`
 flood in the log. A brief recompile gap is expected; a click is not.
 
-**9. A chord sounded like ~5 voices from a strictly-mono engine.** *(PF-075, low, open,
+**11. A chord sounded like ~5 voices from a strictly-mono engine.** *(PF-075, low, open,
 found 2026-08-28.)* Almost certainly overlapping release tails + reverb from the mono voice —
 the disambiguating held-chord test (all 5 sustain vs 4 decay) has not been run.
 
-**10. A compile finishing while the editor window is closed is silently dropped.**
+**12. A compile finishing while the editor window is closed is silently dropped.**
 *(PF-083, medium, open, found 2026-10-09.)* `~PluginForgeEditor` never clears
 `processor.onFaustCompileSuccess`/`onFaustCompileFailure`/`onUiStyleChanged` — the
 `SafePointer` null check makes the stale callback a no-op rather than a crash, but the
 result is never replayed when a new editor later appears. Same root cause as the fixed
-PF-082, different trigger. **Fix landed 2026-10-18 on `fix/pf083-editor-callback-clear`,
-not yet merged** — clears all three in the destructor; `EditorSessionTest` scenario 59 is
-the red-then-green proof (3 failures without the fix, 0 with it, 507 checks total, no
-regressions elsewhere).
+PF-082, different trigger. **The destructor now clears all three** (#103, merged
+2026-10-20; `EditorSessionTest` scenario 59). The row stays open because no test finishes a
+compile while the editor is closed and then checks what a reopened editor shows.
 
-**11. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open,
+**13. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open,
 found 2026-10-09.)* A REAPER FX-chain editor plus a floating window, or two hosts
 embedding the same instance, both overwrite the processor's single-slot compile
 callbacks — only the last-constructed editor's grid/face updates on a later compile.
 
-**12. MIDI-fidelity gaps in a real session.** *(triaged 2026-08-16, all pre-existing, none a
+**14. MIDI-fidelity gaps in a real session.** *(triaged 2026-08-16, all pre-existing, none a
 regression.)* Monophonic by design (`FaustEngine.cpp:519-524`, deliberate), block-granularity
 MIDI (~10.7 ms jitter, documented in-code), a hardcoded 2.0 s tail (`PluginProcessor.h:85`),
 no MIDI CC mapping (`PluginProcessor.cpp:288-317`).
 
+**Also open in the registry, not separately ranked.** Each is a real row in
+`docs/BUGS.md`; none was reachable from this section before 2026-11-18.
+
+- **PF-052** *(medium, in-progress.)* Faust `hbargraph`/`vbargraph` were dropped at capture —
+  the handlers were empty function bodies — so **no meter value reaches any renderer**.
+  Capture now synthesizes them and the row is still in progress. This blocks every
+  signal-bound widget in ADR-044's plan regardless of which GUI architecture wins.
+- **PF-053** *(medium, open.)* The export passthrough stub is gone: since 2026-10-20 (PR
+  #105) an export compiles `Patch.dsp` ahead of time and its `processBlock` runs it. Still
+  open because no built export has been proven to make sound in a host, instrument MIDI is
+  not wired, and `/export` stays gated until ADR-038's E3.
+- **PF-013** *(medium, open.)* Semantic fidelity is unmeasured. The judge half closed; the
+  row is now blocked on PF-041/PF-042 rather than on quota.
+- **PF-035** *(low, open.)* `min_max_tokens` makes a per-call output budget unenforceable —
+  the judge asks for 300 tokens and silently gets 4096.
+- **PF-087** *(medium, open.)* The groq grid is measured once per cell. The three runs per
+  cell that PF-031's reporting rule asks for have never been done, and need quota.
+- **PF-086** *(high, open, filed with PR #121.)* `ubuntu-latest` rolled 24.04 → 26.04 and
+  `pf_cpu_shim` stopped controlling the JIT's ISA, so PF-036's AVX-512 protection is no
+  longer in force in CI: the shim still loads but the CPU name no longer reaches codegen,
+  and both arms of `JitTargetTest` emit byte-identical census numbers — exactly the
+  signature the shim's own docstring predicts for a shim that has stopped working. Not a
+  repo regression; 26.04's `amd64v3` libfaust build is the material difference.
+  **Mitigated by pinning `ubuntu-24.04`, not fixed.** The open question on the row is
+  whether the runner class that caused PF-036 still exists at all.
+- **PF-056** is open too and lives under "Waiting on you" — a revoked Freesound credential
+  is not something code can close.
+
 **Closed since the last rewrite** — one line each, detail in git / `docs/BUGS.md`:
+**PF-032** (two compiling patches rendered silent; the low-pass Hz contract closed
+`a4f942e`, the noise gate's att/hold/rel seconds contract closed `fedb377`, and the
+shipping-model gap WP2 left open closed 2026-10-20 — 6/6 fresh groq generations render
+clean, `docs/records/pf032-groq-remeasurement-2026-10-20.md`; **this file still ranked it Broken
+#2 for 29 days after that**);
 **PF-065** (generate.py unresolvable as an installed VST3 — config source PR #42, picker
 PR #43, install-layout PR #45; **clean-machine REAPER rehearsal PASSED 2026-09-01**,
 launcher-started, nothing hand-set, `ollama`); **PF-071** (stale XDG runtime → paid
@@ -624,13 +659,20 @@ when someone produces evidence, never by reformatting.
 
 - **The compile gate was assumed to track real plugin success; checked 2026-09-23, and
   it doesn't.** *(PF-079, high, open.)* `faust -lang cpp` accept/reject overstates
-  render-safety by 25–40pp on the committed archives — see "Broken" above for the number
-  and the two root-caused failure classes. This is exactly the kind of claim this section
+  render-safety by 11–14pp on the two full archives and the dynamics re-run — see Broken #1 for the number and
+  the two root-caused failure classes. This is exactly the kind of claim this section
   exists to track; it was missing from here even after the defect was filed, which is its
   own small instance of the thing `check.sh assumed` is supposed to catch.
+  What changed on 2026-10-20, and why this claim nonetheless stays: the prompt fix landed
+  and proved itself on six fresh groq generations of the two exact prompts — 6/6
+  render-safe, neither original mechanism present. That is evidence about *two prompts*,
+  not about the gate.
+  The 11–14pp figure is still the only measured relationship between compile rate and
+  render-safety, it was measured against a prompt that has since changed twice, and the
+  post-fix number has never been computed — which is now Next-three #1 and costs $0.
 
 - **The groq 125-cell efficacy grid answers the tier-gradient question but not the
-  generalization one — n≥3 per cell is still owed.** *(PF-031, medium, open.)* The grid
+  generalization one — n≥3 per cell is still owed.** *(PF-087, medium, open; PF-031 set the rule and is closed.)* The grid
   closed PF-011 at n=1 (2026-09-08): the groq / `openai/gpt-oss-120b` grid completed all
   125 cells and was scored ($0). Result in "Works" above: no monotonic tier gradient
   (L2–L4 flat ~84% first-try), a sharp L1 metaphor-only trough (48%), and a
@@ -659,42 +701,41 @@ when someone produces evidence, never by reformatting.
 
 ## Next three things
 
-1. *(evidence)* **Re-run the groq efficacy grid at n≥3 (PF-031).** The single dynamics
-   re-run (2026-09-09, defect #1) confirmed the prompt fix kills the `_,_)` pattern but left
-   the compile-rate verdict inside n=1 noise. A real number needs all 125 cells × 3 with
-   per-cell aggregation. `run_efficacy_study.py --provider groq` (spends quota; groq's
-   ~8k-TPM limit paces it to ~1 cell/90s, so this is a multi-day grind — resume-loop it).
-   Also owed: the makeup-gain follow-up — the dynamics few-shot stops at the compressor call
-   and the model then writes `: *makeup`; showing `: par(i, 2, *(makeup))` would need ~120
-   chars of prompt headroom back (trim one `gen_stdlib_block.py` curated entry).
-   **Correction, 2026-10-18: `.worktrees/efficacy-pf031` no longer exists** — removed in
-   the 2026-10-12 branch/worktree cleanup (see "Waiting on you" #6 below, which already
-   records that cleanup as performed). The rep-1 checkpoint survives as the committed
-   archive `bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` (plus its
-   `.PROVENANCE.md`) — resume from that file, not from a worktree that is gone. Any
-   other instruction pointing at the old worktree path is stale; this is the live
-   correction.
-2. **Capture repros for PF-072 and PF-074.** The two medium in-host findings are
-   currently unactionable — each needs the triggering patch source and the action
-   immediately before. **The capture harness landed** (PR #93, `bench/capture.py`,
-   `PLUGINFORGE_CAPTURE=1`) — what's still missing is the interactive host session
-   itself to run it in, which needs a human in a DAW, not more code.
-3. **PF-032 silent noise gate — groq re-measurement.** Highest-severity open generation
-   defect (#2). WP2 (retargeted at att/hold/rel, not the original thresh/`db2linear`
-   hypothesis) landed 2026-09-15 on `fix/pf032-gate-time-units` with a clean free-tier
-   result (6/6 vs. a confound-corrected control's 5/6 broken); the one step left is the
-   shipping-model (`groq`) benchmark, gated on separate spend authorization.
+1. *(evidence)* **Re-measure the compile-vs-render-safety gap on today's prompt
+   (PF-079).** `bench/render_oracle.py` replays a committed archive with **zero model
+   calls and zero quota**, which is how the 11–14pp figure was produced
+   (`docs/records/efficacy-adversarial-review-2026-09-23.md` §B1). The two root-caused
+   mechanisms were fixed in `system_prompt.txt` on 2026-10-20 and proved on six generations
+   of two prompts; nobody has computed what the *gap* is now. This is the one item that can
+   move the first Assumed claim, it needs no spend authorization, and every public claim
+   and every benchmark headline is downstream of it. Second step, same lane:
+   `bench/sig_check.py` reads the program
+   rather than one render, so it catches a patch that is only broken away from declared
+   defaults. It is a measurement, explicitly **not** a gate.
+2. **Measure whether showing the failed program rescues more patches (PF-081).** Broken #2.
+   The fix landed 2026-12-23 (#131); its effect is unmeasured. Compare retries with and
+   without the program on the local `ollama` lane, so no spend gate applies, and score on
+   render-safety. This is ADR-043's step 1, scoped before any routing change.
+3. **Capture repros for PF-072 and PF-074.** The two medium in-host findings are
+   unactionable until each has the triggering patch source and the action immediately
+   before it. The capture harness landed (PR #93, `bench/capture.py`,
+   `PLUGINFORGE_CAPTURE=1`); what is missing is a human session in a DAW, not more code.
+
+**Smaller, so they are not lost.** The dynamics few-shot stops at the compressor call and the
+model then writes `: *makeup`; showing `: par(i, 2, *(makeup))` needs about 120 characters of
+prompt headroom. Five shell-GUI recommendations from the ADR-044 research are not yet an ADR;
+they are in `https://claude.ai/code/artifact/b20c80d3-4762-4fb5-b9b0-4ca129f994fa`.
 
 **Authorized, parallel, not blocking the Next three.** ADR-038's cheap steps —
-**F1 landed** (PR #82, bipolar-knob arc fill), **F2/F3** (chip rows, bespoke archetype
-geometry) still open, **E1–E3** (AOT emit → wire `processBlock` → prove sound + un-gate
-`/export`). One step per session, each independently landable;
+**F1** (PR #82, bipolar-knob arc fill), **F2/F3** (PR #108, chip rows and archetype
+geometry), **E1** (PR #92, AOT emit) and **E2** (PR #105, `processBlock`) landed; **E3** (prove sound +
+un-gate `/export`) is open. One step per session, each independently landable;
 `docs/sessions/020-generated-faces-v2.md` has the order and the `file:line` traps.
 **F4 is now ADR-041 (Accepted 2026-09-15, PR #86)** — its own landing ladder (prep commit →
 `FaceContext` → `FaceVisual`/F4a → PF-052 split → offline eval/F4b → ring buffer/F4c).
 **Step 1 (prep commit) landed** — `ArchetypeLayout::VisualRegion` + `Result::visuals`,
 `rail()` returns its reserved display region instead of discarding it. Next: step 2
-(`FaceContext` + `TypefaceRegistry`) once F2/F3/E1–E3 are further along — that step's own
+(`FaceContext` + `TypefaceRegistry`) now that F2/F3 have landed — that step's own
 pause trigger applies if it's seen crowding out PF-024/PF-032. E4 remains gated behind its
 own future ADR.
 
@@ -704,6 +745,8 @@ clock — no host transport in Standalone).
 ---
 
 ## Waiting on you
+
+**Workflow pilot:** ADR-046 is accepted for local use. The operator approved the adoption publication plan on 2026-11-28; merging the draft PR still requires human semantic review.
 
 1. **Post a correction to the GRAME reply — the earlier draft was already sent, and one of
    its claims is now known wrong.** *(Corrected 2026-09-24; this item's prior text was
@@ -839,7 +882,18 @@ clock — no host transport in Standalone).
    and opens no PRs (COLLABORATION.md §2 — gate the write, never the run). Finding what a
    stranded branch actually contains is still a `git log`/`git diff origin/main...<branch>`
    read, same as always — never `..`, see that script's own docstring for why.
-7. **Untracked personal files left alone**, as always — the two notes at the repo root, the
+7. **The primary checkout has `llm/` deleted and an untracked host/llm/ beside it.**
+   *(Added 2026-11-18.)* All 21 tracked files under `llm/` read as deleted in the primary
+   checkout, with a byte-identical, untracked host/llm/ created around 2026-10-28. No
+   tracked file, document, hook or test references host/llm. `origin/main` and all seven
+   worktrees are unaffected, and the operator has confirmed the move was unintentional —
+   nothing in git was touched in recording it. The hazard is silent rather than loud:
+   `PromptPanel` resolves its script by walking parent directories for `llm/generate.py`
+   (`INTERFACE.md`, `resolveGenerateScript()` step 2), so a stray second copy can be found
+   instead of the real one with no error at all. Restoring `llm/` is one command; it is
+   the human's working tree, and a sibling session may be live in it.
+
+8. **Untracked personal files left alone**, as always — the two notes at the repo root, the
    unshipped brief skill, the product-architecture draft under bench/. The
    `design_handoff_generated_plugin_faces/` bundle from the last rewrite is **resolved,
    confirmed this session** — it was distilled into `docs/design/incant-ui/` in PR #56 (a
