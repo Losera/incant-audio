@@ -260,7 +260,9 @@ def test_a_dangling_venv_link_is_moved_and_replaced(tmp_path):
 def test_without_a_venv_it_records_the_python_with_most_packages(tmp_path, missing, best):
     package = _fake_package(tmp_path)
     shims = tmp_path / "shims"
-    for name in ("python3", "python3.14", "python3.13"):
+    # Every version the installer tries, or it would find this machine's own.
+    missing = {"python3.12": "httpx", "python3.11": "httpx", **missing}
+    for name in ("python3", "python3.14", "python3.13", "python3.12", "python3.11"):
         _shim(shims / name, f'case "$*" in "-m venv"*|*{missing.get(name, "nothing")}*) exit 1;; *import*) exit 0;; esac\n'
                             f'exec "{sys.executable}" "$@"')
     env = {**_install_env(tmp_path), "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
