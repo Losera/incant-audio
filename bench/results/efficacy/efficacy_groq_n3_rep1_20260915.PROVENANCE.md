@@ -18,7 +18,7 @@ a checkpoint or a one-off smoke record from the same run, not part of the 38-cel
   38 cells are a non-random truncation of the 125-cell grid — the run stopped, was not resumed, and
   there is no record of why. Do not compute a rate off this file alone and compare it to the
   125-cell numbers.
-- **Not schema-complete for ADR-042.** Written before that ADR (`docs/decisions.md:3286`,
+- **Not schema-complete for ADR-042.** Written before that ADR (`registry/adr/ADR-042.md`,
   `a55f63f`) was drafted — no `rep`, `system_prompt_sha`, or `faust_version` field. Once
   `prepare_resume`/`score_efficacy.py` are updated to key on `(effect_id, tier, rep)`, this file's
   38 records still need a `rep=1` backfilled onto them before they can be pooled with a completed

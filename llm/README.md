@@ -99,10 +99,10 @@ mocked-client unit tests at a real API (this actually happened 2026-07-21 — th
 From the root README series. The DELEGATE/HUMAN-OWNED tags below are vestigial
 (COLLABORATION.md §9 retired the three-mode protocol).
 
-- **P1** — **done.** ADR-011 (`docs/decisions.md`) ratifies the argv IPC mechanism this
+- **P1** — **done.** ADR-011 (`registry/adr/ADR-011.md`) ratifies the argv IPC mechanism this
   layer's `--prompt` mode implements — Accepted.
 - **P5** — re-run the full 25-prompt benchmark to settle ADR-009's ≥96% compile-rate
   prediction (committed baseline: 84%; 9-prompt subset on 2026-07-18: 89%). See
   `bench/README.md` for baseline-seeding rules.
-- **P8** — finish the ADR-008 Claude-vs-Gemini evaluation (the Gemini benchmark run
-  never completed) and draft the decision.
+- **P8** — closed. ADR-012 superseded ADR-008, and the Claude-vs-Gemini comparison was
+  never run (PF-012).

@@ -132,7 +132,9 @@ pub fn check(adrs: &BTreeMap<u32, Adr>) -> Vec<String> {
         if note.contains(['|', '\n', '\r']) {
             say("note can't contain | or a line break".into());
         }
-        for other in mentions("ADR", &adr.title).chain(mentions("ADR", note)) {
+        let amended = adr.amendments.iter().map(|a| a.title.as_str());
+        let named = [adr.title.as_str(), note].into_iter().chain(amended);
+        for other in named.flat_map(|text| mentions("ADR", text)) {
             if !adrs.contains_key(&other) {
                 say(format!("mentions {}, which does not exist", id(other)));
             }
@@ -161,9 +163,10 @@ pub fn check(adrs: &BTreeMap<u32, Adr>) -> Vec<String> {
         }
         for other in &adr.superseded_by {
             match parse_id("ADR", other) {
-                Some(o) if o != n && adrs.contains_key(&o) => {}
+                // Only a later one, so two can't replace each other.
+                Some(o) if o > n && adrs.contains_key(&o) => {}
                 _ => say(format!(
-                    "superseded_by names {other:?}, which is no other decision"
+                    "superseded_by names {other:?}, which is no later decision"
                 )),
             }
         }
@@ -178,12 +181,16 @@ pub fn check(adrs: &BTreeMap<u32, Adr>) -> Vec<String> {
         if adr.body.trim().is_empty() {
             say("has no reasoning under the facts".into());
         }
+        for a in &adr.amendments {
+            if !adr.body.contains(&a.date.to_string()) {
+                say(format!(
+                    "has an amendment of {} that the text doesn't mention",
+                    a.date
+                ));
+            }
+        }
         // A second status in the text would drift from the one above it.
-        if adr
-            .body
-            .lines()
-            .any(|l| l.starts_with("| **Status**") || l.starts_with("Status:"))
-        {
+        if adr.body.lines().any(states_a_status) {
             say("states its status again in the text. Keep it in the facts only".into());
         }
     }
@@ -215,6 +222,17 @@ pub fn check_none_lost(page: &str, adrs: &BTreeMap<u32, Adr>) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// "Status: x", "**Status:** x", "| **Status** | x |" and the like.
+fn states_a_status(line: &str) -> bool {
+    let line = line.to_lowercase();
+    line.trim_start_matches(|c: char| !c.is_alphanumeric())
+        .strip_prefix("status")
+        .is_some_and(|rest| {
+            rest.trim_start_matches(['*', '_', ' '])
+                .starts_with([':', '|'])
+        })
 }
 
 fn status_cell(adr: &Adr) -> String {

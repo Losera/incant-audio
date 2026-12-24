@@ -9,9 +9,9 @@ How to add or change one: `registry/README.md`.
 |---|---|---|---|---|
 | [ADR-025](../registry/adr/ADR-025.md) | Dev-cockpit: localhost mirror for development iteration | 2026-08-06 | — | proposed |
 | [ADR-026](../registry/adr/ADR-026.md) | Sampler / drum machine plugins: deferred | 2026-08-06 | — | proposed |
-| [ADR-036](../registry/adr/ADR-036.md) | Incant shell redesign: prototype two directions, keep a code/compile region | 2026-09-03 | 2026-09-04 | proposed |
+| [ADR-036](../registry/adr/ADR-036.md) | Incant shell redesign: prototype two directions, keep a code/compile region | 2026-09-03 | 2026-09-04 (proposed) | proposed |
 | [ADR-037](../registry/adr/ADR-037.md) | Offline generation evaluation: persist the accepted design plan, score it after the fact | 2026-09-04 | — | proposed |
-| [ADR-039](../registry/adr/ADR-039.md) | Cross-provider failover: cloud rate limits fall back to local only | 2026-09-13 | — | proposed |
+| [ADR-039](../registry/adr/ADR-039.md) | Cross-provider failover: cloud rate limits fall back to local only | 2026-09-13 | — | proposed · ADR-049 says it is folded in there |
 | [ADR-040](../registry/adr/ADR-040.md) | Hardware envelope for local generation: measure before optimizing | 2026-09-13 | — | proposed |
 | [ADR-043](../registry/adr/ADR-043.md) | Model routing for generation efficacy: show the model its own failing program before escalating it | 2026-10-09 | — | proposed |
 | [ADR-044](../registry/adr/ADR-044.md) | Professional-grade generated GUIs: an authored design system, art-directed by the model | 2026-10-09 | — | proposed |
@@ -43,7 +43,7 @@ How to add or change one: `registry/README.md`.
 | [ADR-030](../registry/adr/ADR-030.md) | Do not adopt LangGraph to orchestrate the generation pipeline | 2026-08-27 | 2026-09-13 | accepted |
 | [ADR-031](../registry/adr/ADR-031.md) | Knowledge tooling: an ID-resolution test and a headless graph emitter, not an Obsidian vault | 2026-08-27 | — | accepted |
 | [ADR-032](../registry/adr/ADR-032.md) | In-plugin provider/model selection and a plugin-read config file (narrow v1) | 2026-08-29 | — | accepted |
-| [ADR-033](../registry/adr/ADR-033.md) | Pre-generation design-plan review ("recommend" action) | 2026-08-31 | — | accepted |
+| [ADR-033](../registry/adr/ADR-033.md) | Pre-generation design-plan review ("recommend" action) | 2026-08-31 | — | accepted · with conditions, see the text |
 | [ADR-034](../registry/adr/ADR-034.md) | A single-purpose reproduction container for issue #26 | 2026-09-01 | — | accepted |
 | [ADR-035](../registry/adr/ADR-035.md) | Per-plugin generated faces: UiIr schema 3 + a scoped face renderer | 2026-09-03 | — | accepted |
 | [ADR-038](../registry/adr/ADR-038.md) | Re-sequence generated-face richness and plugin export ahead of Phase 6 | 2026-09-09 | — | accepted |

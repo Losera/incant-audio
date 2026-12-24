@@ -417,7 +417,7 @@ does not cover machine loss. ADR-046 records the commands and limitations.
 
 | Location | Belongs there | Does not |
 |---|---|---|
-| **CLAUDE.md** | Stack, architecture, the "Do not" list, file map, pointers to ADRs. Durable facts. | Current status (→ `STATUS.md`), decision rationale (→ `docs/decisions.md`), process (→ here). |
+| **CLAUDE.md** | Stack, architecture, the "Do not" list, file map, pointers to ADRs. Durable facts. | Current status (→ `STATUS.md`), decision rationale (→ `registry/adr/`), process (→ here). |
 | **STATUS.md** | Current state: what works, what's broken, what's assumed, next three, blocked-on-human. Rewritten, never appended. | Durable architecture (→ CLAUDE.md), rationale (→ ADRs). |
 | **COLLABORATION.md** | The gate, the evidence bar, report formats, this table. | Project facts, ADR content, status. |
 | **`registry/adr/`** | One file per decision, listed in `docs/decisions.md`. Superseded, never deleted. | Status (→ `STATUS.md`), process (→ here). |

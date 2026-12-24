@@ -38,7 +38,7 @@ Abandoned uncommitted WIP: **+553 / −54 across 16 files**, 18 commits behind
 `main`. A deterministic provider-fallback feature (touches `llm/providers.py`,
 `llm/generate.py`, `PromptPanel.{cpp,h}`), plus a `docs/decisions.md` entry it
 drafted as "ADR-028" — **that number is now the Context-clear handoff protocol**
-(`docs/decisions.md:1166`), so this ADR text was orphaned when the number was
+(`registry/adr/ADR-028.md`), so this ADR text was orphaned when the number was
 reassigned. Its direction (explicit deterministic fallback) is *arguably*
 distinct from ADR-032 alternative 4's rejected *automatic* failover. The diff
 was bundled for review; the human decides revive-as-a-real-ADR vs discard.

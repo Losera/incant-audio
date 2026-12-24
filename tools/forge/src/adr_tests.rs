@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 const GOOD: &str = "+++\ntitle = \"Use Faust\"\nstatus = \"accepted\"\ndate = 2026-04-28\n\
     decided = 2026-05-01\nnote = \"see ADR-002\"\n\n\
-    [[amendment]]\ndate = 2026-06-01\ntitle = \"Only 2.x\"\n+++\n\n**Context:** why.\n";
+    [[amendment]]\ndate = 2026-06-01\ntitle = \"Only 2.x\"\n+++\n\n**Context:** why.\n\nAmended 2026-06-01.\n";
 
 /// A throwaway repository with ADR-001 and ADR-002.
 struct Repo(PathBuf);
@@ -110,7 +110,32 @@ fn each_kind_of_bad_record_is_named() {
             "title = \"Only 2.x\"\nstatus = \"superseded\"",
             "an amendment can't be superseded",
         ),
-        ("**Context:** why.", "", "no reasoning"),
+        (
+            "**Context:** why.\n\nAmended 2026-06-01.",
+            "",
+            "no reasoning",
+        ),
+        ("Amended 2026-06-01", "Amended", "amendment of 2026-06-01"),
+        ("Only 2.x", "See ADR-777", "mentions ADR-777"),
+        ("\"Use Faust\"", "\"Use\\nFaust\"", "title can't contain"),
+        ("\"Only 2.x\"", "\"Only\\r2.x\"", "title can't contain"),
+        ("\"see ADR-002\"", "\"a\\nb\"", "note can't contain"),
+        ("\"see ADR-002\"", "\"a\\rb\"", "note can't contain"),
+        (
+            "**Context:**",
+            "**Status:** Proposed\n",
+            "states its status again",
+        ),
+        (
+            "**Context:**",
+            "| Status | Proposed |\n",
+            "states its status again",
+        ),
+        (
+            "**Context:**",
+            "- *Status*: Proposed\n",
+            "states its status again",
+        ),
         (
             "**Context:**",
             "Status: Proposed\n",
@@ -194,4 +219,18 @@ fn the_page_groups_by_status_and_shows_what_waits() {
     ] {
         assert!(page.contains(part), "{part}\nnot in\n{page}");
     }
+}
+
+#[test]
+fn two_decisions_cant_replace_each_other() {
+    let repo = Repo::new("cycle");
+    for (file, other) in [("ADR-001.md", "ADR-002"), ("ADR-002.md", "ADR-001")] {
+        let by = format!("\"superseded\"\nsuperseded_by = [\"{other}\"]");
+        repo.write(file, &GOOD.replace("\"accepted\"", &by));
+    }
+    let problems = repo.problems();
+    assert!(
+        problems.contains("ADR-002.md: superseded_by names \"ADR-001\""),
+        "{problems}"
+    );
 }
