@@ -622,6 +622,19 @@ def cents(f_hz: float, ref_hz: float) -> float:
     return float(1200.0 * np.log2(f_hz / ref_hz))
 
 
+def autocorrelate(x: np.ndarray) -> np.ndarray:
+    """Autocorrelation at lags 0..n-1, by FFT.
+
+    Same numbers as np.correlate(x, x, "full")[n-1:] to rounding, in O(n log n)
+    rather than O(n^2). The direct form also calls threaded BLAS once per lag, and
+    on a busy machine those threads spin: one second of audio took over a minute.
+    Zero-padding to at least 2n-1 keeps the circular wrap out of the result.
+    """
+    size = 1 << (2 * x.size - 1).bit_length()
+    spectrum = np.fft.rfft(x, size)
+    return np.fft.irfft(spectrum.real ** 2 + spectrum.imag ** 2, size)[:x.size]
+
+
 def fundamental_hz(y: np.ndarray, sr: int = SR,
                    f_min: float = PITCH_F_MIN, f_max: float = PITCH_F_MAX,
                    peak_ratio: float = 0.9) -> tuple[float, float]:
@@ -642,7 +655,7 @@ def fundamental_hz(y: np.ndarray, sr: int = SR,
     if x.size < 2 or not np.any(x):
         return 0.0, 0.0
 
-    ac = np.correlate(x, x, mode="full")[x.size - 1:]
+    ac = autocorrelate(x)
     if ac[0] <= 0:
         return 0.0, 0.0
     ac = ac / ac[0]

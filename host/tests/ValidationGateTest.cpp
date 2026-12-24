@@ -22,12 +22,15 @@
 
 #include "../Source/PluginProcessor.h"
 #include "AwaitDspReady.h"
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
 #include <string>
+#include <thread>
 
 // libfaust leaks its parser buffers on every compile (FAUST_scan_buffer, inside
 // libfaust.so): third-party, not reachable from anything this repo can free.
@@ -309,6 +312,48 @@ int main()
         check(p.currentSourceForTest() == good,
               "swap-preservation: currentSource still names the original patch, not the "
               "rejected one");
+    }
+
+    // ── PF-089: several plugins compiling at once ─────────────────────────
+    // libfaust keeps its compiler state in globals. Without the lock FaustEngine's
+    // constructor turns on, these compiles corrupt each other: a bogus error, or a
+    // crash that ends this program before its summary line.
+    {
+        constexpr int kPlugins = 4, kRounds = 8;
+        std::array<PluginForgeProcessor, kPlugins> plugins;
+        std::atomic<int> finished { 0 }, failed { 0 };
+        std::mutex m;
+        juce::String firstError;
+        for (auto& p : plugins)
+        {
+            p.prepareToPlay(kSampleRate, kBlockSize);
+            p.onFaustCompileSuccess = [&](const FaustEngine::ParamList&) { ++finished; };
+            p.onFaustCompileFailure = [&](const juce::String& err, const juce::String&)
+            {
+                const std::lock_guard<std::mutex> lock(m);
+                if (failed++ == 0) firstError = err;
+                ++finished;
+            };
+        }
+
+        bool timedOut = false;
+        for (int round = 0; round < kRounds && ! timedOut; ++round)
+        {
+            for (int i = 0; i < kPlugins; ++i)
+                plugins[static_cast<size_t>(i)].loadFaustCode(
+                    manyParamPatch(20 + round * kPlugins + i), "concurrent");
+
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            while (finished < (round + 1) * kPlugins && ! timedOut)
+            {
+                timedOut = std::chrono::steady_clock::now() > deadline;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        check(! timedOut, "concurrent compiles: every one returned");
+        check(failed == 0, "concurrent compiles: none failed ("
+                               + std::to_string(failed.load()) + " did, first: '"
+                               + firstError.toStdString() + "')");
     }
 
     std::printf("\n");

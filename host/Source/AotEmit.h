@@ -90,7 +90,7 @@ private:
 // THREAD SAFETY, needed before E2 calls this beside a live FaustEngine compile:
 // generateAuxFilesFromString shares the parser's global state with the JIT path.
 // libfaust has a process-wide lock for this, off until startMTDSPFactories() is
-// called; FaustEngine::runCompile turns it on (PF-089). libfaust's source takes
+// called; the FaustEngine constructor turns it on (PF-089). libfaust's source takes
 // that lock in this function's file too, but the two have not been run
 // concurrently here, so test that before relying on it. FaustEngine's
 // compileMutex is per instance and would not help.
