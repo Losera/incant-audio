@@ -258,7 +258,10 @@ struct TwoVersions
     juce::String first, second;
     juce::String author { "groq" };
     juce::String firstCheck { "safe" }, secondCheck { "safe" };
-    int secondSleep = 0;
+    int secondSleep = 0;          // seconds, and then no answer
+    int secondDelay = 0;          // seconds, and then the answer
+    bool secondSucceeds = true;
+    juce::String accent;          // of the face every version gets, if any
 };
 
 inline juce::File writeTwoVersions(const juce::File& dir, const juce::String& name, const TwoVersions& v)
@@ -288,6 +291,16 @@ inline juce::File writeTwoVersions(const juce::File& dir, const juce::String& na
     checks->setProperty("second", check(v.secondCheck));
     auto second = patch(v.second, "ollama", "vendor/qwen-coder:free");
     second.getDynamicObject()->setProperty("checks", juce::var(checks));
+    second.getDynamicObject()->setProperty("success", v.secondSucceeds);
+
+    auto* theme = new juce::DynamicObject();
+    theme->setProperty("accent", v.accent);
+    auto* face = new juce::DynamicObject();
+    face->setProperty("schema", 3);
+    face->setProperty("theme", juce::var(theme));
+    auto* faceAnswer = new juce::DynamicObject();
+    faceAnswer->setProperty("success", v.accent.isNotEmpty());
+    faceAnswer->setProperty("face", juce::var(face));
 
     const auto write = [&](const char* suffix, const juce::var& body)
     {
@@ -297,6 +310,7 @@ inline juce::File writeTwoVersions(const juce::File& dir, const juce::String& na
     };
     const auto firstFile  = write("_first.json", patch(v.first, v.author, "llama-3.3"));
     const auto secondFile = write("_second.json", second);
+    const auto faceFile   = write("_face.json", juce::var(faceAnswer));
     const auto log = "'" + dir.getChildFile(name + ".requests").getFullPathName() + "'";
 
     auto script = dir.getChildFile(name);
@@ -305,8 +319,9 @@ inline juce::File writeTwoVersions(const juce::File& dir, const juce::String& na
         "if grep -q '\"action\": *\"alternate\"' \"$2\"; then\n"
         // exec, so killing the script ends the wait too
         + (v.secondSleep > 0 ? "  exec sleep " + juce::String(v.secondSleep) + "\n" : juce::String())
+        + (v.secondDelay > 0 ? "  sleep " + juce::String(v.secondDelay) + "\n" : juce::String())
         + "  cat " + secondFile + "\n"
-        "elif grep -q '\"action\": *\"ui_face\"' \"$2\"; then\n  echo '{\"success\": false}'\n"
+        "elif grep -q '\"action\": *\"ui_face\"' \"$2\"; then\n  cat " + faceFile + "\n"
         "else\n  cat " + firstFile + "\nfi\n",
         false, false, "\n");
     script.setExecutePermission(true);

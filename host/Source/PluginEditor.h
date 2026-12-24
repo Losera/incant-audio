@@ -118,6 +118,8 @@ public:
     bool         recommendationVisibleForTest() const { return recommendationPanel.isVisible(); }
     bool         recommendationStaleForTest() const { return recommendationPanel.isStale(); }
     CompareStrip& compareForTest() { return compareStrip; }
+    void offerSecondVersionForTest(const juce::var& first, const juce::var& second) { offerSecondVersion(first, second); }
+    void uiFaceResultForTest(const juce::String& code, const juce::var& response);
     juce::String recommendationTitleForTest() const { return recommendationPanel.titleForTest(); }
     int          recommendationModuleCountForTest() const { return recommendationPanel.moduleCountForTest(); }
     int          recommendationControlCountForTest() const { return recommendationPanel.controlCountForTest(); }

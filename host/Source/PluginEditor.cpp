@@ -644,6 +644,11 @@ void PluginForgeEditor::offerSecondVersion(const juce::var& first, const juce::v
     showBand(compareStrip, chrome.compareH, true);
 }
 
+void PluginForgeEditor::uiFaceResultForTest(const juce::String& code, const juce::var& response)
+{
+    promptPanel.onUiFaceResult(sourceKey(code), response);
+}
+
 void PluginForgeEditor::playVersion(int index)
 {
     if (compareStrip.isSwitching() || index == compareStrip.playingIndex())

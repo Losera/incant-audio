@@ -132,6 +132,8 @@ public:
         setColour(juce::Slider::thumbColourId,            accent);
         setColour(juce::Slider::trackColourId,            accent);
         setColour(juce::Slider::rotarySliderFillColourId, accent);
+        setColour(juce::TextEditor::highlightedTextColourId, text);
+        titleColour = toColour(t.textDim, Theme::textSecondary);
 
         // The part of a control's range it hasn't reached. The design's 10% ink
         // could not be seen, so it is as strong as the outline.
@@ -219,6 +221,8 @@ public:
     // Theme::Type::label()/sectionTitle() already fixed for that role -- only
     // the FAMILY changes, the size scale this codebase already tuned per
     // role does not.
+    juce::Colour titleColour;   // section titles (UiIr.h: textDim)
+
     juce::Font displayFont(float height)
     {
         return namedFont(displayFamilyFor(themeDisplayEnum), height);

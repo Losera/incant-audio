@@ -14,8 +14,10 @@
 // 018 §A1). A UiIr::Theme may be hand-authored, produced by the post-compile
 // `ui_face` LLM call, or restored from a stale cached state blob. Before a
 // LookAndFeel is built from it (Step 3, GeneratedFaceLookAndFeel.h) its colours
-// must be checked for legibility, and any field that fails is replaced with the
-// Ember Console token for THAT ONE FIELD — never the whole Theme.
+// must be checked for legibility, and any field that fails is replaced for THAT ONE
+// FIELD — never the whole Theme. The replacement is the Ember Console token if it can
+// be read on the face's own surface, and a darker one if it can't. A surface that no
+// ink can be read on, or that lets the window show through, is replaced itself.
 //
 // Rejecting the whole face on one bad token is the mistake the GeneratedAccent
 // bone `#f5f0e6` swatch already taught this codebase once (Theme.h's "RESOLVED
@@ -307,10 +309,15 @@ namespace detail
     }
 }
 
+// Replacements, tried in order. The first is the Ember Console default, chosen for a
+// near-black surface. The rest are for the surfaces it can't be read on.
+inline const std::vector<std::string>& inks()    { static const std::vector<std::string> v { "#f5f0e6", "#050505" }; return v; }
+inline const std::vector<std::string>& dimInks() { static const std::vector<std::string> v { "#8a8378", "#45413b" }; return v; }
+inline const std::vector<std::string>& accents() { static const std::vector<std::string> v { "#ff4b1f", "#ff9a75", "#a3341c", "#6b1d0c" }; return v; }
+
 // Validate `in` against the thresholds above. Returns a Report whose `.theme`
 // is safe to build a LookAndFeel from: every failing colour field has been
-// replaced by its Ember Console default (the member initialisers of a
-// default-constructed UiIr::Theme), and `.substituted` names those fields.
+// replaced by the first colour above that passes, and `.substituted` names those fields.
 inline Report validate(const UiIr::Theme& in)
 {
     const UiIr::Theme ember {};   // member initialisers == the Ember Console tokens
@@ -326,21 +333,43 @@ inline Report validate(const UiIr::Theme& in)
         surface = parseColour(ember.surface);
     }
 
-    // ── on-surface legibility ────────────────────────────────────────────────
-    const auto enforceRatio = [&](std::string& field, const std::string& name,
-                                  const std::string& emberValue, double minRatio)
+    const auto passes = [&surface](const std::string& colour, double minRatio)
     {
-        const Rgb c = parseColour(field);
-        if (! c.valid || contrastRatio(c, surface) < minRatio)
-        {
-            field = emberValue;
-            detail::record(r, name);
-        }
+        const Rgb c = parseColour(colour);
+        return c.valid && contrastRatio(c, surface) >= minRatio;
+    };
+    const auto anyPasses = [&passes](const std::vector<std::string>& from, double minRatio)
+    {
+        return std::any_of(from.begin(), from.end(), [&](const std::string& c) { return passes(c, minRatio); });
+    };
+    // The panel is painted with the surface, so one you can see through isn't the colour
+    // it says. And on a mid-grey no ink reaches 7:1, not even black or white.
+    if (surface.a < 1.0 || (! passes(r.theme.text, kTextMinRatio) && ! anyPasses(inks(), kTextMinRatio)))
+    {
+        r.theme.surface = ember.surface;
+        detail::record(r, "surface");
+        surface = parseColour(ember.surface);
+    }
+
+    // ── on-surface legibility ────────────────────────────────────────────────
+    // The first of `from` that can be read here.
+    const auto pick = [&](const std::vector<std::string>& from, double minRatio, const std::string& fallback)
+    {
+        const auto it = std::find_if(from.begin(), from.end(), [&](const std::string& c) { return passes(c, minRatio); });
+        return it != from.end() ? *it : fallback;
+    };
+    const auto enforceRatio = [&](std::string& field, const std::string& name,
+                                  const std::vector<std::string>& from, double minRatio)
+    {
+        if (passes(field, minRatio))
+            return;
+        field = pick(from, minRatio, r.theme.text);
+        detail::record(r, name);
     };
 
-    enforceRatio(r.theme.text,    "text",    ember.text,    kTextMinRatio);
-    enforceRatio(r.theme.textDim, "textDim", ember.textDim, kTextDimMinRatio);
-    enforceRatio(r.theme.accent,  "accent",  ember.accent,  kAccentMinRatio);
+    enforceRatio(r.theme.text,    "text",    inks(),    kTextMinRatio);
+    enforceRatio(r.theme.textDim, "textDim", dimInks(), kTextDimMinRatio);
+    enforceRatio(r.theme.accent,  "accent",  accents(), kAccentMinRatio);
 
     // ── mutual separation ───────────────────────────────────────────────────
     // accent must always be distinct from text (the bone-swatch guard).
@@ -353,18 +382,15 @@ inline Report validate(const UiIr::Theme& in)
     }
     const bool policeAlt = (r.theme.accentAlt != ember.accentAlt);
 
-    // Two one-shot checks, each substituting toward the Ember token. Neither can
-    // reopen the other: the accent guard only ever moves `accent` to
-    // `ember.accent`, and the alt guard reads the post-guard `accent`. Once a
-    // field is at its Ember default the result is accepted as-is — `ember.accent`
-    // vs `ember.accentAlt` is 0.41 apart, and a `text` legible on `surface` is
-    // far from the reddish `ember.accent` in every non-pathological case.
+    // Two one-shot checks. Neither can reopen the other: the accent guard only ever moves
+    // `accent` to one of accents(), and the alt guard reads the post-guard `accent`. One of
+    // those is accepted as-is: they are reds, far from any `text` that can be read.
 
     // 1. accent must be distinct from text — the bone `#f5f0e6` guard.
-    if (r.theme.accent != ember.accent
+    if (std::find(accents().begin(), accents().end(), r.theme.accent) == accents().end()
         && colourDistance(parseColour(r.theme.accent), parseColour(r.theme.text)) < kMinSeparation)
     {
-        r.theme.accent = ember.accent;
+        r.theme.accent = pick(accents(), kAccentMinRatio, ember.accent);
         detail::record(r, "accent");
     }
 

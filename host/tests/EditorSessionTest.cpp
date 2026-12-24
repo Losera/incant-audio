@@ -4633,6 +4633,29 @@ void scenario64_failuresOpenTheSheet(const juce::File& tmp)
     check(sheet.errorTextForTest() == longError.trimEnd(), "a long message is kept whole");
     check(sheet.errorShowsItsStartForTest(), "and starts at its start");
     check(sheet.errorHeightForTest() <= 110, "in a box that leaves room for the code");
+    s.editor.setSize(900, 640);
+    check(s.editor.sheetBoundsForTest().getY() >= 44 + 100, "and some knobs stay in sight above it: " + s.editor.sheetBoundsForTest().toString());
+
+    // One line in a wide window, two in a narrow one. The box is measured at its new width.
+    s.editor.setSize(1200, 900);
+    s.editor.sheetForTest().setError(juce::String::repeatedString("a message as long as one line ", 6));
+    s.editor.resized();
+    const int wide = s.editor.sheetBoundsForTest().getHeight();
+    s.editor.setSize(700, 900);
+    const int narrow = s.editor.sheetBoundsForTest().getHeight();
+    s.editor.resized();
+    check(narrow > wide && narrow == s.editor.sheetBoundsForTest().getHeight(),
+          "a message that wraps gets its height at once: " + juce::String(wide) + ", " + juce::String(narrow) + ", then "
+              + juce::String(s.editor.sheetBoundsForTest().getHeight()));
+
+    // It reaches the prompt bar, or the band above the bar.
+    check(s.editor.sheetBoundsForTest().getBottom() == s.editor.promptBarBoundsForTest().getY(), "the sheet sits on the prompt bar");
+    s.editor.clickSamplesButtonForTest();
+    pump(50);
+    for (const auto& [name, r] : s.editor.bandsForTest())
+        if (name == "samples")
+            check(! r.isEmpty() && ! r.intersects(s.editor.sheetBoundsForTest()), "or above the samples, with no plan open");
+    s.editor.clickSamplesButtonForTest();
 
     // Nothing a failure needs is under the sheet.
     FakeGenerator::install(FakeGenerator::writeRecommendationFailureThenSuccess(tmp, "plan64.sh", "error", kTinyPatch));
@@ -5055,6 +5078,177 @@ process = _ * g, _ * g;)", 4), "a patch with a control centred on zero");
 
 } // namespace
 
+constexpr int kLookTolerance = 6;   // of 255
+
+// Compares a picture of `c` with the approved one in tests/look/. The tests around it ask
+// about one mark at a time, and a mark nobody thought of can vanish. This one sees all of
+// them. To approve a new look, run with PLUGINFORGE_UPDATE_LOOK=1 and read the pictures in
+// the diff.
+void checkLook(juce::Component& c, const juce::String& name)
+{
+    const auto now  = c.createComponentSnapshot(c.getLocalBounds(), true, 1.0f).convertedToFormat(juce::Image::RGB);
+    const auto file = juce::File(PF_LOOK_DIR).getChildFile(name + ".png");
+    if (juce::SystemStats::getEnvironmentVariable("PLUGINFORGE_UPDATE_LOOK", {}).isNotEmpty())
+    {
+        file.getParentDirectory().createDirectory();
+        file.deleteFile();
+        juce::FileOutputStream out(file);
+        check(juce::PNGImageFormat().writeImageToStream(now, out), "approved a new picture: " + name);
+        return;
+    }
+    const auto approved = juce::PNGImageFormat::loadFrom(file).convertedToFormat(juce::Image::RGB);
+    if (approved.getBounds() != now.getBounds())
+    {
+        check(false, name + ".png is " + approved.getBounds().toString() + ", the window is " + now.getBounds().toString());
+        return;
+    }
+    // Averages over small tiles, so another compiler's rounding at an edge is no failure.
+    // FreeType 2.13 and 2.15 draw all of them the same.
+    constexpr int tile = 6;
+    const juce::Image::BitmapData a(approved, juce::Image::BitmapData::readOnly), b(now, juce::Image::BitmapData::readOnly);
+    int worst = 0;
+    juce::Point<int> where;
+    juce::Rectangle<int> changed;
+    for (int y = 0; y + tile <= now.getHeight(); y += tile)
+        for (int x = 0; x + tile <= now.getWidth(); x += tile)
+        {
+            int sum[3] = {};
+            for (int dy = 0; dy < tile; ++dy)
+                for (int dx = 0; dx < tile; ++dx)
+                    for (int ch = 0; ch < 3; ++ch)
+                        sum[ch] += a.getPixelPointer(x + dx, y + dy)[ch] - b.getPixelPointer(x + dx, y + dy)[ch];
+            for (const int s : sum)
+            {
+                const int off = std::abs(s) / (tile * tile);
+                if (off > worst) { worst = off; where = { x, y }; }
+                if (off > kLookTolerance) changed = changed.isEmpty() ? juce::Rectangle<int>(x, y, tile, tile)
+                                                                      : changed.getUnion({ x, y, tile, tile });
+            }
+        }
+    snapshot(c, "look_" + name);
+    check(worst <= kLookTolerance, name + " looks like the approved picture (worst tile off by " + juce::String(worst) + " at "
+              + where.toString() + (changed.isEmpty() ? juce::String() : ", changed area " + changed.toString()) + ")");
+}
+
+ParamGridPanel& gridOf(Session& s)
+{
+    for (auto* child : s.editor.getChildren())
+        if (auto* grid = dynamic_cast<ParamGridPanel*>(child)) return *grid;
+    jassertfalse;
+    std::abort();
+}
+
+void scenario67c_approvedPictures(const juce::File& tmp)
+{
+    scenario("67c. the window looks like the approved pictures",
+             "14 wrong drawings at once, from a missing knob pointer to invisible error text, passed every other check");
+
+    // Values off the middle and a zero off the middle, so nothing mirrored looks the same.
+    const char* everything = R"(import("stdfaust.lib");
+tone  = vgroup("Tone",  hslider("Shift", 40, -30, 70, 1) + hslider("Cut", -20, -30, 70, 1) + hslider("Drive", 0.2, 0, 1, 0.01) + nentry("Wave[style:menu{'Sine':0;'Saw':1;'Square':2}]", 1, 0, 2, 1));
+space = vgroup("Space", vslider("Size", 0.7, 0, 1, 0.01) + checkbox("Freeze") + button("Hit") + nentry("Voices", 3, 1, 8, 1));
+process = _ * hgroup("All", tone + space) * 0.001, _ * hgroup("All", tone + space) * 0.001;)";
+
+    FakeGenerator::install(FakeGenerator::writeRecommendation(tmp, "plan67c.sh"));
+    Session s;
+    s.editor.setSize(900, 700);
+    check(loadAndSettle(s, everything, 8), "one of each control");
+    auto& grid = gridOf(s);
+    for (int i = 0; i < s.editor.gridControlCountForTest(); ++i)
+        if (s.editor.gridControlLabelForTest(i) == "Freeze")
+            s.processor.apvts.getParameter(ParamPool::slotId(i))->setValueNotifyingHost(1.0f);
+    pump(50);
+    s.editor.setSize(900, 700);
+    s.editor.setMeterLevelForTest(1.0f);
+    checkLook(s.editor, "auto");
+    for (const int style : { 1, 2 })
+    {
+        s.editor.clickStyleButtonForTest(style);
+        pump(20);
+        checkLook(grid, style == 1 ? "knobs" : "sliders");
+    }
+    s.editor.clickStyleButtonForTest(0);
+
+    UiIr::Theme dark, light;
+    dark.surface  = "#0e0f13"; dark.text  = "#eef2ee"; dark.textDim = "#8fa39a"; dark.accent = "#8fe3c1";
+    light.surface = "#d7d3c9"; light.text = "#1b1a17"; light.textDim = "#55524a"; light.accent = "#b3401f";
+    for (const auto& [name, theme] : { std::pair<const char*, UiIr::Theme> { "face_dark", dark }, { "face_light", light } })
+    {
+        s.editor.applyGeneratedFace(theme);
+        pump(20);
+        checkLook(grid, name);
+    }
+    // A picture is always drawn afresh, so it can't tell whether the window would be.
+    struct Repaints : juce::CachedComponentImage
+    {
+        explicit Repaints(int& n) : count(n) {}
+        void paint(juce::Graphics&) override {}
+        bool invalidateAll() override { ++count; return true; }
+        bool invalidate(const juce::Rectangle<int>&) override { return true; }   // a control in it
+        void releaseResources() override {}
+        int& count;
+    };
+    int repaints = 0;
+    grid.setCachedComponentImage(new Repaints(repaints));
+    repaints = 0;   // installing it repaints once
+    grid.setFaceAccent(true, juce::Colours::blue);
+    check(repaints > 0, "a new face is drawn at once, background and titles too");
+    grid.setCachedComponentImage(nullptr);
+
+    s.editor.applyGeneratedFace({});
+
+    // The Paths window. It used to open outside the plugin, in JUCE's own look.
+    s.editor.setOptionsOpenForTest(true);
+    juce::TextButton* paths = nullptr;
+    forEachVisible(s.editor, [&](juce::Component& c) {
+        if (auto* b = dynamic_cast<juce::TextButton*>(&c); b != nullptr && b->getButtonText().startsWith("Paths")) paths = b;
+    });
+    check(paths != nullptr, "a Paths button");
+    if (paths != nullptr)
+    {
+        paths->onClick();
+        juce::CallOutBox* box = nullptr;
+        for (auto* child : s.editor.getChildren())
+            if (auto* b = dynamic_cast<juce::CallOutBox*>(child)) box = b;
+        check(box != nullptr && s.editor.getLocalBounds().contains(box->getBounds()), "it opens a window inside the plugin's");
+        if (box != nullptr)
+        {
+            int boxes = 0;
+            forEachVisible(*box, [&](juce::Component& c) {
+                auto* e = dynamic_cast<juce::TextEditor*>(&c);
+                if (e == nullptr) return;
+                ++boxes;
+                check(e->getFont().getTypefaceName() == s.editor.promptBoxForTest().getFont().getTypefaceName(), "its text boxes use the plugin's font");
+            });
+            check(boxes == 2 && &box->getLookAndFeel() == &s.editor.promptBoxForTest().getLookAndFeel(), "and the plugin's look");
+            snapshot(s.editor, "67c_paths");
+            box->dismiss();
+        }
+        pump(50);
+        auto closing = std::make_unique<Session>();
+        closing->editor.setOptionsOpenForTest(true);
+        forEachVisible(closing->editor, [&](juce::Component& c) {
+            if (auto* b = dynamic_cast<juce::TextButton*>(&c); b != nullptr && b->getButtonText().startsWith("Paths")) paths = b;
+        });
+        paths->onClick();
+        closing.reset();
+        pump(300);
+        check(true, "closing the plugin with it open is safe");
+    }
+
+    // The prompt with a word selected, the options, a plan, and an error over the knobs.
+    s.editor.setSize(900, 900);
+    s.editor.requestRecommendationForTest("a warm filter");
+    check(pumpUntil([&] { return s.editor.recommendationModuleCountForTest() > 0; }), "a plan");
+    s.processor.loadFaustCode("import(\"stdfaust.lib\");\ngain = 0.5;\nprocess = this is not faust;\n", "look");
+    check(pumpUntil([&] { return s.editor.codeVisibleForTest(); }), "an error");
+    pump(50);
+    s.editor.setSize(900, 900);
+    s.editor.promptBoxForTest().setHighlightedRegion({ 2, 6 });
+    s.editor.setMeterLevelForTest(0.45f);
+    checkLook(s.editor, "error_and_plan");
+}
+
 void scenario67b_marks(const juce::File& tmp)
 {
     scenario("67b. every mark the look draws", "a review broke eight of these at once and nothing noticed");
@@ -5177,7 +5371,7 @@ process = _ * g * 0.001, _ * g * 0.001;)", 6), "a patch with zero near the ends"
 
     // A light face: its ink has to land on its own paper.
     UiIr::Theme paper;
-    paper.surface = "#e9e4d8"; paper.text = "#16130e"; paper.accent = "#a3341c";
+    paper.surface = "#e9e4d8"; paper.text = "#16130e"; paper.textDim = "#5a3d8c"; paper.accent = "#a3341c";
     s.editor.applyGeneratedFace(paper);
     juce::Component* grid = nullptr;
     forEachVisible(s.editor, [&](juce::Component& c) { if (dynamic_cast<ParamGridPanel*>(&c) != nullptr) grid = &c; });
@@ -5205,7 +5399,7 @@ process = _ * hgroup("All", vgroup("Tone", hslider("Gain", 0.5, 0, 1, 0.01) * hs
     });
     for (auto* c : hidden) c->setVisible(false);
     const auto title = grid->createComponentSnapshot(grid->getLocalBounds(), true, 4.0f);
-    check(count(title, juce::Colour(0xff16130e), title.getBounds()) > 30, "a group's title has the face's ink: " + juce::String(count(title, juce::Colour(0xff16130e), title.getBounds())));
+    check(count(title, juce::Colour(0xff5a3d8c), title.getBounds()) > 30, "a group's title has the face's dim ink: " + juce::String(count(title, juce::Colour(0xff5a3d8c), title.getBounds())));
     snapshot(s.editor, "67b_titles");
 }
 
@@ -5413,6 +5607,116 @@ void scenario70_aVersionThatDoesNotCompile(const juce::File& tmp)
       check(p.matchGainForTest() == 1.0f, "closing the window gives the patch its own loudness back"); }
 }
 
+void scenario71_theRestOfTheComparison(const juce::File& tmp)
+{
+    scenario("71. late answers, faces, loudness and the setting", "each of these could be taken out without a test noticing");
+
+    // Loudness, in mean squares.
+    const Loudness quiet { 0.01f, 0.01f, 1.0f }, loud { 0.01f, 0.04f, 1.0f };
+    check(std::abs(Loudness::gainToMatch(loud, quiet) - 0.5f) < 0.001f, "the louder version is turned down to the quieter one");
+    check(Loudness::gainToMatch(quiet, loud) == 1.0f, "the quieter one is never turned up");
+    check(Loudness::gainToMatch({ 0.04f, 0.04f, 1.0f }, quiet) == 1.0f, "a louder bar of music doesn't make a louder patch");
+    check(Loudness::gainToMatch({ 0.0f, 0.04f, 1.0f }, { 0.0f, 0.01f, 1.0f }) == 0.5f, "a patch that needs no input is judged by its output");
+    check(Loudness::gainToMatch(loud, { 0.01f, 1.0e-7f, 1.0f }) == Loudness::kFloor, "never by more than 20 dB");
+    check(Loudness::gainToMatch(loud, { 0.01f, 0.01f, 0.1f }) == 1.0f, "and not before both were heard");
+
+    const auto patch = [](const juce::String& code)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty("success", true);
+        o->setProperty("faust_code", code);
+        return juce::var(o);
+    };
+    {
+        installTwo(tmp, "gen71a", { kQuietVersion, "" });
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        s.editor.offerSecondVersionForTest(patch(kTinyPatch), patch(kLoudVersion));
+        check(! s.editor.compareForTest().isVisible(), "no strip: the first patch was replaced while the second was written");
+
+        playASecond(s);
+        s.processor.setMatchGain(0.1f);
+        juce::AudioBuffer<float> buffer(1, 64);
+        juce::MidiBuffer midi;
+        for (int i = 0; i < 64; ++i) buffer.setSample(0, i, 0.5f);
+        juce::AudioBuffer<float> stereo(2, 64);
+        for (int c = 0; c < 2; ++c) stereo.copyFrom(c, 0, buffer, 0, 0, 64);
+        s.processor.processBlock(stereo, midi);
+        const float first = stereo.getSample(0, 0), last = stereo.getSample(0, 63);
+        check(last > 0.9f * first && last < first, "a new gain glides, with no click: " + juce::String(first, 4) + " to " + juce::String(last, 4));
+    }
+    {
+        FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
+        v.secondSucceeds = false;
+        installTwo(tmp, "gen71b", v);
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        check(! pumpUntil([&] { return s.editor.compareForTest().isVisible(); }, 600), "no strip: a failed answer, even with code in it");
+        const auto asked = FakeGenerator::requestsFor(tmp, "gen71b", "alternate");
+        check(asked.size() == 1 && ! asked[0].hasProperty("second_provider"), "with nothing set, generate.py picks the second model");
+    }
+    {
+        const char* old = ::getenv("XDG_CONFIG_HOME");
+        const juce::String oldConfig = old != nullptr ? old : "";
+        ::setenv("XDG_CONFIG_HOME", tmp.getChildFile("cfg71").getFullPathName().toRawUTF8(), 1);
+        PluginConfig config;
+        config.secondProvider = "openrouter";
+        check(config.writeTo(PluginConfig::configFile()), "a config file that names a second provider");
+        installTwo(tmp, "gen71c", { kQuietVersion, kLoudVersion });
+        {
+            Session s;
+            check(generate(s, kQuietVersion), "the first version plays");
+            check(pumpUntil([&] { return ! FakeGenerator::requestsFor(tmp, "gen71c", "alternate").isEmpty(); }), "a second is asked for");
+        }
+        const auto asked = FakeGenerator::requestsFor(tmp, "gen71c", "alternate");
+        check(asked.size() == 1 && asked[0]["second_provider"].toString() == "openrouter", "from that provider");
+        if (oldConfig.isNotEmpty()) ::setenv("XDG_CONFIG_HOME", oldConfig.toRawUTF8(), 1);
+        else                        ::unsetenv("XDG_CONFIG_HOME");
+    }
+    {
+        // The answer is in the queue when the user sends a new prompt.
+        FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
+        v.secondDelay = 1;
+        installTwo(tmp, "gen71d", v);
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        check(pumpUntil([&] { return ! FakeGenerator::requestsFor(tmp, "gen71d", "alternate").isEmpty(); }), "a second is being written");
+        juce::Thread::sleep(2500);
+        s.editor.submitPromptForTest("something else");
+        pump(20);
+        check(! s.editor.compareForTest().isVisible(), "no strip: the user has moved on");
+    }
+    {
+        FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
+        v.accent = "#22ccaa";
+        installTwo(tmp, "gen71e", v);
+        Session s;
+        auto& strip = s.editor.compareForTest();
+        const auto accent = [&] { return juce::String(s.processor.uiIr().theme.accent); };
+        check(generate(s, kQuietVersion) && pumpUntil([&] { return strip.isVisible() && accent() == "#22ccaa"; }), "A plays, with its face");
+
+        auto* theme = new juce::DynamicObject();
+        theme->setProperty("accent", "#ff66cc");
+        auto* face = new juce::DynamicObject();
+        face->setProperty("schema", 3);
+        face->setProperty("theme", juce::var(theme));
+        auto* late = new juce::DynamicObject();
+        late->setProperty("success", true);
+        late->setProperty("face", juce::var(face));
+        const juce::var lateFace(late);
+        s.editor.uiFaceResultForTest(kLoudVersion, lateFace);
+        check(accent() == "#22ccaa", "a face made for B is not put on A");
+
+        check(switchTo(s, 1) && pumpUntil([&] { return accent() == "#22ccaa"; }), "B gets its own");
+        s.editor.uiFaceResultForTest(kLoudVersion, lateFace);
+        check(accent() == "#ff66cc", "B has another face now");
+        check(switchTo(s, 0) && accent() == "#22ccaa", "back to A, and A's face is back: " + accent());
+        check(switchTo(s, 1) && accent() == "#ff66cc", "and B's: " + accent());
+        check(FakeGenerator::requestsFor(tmp, "gen71e", "ui_face").size() == 2, "with one request for each");
+    }
+}
+
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -5503,6 +5807,8 @@ int main()
     scenario68_twoVersions(tmp);
     scenario69_noSecondVersion(tmp);
     scenario70_aVersionThatDoesNotCompile(tmp);
+    scenario71_theRestOfTheComparison(tmp);
+    scenario67c_approvedPictures(tmp);
 
     tmp.deleteRecursively();
 
