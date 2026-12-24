@@ -545,7 +545,7 @@ def generate_json(request: dict) -> dict:
         try:
             import prompt_builder
             system_prompt = prompt_builder.build_dynamic_prompt(
-                prompt, base_system_prompt=system_prompt
+                prompt, base_system_prompt=system_prompt, provider=provider
             )
         except Exception:
             pass
@@ -829,6 +829,9 @@ def log_user_prompt(request: dict, response: dict) -> None:
             "attempts": response.get("attempts", 0),
             "faust_code": response.get("faust_code"),
             "error": response.get("error"),
+            # One entry per answered request. A process serves one generation, so
+            # this is that generation's usage (ADR-011).
+            "usage": list(providers.USAGE),
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         # One open/append/close per generation: generations are seconds apart and
