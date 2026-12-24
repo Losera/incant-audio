@@ -819,8 +819,8 @@ void scenario10_stateRoundTrip()
     check(styled,
           juce::String("the reopened editor's grid is actually in rotary -- got '")
               + s2.editor.controlStyleForTest() + "'");
-    check(s2.editor.styleButtonTextForTest() == "Knobs: rotary",
-          juce::String("the reopened button caption matches -- got '")
+    check(s2.editor.styleButtonTextForTest() == "Knobs",
+          juce::String("the reopened style button matches -- got '")
               + s2.editor.styleButtonTextForTest() + "'");
 
     snapshot(s2.editor, "10b_after_restore");
@@ -1004,8 +1004,8 @@ void scenario13_styleSwitchDoesNotThrash()
         check(textHeld,   juce::String("every real-unit readout survived the flip to ") + want);
     }
 
-    check(s.editor.styleButtonTextForTest() == "Knobs: auto",
-          "the button caption tracked the round trip back to faithful");
+    check(s.editor.styleButtonTextForTest() == "Auto",
+          "the lit style button tracked the round trip back to faithful");
 
     snapshot(s.editor, "13_style_round_trip");
 }
@@ -4403,6 +4403,247 @@ void scenario59_destructorClearsProcessorCallbacks()
           "it is what would have refreshed the grid/status on a late compile");
 }
 
+// Every part of the window has a size, stays inside it, and overlaps nothing.
+void checkBands(Session& s, const juce::String& state)
+{
+    const auto bands = s.editor.bandsForTest();
+    const auto window = s.editor.getLocalBounds();
+    juce::String wrong;
+    for (size_t i = 0; i < bands.size(); ++i)
+    {
+        const auto& [name, r] = bands[i];
+        if (r.getWidth() < 20 || r.getHeight() < 6 || ! window.contains(r))
+            wrong << name << " is " << r.toString() << "; ";
+        for (size_t j = i + 1; j < bands.size(); ++j)
+            if (r.intersects(bands[j].second))
+                wrong << name << " covers " << bands[j].first << "; ";
+    }
+    check(wrong.isEmpty(), state + " at " + juce::String(s.editor.getWidth()) + "x"
+                               + juce::String(s.editor.getHeight()) + ": " + wrong);
+}
+
+void scenario61_nothingOverlapsAtAnyWidth(const juce::File& tmp)
+{
+    scenario("61. nothing overlaps, at the narrowest window or a wide one",
+             "ADR-036: the prompt shared a column with the knobs, and controls shrank to 0 px");
+
+    for (int width : { 700, 900, 1280 })
+    {
+        Session s;
+        s.editor.setSize(width, 400);
+        checkBands(s, "empty window");
+        if (! loadAndSettle(s, kFourParamPatch, 4)) { check(false, "the patch compiled"); return; }
+        s.editor.setSize(width, 400);
+        checkBands(s, "a patch");
+
+        s.editor.setOptionsOpenForTest(true);
+        checkBands(s, "options open");
+        s.editor.setPromptTextForTest(juce::String::repeatedString("a warm tape echo. ", 40));
+        pump(50);   // JUCE posts the text-changed callback
+        checkBands(s, "options open and a long prompt");
+
+        s.editor.setCodeVisibleForTest(true);
+        s.editor.filesDropped({ tmp.getChildFile("missing.wav").getFullPathName() }, 0, 0);
+        checkBands(s, "code and samples open too");
+        if (width == 700) snapshot(s.editor, "61_everything_open_700");
+    }
+
+    Session s;
+    s.editor.setSize(700, 400);
+    check(loadAndSettle(s, kGatedSawSynthPatch, 1), "the instrument compiled");
+    checkBands(s, "an instrument, with its keyboard");
+}
+
+void scenario62_promptBarGrowsWithoutResizingTheWindow()
+{
+    scenario("62. the prompt bar grows over the knobs and leaves the window alone",
+             "a host can refuse a resize, and a window that jumps while you type is worse");
+
+    Session s;
+    check(loadAndSettle(s, kFourParamPatch, 4), "the patch compiled");
+    const auto heightOf = [&](const char* band)
+    {
+        for (const auto& [name, r] : s.editor.bandsForTest())
+            if (name == band) return r.getHeight();
+        return 0;
+    };
+    const int window = s.editor.getHeight(), prompt = heightOf("prompt"), knobs = heightOf("knobs");
+
+    s.editor.setPromptTextForTest("one\ntwo\nthree\nfour");
+    pump(50);   // JUCE posts the text-changed callback
+    check(heightOf("prompt") > prompt, "the prompt box grew with its text");
+    check(heightOf("knobs") < knobs, "the room came from the knobs");
+
+    s.editor.setOptionsOpenForTest(true);
+    check(heightOf("provider") > 0, "the options are showing");
+    check(s.editor.getHeight() == window, "the window kept its height");
+
+    s.editor.setOptionsOpenForTest(false);
+    s.editor.setPromptTextForTest({});
+    pump(50);   // JUCE posts the text-changed callback
+    check(heightOf("prompt") == prompt && heightOf("knobs") == knobs, "and it all went back");
+
+    // An error opens in the bar too, and takes itself away on the next run.
+    s.processor.loadFaustCode("process = ;", "broken");
+    check(pumpUntil([&] { return s.editor.errorTextForTest().isNotEmpty(); }), "the bad patch failed");
+    checkBands(s, "an error showing");
+    check(heightOf("error") > 0, "the error is showing");
+    snapshot(s.editor, "62_error_in_the_bar");
+}
+
+void scenario65_theShellsOwnButtons(const juce::File& tmp)
+{
+    scenario("65. every button of the shell does its job, and the window fits its content",
+             "a review took out the click handlers, the slider width and the band heights, "
+             "and no test noticed");
+
+    // No generated face: the grid under test is the plain one.
+    FakeGenerator::install(FakeGenerator::writeFailure(tmp, "no_face.sh", "no face", "error"));
+
+    Session s;
+    const auto heightOf = [&s](const char* band)
+    {
+        for (const auto& [name, r] : s.editor.bandsForTest())
+            if (name == band) return r.getHeight();
+        return 0;
+    };
+    check(s.editor.switchButtonsForTest() == 6, "every on/off button tells a screen reader its state");
+
+    s.editor.clickOptionsButtonForTest();
+    check(heightOf("provider") > 0, "Options opens the options");
+    s.editor.clickOptionsButtonForTest();
+    check(heightOf("provider") == 0, "and closes them");
+
+    check(loadAndSettle(s, kFourParamPatch, 4), "the patch compiled");
+    s.editor.setGenerationModeForTest(2);
+    pump(50);
+    check(s.editor.optionsButtonTextForTest().endsWith(", add"),
+          "the options button names the mode: " + s.editor.optionsButtonTextForTest());
+    s.editor.setSize(700, 500);
+    check(s.editor.optionsButtonTextForTest() == "Add",
+          "so does a narrow one: " + s.editor.optionsButtonTextForTest());
+    s.editor.setGenerationModeForTest(1);
+    pump(50);
+    check(s.editor.optionsButtonTextForTest() == "Options",
+          "New is the narrow one's plain state: " + s.editor.optionsButtonTextForTest());
+
+    // Columns follow the width.
+    check(s.editor.gridColumnsForTest() == 4, "4 controls share one row at 700, got " + juce::String(s.editor.gridColumnsForTest()));
+    s.editor.clickStyleButtonForTest(2);
+    pump(50);
+    check(s.processor.uiStyle() == ParamGridPanel::controlStyleName(ParamGridPanel::ControlStyle::Horizontal),
+          "Sliders is stored as the style");
+    check(s.editor.gridColumnsForTest() == 1, "and gives every control a full row");
+    s.editor.clickStyleButtonForTest(1);
+    pump(50);
+    check(s.editor.styleButtonTextForTest() == "Knobs", "Knobs is lit after its click");
+    s.editor.clickStyleButtonForTest(0);
+    pump(50);
+    check(s.editor.styleButtonTextForTest() == "Auto", "Auto is lit after its click");
+
+    // In a section, a slider asks for more width than a knob.
+    {
+        Session g;
+        check(loadAndSettle(g, R"(import("stdfaust.lib");
+p(n) = hslider("P%n", 0.5, 0, 1, 0.01);
+process = _ * hgroup("Tone", p(1) + p(2) + p(3) + p(4)) * hgroup("Space", p(5) + p(6) + p(7) + p(8));)", 8), "a grouped patch compiled");
+        g.editor.setSize(700, 500);
+        check(g.editor.gridColumnsForTest() == 4, "4 to a row in Auto, got "
+                  + juce::String(g.editor.gridColumnsForTest()));
+        g.editor.clickStyleButtonForTest(2);
+        pump(50);
+        check(g.editor.gridColumnsForTest() == 2, "2 to a row as sliders, got "
+                  + juce::String(g.editor.gridColumnsForTest()));
+    }
+
+    // Samples and Code each grow the window by their band, from the user's own size.
+    for (int height : { 500, 700 })
+    {
+        s.editor.setSize(900, height);
+        s.editor.clickSamplesButtonForTest();
+        check(s.editor.samplesVisibleForTest() && s.editor.getHeight() >= height + heightOf("samples"),
+              "Samples opens and the window grows from " + juce::String(height));
+        s.editor.clickSamplesButtonForTest();
+        check(! s.editor.samplesVisibleForTest() && s.editor.getHeight() == height,
+              "Samples closes and gives it back: " + juce::String(s.editor.getHeight()));
+        s.editor.clickCodeButtonForTest();
+        check(s.editor.codeVisibleForTest() && s.editor.getHeight() >= height + heightOf("code"),
+              "so does Code");
+        s.editor.clickCodeButtonForTest();
+        check(! s.editor.codeVisibleForTest() && s.editor.getHeight() == height, "and back");
+    }
+
+    // A new patch sizes the window for the bands that are showing.
+    s.editor.setSize(900, 500);
+    s.editor.clickSamplesButtonForTest();
+    check(loadAndSettle(s, kTinyPatch, 1), "another effect compiled");
+    pump(50);
+    check(s.editor.getHeight() >= 500 + heightOf("samples"), "the samples still have their room");
+    s.editor.clickSamplesButtonForTest();
+    check(loadAndSettle(s, kGatedSawSynthPatch, 1), "an instrument compiled");
+    pump(50);
+    check(heightOf("keyboard") > 0 && s.editor.getHeight() >= 500 + heightOf("keyboard"),
+          "the keyboard has its room");
+
+    // Generate is at the bottom, so the window must not outgrow the screen.
+    juce::String big = "import(\"stdfaust.lib\");\nprocess = _";
+    for (int i = 0; i < 48; ++i)
+        big << " : *(hslider(\"p" << i << "\", 1, 0, 1, 0.01))";
+    s.processor.loadFaustCode(big + ";", "big");
+    check(pumpUntil([&] { return s.editor.gridControlCountForTest() == 48; }), "48 controls compiled");
+    pump(50);
+    const auto* screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    const int tallest = screen != nullptr ? screen->userArea.getHeight() - 60 : 0;
+    s.editor.clickSamplesButtonForTest();
+    s.editor.clickCodeButtonForTest();
+    check(s.editor.getHeight() == tallest,
+          "a big patch with everything open stops at the screen: " + juce::String(s.editor.getHeight()));
+    s.editor.clickStyleButtonForTest(2);   // sizes the window for its content again
+    pump(50);
+    check(s.editor.getHeight() == tallest, "and stays there: " + juce::String(s.editor.getHeight()));
+
+    // The prompt box: at most 104 px, and right after one jump in width.
+    Session w;
+    w.editor.setSize(1500, 500);
+    w.editor.setPromptTextForTest(juce::String::repeatedString("a warm tape echo. ", 21));
+    pump(50);
+    const auto promptH = [&w]
+    {
+        for (const auto& [name, r] : w.editor.bandsForTest())
+            if (name == "prompt") return r.getHeight();
+        return 0;
+    };
+    w.editor.setSize(700, 500);
+    const int jumped = promptH();
+    w.editor.setSize(700, 501);
+    check(jumped == promptH() && jumped > 48, "the prompt is measured at the new width: "
+              + juce::String(jumped) + " then " + juce::String(promptH()));
+    w.editor.setPromptTextForTest(juce::String::repeatedString("a warm tape echo. ", 200));
+    pump(50);
+    check(promptH() == 104, "a very long prompt scrolls: " + juce::String(promptH()));
+}
+
+void scenario63_droppedSampleOpensTheBrowser(const juce::File& tmp)
+{
+    scenario("63. dropping an audio file anywhere opens the sample browser",
+             "the browser starts hidden, and used to be the only place a drop worked");
+
+    Session s;
+    check(! s.editor.samplesVisibleForTest(), "the browser starts hidden");
+    check(! s.editor.isInterestedInFileDrag({ tmp.getChildFile("notes.txt").getFullPathName() }),
+          "a text file is refused");
+
+    const juce::StringArray sample { tmp.getChildFile("kick.wav").getFullPathName() };
+    check(s.editor.isInterestedInFileDrag(sample), "a WAV is accepted");
+    s.editor.filesDropped(sample, 10, 10);
+    check(s.editor.samplesVisibleForTest(), "the browser opened");
+
+    const auto before = s.editor.sampleBrowserStatusTextForTest();
+    check(before.containsIgnoreCase("kick.wav") || pumpUntil([&] {
+              return s.editor.sampleBrowserStatusTextForTest() != before; }),
+          "the browser reports what happened to the file");
+}
+
 // 60 — ADR-038 F2's own "done when": a small discrete nentry renders as a
 // chip row, and clicking a chip moves the ACTUAL slot value, not just the
 // widget's own idea of what's lit. Renumbered from 58 -> 60 on merge with
@@ -4569,6 +4810,10 @@ int main()
     scenario58_windowReopenRebuildsGridAndFace(tmp);
     scenario59_destructorClearsProcessorCallbacks();
     scenario60_chipEnumRendersAndToggles();
+    scenario61_nothingOverlapsAtAnyWidth(tmp);
+    scenario62_promptBarGrowsWithoutResizingTheWindow();
+    scenario63_droppedSampleOpensTheBrowser(tmp);
+    scenario65_theShellsOwnButtons(tmp);
 
     tmp.deleteRecursively();
 

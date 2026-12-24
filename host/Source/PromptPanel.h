@@ -3,11 +3,14 @@
 #include "PluginProcessor.h"
 #include "GenerationProfiles.generated.h"
 #include "Subprocess.h"
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 // ── PromptTextEditor ────────────────────────────────────────────────────────
 // A multi-line prompt box with two custom key bindings:
@@ -210,6 +213,9 @@ public:
     // has Add/Redo disabled — deliberately, so a test can drive a mode no mouse
     // click could currently reach.
     int refineModeForTest() const { return refineSelector.getSelectedId(); }
+    void clickOptionsButtonForTest() { optionsButton.onClick(); }
+    juce::String optionsButtonTextForTest() const { return optionsButton.getButtonText(); }
+    bool optionsToggleableForTest() const { return optionsButton.isToggleable(); }
     void setRefineForTest(int id) { refineSelector.setSelectedId(id, juce::sendNotification); }
 
     // Test-only. Whether Add/Redo are currently selectable — i.e. whether
@@ -228,6 +234,21 @@ public:
     juce::String currentProvider() const { return activeProvider; }
     juce::String currentModel() const { return activeModel; }
     juce::String currentPromptText() const { return promptInput.getText(); }
+
+    // ── The bar's height ─────────────────────────────────────────────────────
+    // The prompt grows with its text, and the options and the error open above it.
+    // The shell lays the panel out at preferredHeight() and re-lays it out on
+    // onHeightChanged. collapsedHeight() is the bar at rest, for sizing the window.
+    int preferredHeight() const;
+    int collapsedHeight() const;
+    std::function<void()> onHeightChanged;
+    void setOptionsOpen(bool shouldBeOpen);
+
+    // Where the shell paints the level meter, in this panel's coordinates.
+    juce::Rectangle<int> meterSlot() const;
+
+    // Every visible part's bounds, for the overlap test.
+    std::vector<std::pair<juce::String, juce::Rectangle<int>>> partsForTest() const;
 
     // Test-only (ADR-032 items 2 & 7). The provider picker's current value ("" for
     // the "auto" item) and the free-text model; setting either fires the same
@@ -347,6 +368,27 @@ private:
 
     PromptTextEditor promptInput;
     juce::TextButton  generateButton { "Generate" };
+    // Opens the row of set-once choices, and shows the two that matter most.
+    struct OptionsButton : juce::TextButton
+    {
+        void paintButton(juce::Graphics&, bool highlighted, bool down) override;
+    };
+    OptionsButton     optionsButton;
+    bool              optionsOpen = false;
+
+    struct Metrics
+    {
+        static constexpr int padX = 14, padTop = 10, gap = 6;
+        static constexpr int inputMinH = 44, inputMaxH = 104;
+        static constexpr int optionsH = 28, errorH = 84, statusH = 20;
+        static constexpr int meterW = 110, meterH = 6;
+        static constexpr int narrowW = 800;   // below this the options button is short
+    };
+    int  inputHeight() const;
+    void notifyIfHeightChanged();
+    void updateOptionsLabel();
+    std::array<juce::Component*, 6> optionWidgets();
+
     juce::TextButton  historyButton  { "History" };
     // ADR-032 item 2 / PF-065: opens a CallOutBox to set generate_script_path and
     // python_path in config.json, so a launcher-started DAW never needs a

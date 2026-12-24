@@ -2117,7 +2117,7 @@ The multi-session build order and per-gap traps are written up in
 
 | | |
 |---|---|
-| **Status** | Proposed (2026-09-03). **Amended 2026-09-04: direction picked (2a) ahead of the real-build prototype; see amendment below — §1/§2 superseded.** |
+| **Status** | **Accepted 2026-12-24 (2a, the bottom command bar; see the last amendment).** Proposed 2026-09-03. **Amended 2026-09-04: direction picked (2a) ahead of the real-build prototype; see amendment below — §1/§2 superseded.** |
 | **Date** | 2026-09-03 |
 | **Relates to** | ADR-035 (shares `ArchetypeLayout.h` and the single content-height function), ADR-024 / ADR-029 (`UiIr` — `span` drives the lattice), ADR-022 §3 (Ember tokens — unchanged), ADR-019 (no WebView — unchanged), `docs/ui_design_plan.md` (prior UI-layout analysis), `docs/sessions/010-alpha-ui-architecture.md`, `docs/sessions/019-architecture-review-pipeline-and-ui.md` (the amendment's review) |
 
@@ -2302,6 +2302,32 @@ region as well as the prompt.
   persistent region would have — this amendment is itself a judgment made from
   screenshots, not from the running Standalone, and ADR-036's original point (judge on the
   real build) is not overruled in principle, only sequenced later for this one element.
+
+---
+
+**Amendment (2026-12-24): accepted, and built**
+
+The user confirmed 2a. What the build settled:
+
+- **Title bar:** labelled buttons (`Auto | Knobs | Sliders`, `Samples`, `Code`) instead of the
+  30px glyph squares, whose meaning had to be guessed. The title still gives way first. This
+  replaces PR #119, which built the squares.
+- **Columns come from width.** Every section shares one column count, so cells line up. A cell
+  is at least 160px wide, or 280px when every control is drawn as a slider. The square-root
+  rule and `kLeftFraction` are gone. The named archetypes (`columns`, `split`, `rail`) still
+  pack by control count.
+- **The prompt bar** holds the prompt, one options button and Generate. The other choices sit
+  in a row that opens above the prompt. The bar grows over the knobs and never resizes the
+  window. A long prompt stops growing at 104px and scrolls.
+- **The sample browser is hidden until asked for.** Dropping an audio file anywhere on the
+  window opens it.
+- The error still shows in the bar and the code view is still a band. The bottom sheet comes
+  next.
+
+**§3 ("Ember tokens are unchanged") is replaced.** These changes are allowed, in their own pull
+request: outlines at 3:1 contrast or better, a green level meter, orange only for values and
+Generate, knobs with a centre value filling from the centre, and one font family in menus and
+text boxes.
 
 ---
 

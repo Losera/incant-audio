@@ -264,6 +264,7 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
         historyBrowseIndex = -1;
         promptInput.setBrowsingHistory(false);
         if (onRecommendationInvalidated) onRecommendationInvalidated();
+        notifyIfHeightChanged();
     };
 
     // Seed from the processor -- the persisted source of truth since C6, same
@@ -407,6 +408,21 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     modelField.onReturnKey  = [this] { writeConfigFromPickers(); };
     modelField.onFocusLost  = [this] { writeConfigFromPickers(); };
     addAndMakeVisible(modelField);
+
+    optionsButton.setTooltip("Plugin type, new or changed patch, provider, model, history and paths.");
+    optionsButton.setToggleable(true);
+    optionsButton.setColour(juce::TextButton::buttonOnColourId, Theme::surfaceRaised);
+    optionsButton.setColour(juce::TextButton::textColourOnId, Theme::textPrimary);
+    optionsButton.onClick = [this] { setOptionsOpen(! optionsOpen); };
+    addAndMakeVisible(optionsButton);
+    setOptionsOpen(false);
+
+    // What a screen reader calls the parts that have no caption.
+    promptInput.setTitle("Prompt");
+    familySelector.setTitle("Plugin type");
+    refineSelector.setTitle("New or changed patch");
+    providerSelector.setTitle("Provider");
+    modelField.setTitle("Model");
 
     addAndMakeVisible(statusLabel);
     statusLabel.setText("Ready.", juce::dontSendNotification);
@@ -676,6 +692,7 @@ void PromptPanel::generateDirect() { queueRequest("generate"); }
 void PromptPanel::updateActionButton()
 {
     generateButton.setButtonText(refineSelector.getSelectedId() == 4 ? "Plan" : "Generate");
+    updateOptionsLabel();
 }
 
 void PromptPanel::queueRequest(const juce::String& action, const juce::var& designPlan,
@@ -913,6 +930,7 @@ void PromptPanel::updateAutoFamilyLabel()
                              ? juce::String(activeProfile->promptBrief)
                              : "Generation family. Auto resolves deterministically from the prompt.";
     familySelector.setTooltip(currentFamilyHint);
+    updateOptionsLabel();
 }
 
 // ── Generation worker ───────────────────────────────────────────────────────
@@ -1562,6 +1580,7 @@ void PromptPanel::setError(const juce::String& fullText)
     errorBox.setText(fullText, juce::dontSendNotification);
     errorBox.setVisible(true);
     errorBox.moveCaretToTop(false);   // show the first line, not the tail
+    notifyIfHeightChanged();
 }
 
 void PromptPanel::clearError()
@@ -1571,6 +1590,7 @@ void PromptPanel::clearError()
     // defect, because the stale text then reads as this run's result.
     errorBox.setText({}, juce::dontSendNotification);
     errorBox.setVisible(false);
+    notifyIfHeightChanged();
 }
 
 void PromptPanel::setRefineModesAvailable(bool available)
@@ -1584,7 +1604,10 @@ void PromptPanel::setRefineModesAvailable(bool available)
     // actually drives today, but cheap enough to make correct rather than
     // merely likely-fine.
     if (! available && refineSelector.getSelectedId() != 1)
+    {
         refineSelector.setSelectedId(1, juce::dontSendNotification);
+        updateActionButton();
+    }
 }
 
 // ── Progress animation ──────────────────────────────────────────────────────
@@ -1705,79 +1728,151 @@ void PromptPanel::restoreFromHistory(const juce::String& prompt)
 {
     promptInput.setText(prompt, juce::dontSendNotification);
     promptInput.moveCaretToEnd();
+    notifyIfHeightChanged();
     promptInput.grabKeyboardFocus();
     promptInput.setBrowsingHistory(true);   // C6: lets up-arrow keep cycling
 }
 
 // ── Layout ──────────────────────────────────────────────────────────────────
+void PromptPanel::OptionsButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
+{
+    auto& lf = getLookAndFeel();
+    lf.drawButtonBackground(g, *this, findColour(getToggleState() ? buttonOnColourId : buttonColourId),
+                            highlighted, down);
+
+    auto r = getLocalBounds().reduced(10, 0);
+    const auto arrow = r.removeFromRight(10).toFloat().withSizeKeepingCentre(9.0f, 5.0f);
+    r.removeFromRight(6);
+
+    g.setColour(findColour(textColourOffId));
+    g.setFont(lf.getTextButtonFont(*this, getHeight()));
+    g.drawFittedText(getButtonText(), r, juce::Justification::centredLeft, 1);
+
+    // Points the way the options will move: up to open, down to close.
+    const bool up = ! getToggleState();
+    juce::Path p;
+    p.startNewSubPath(arrow.getX(), up ? arrow.getBottom() : arrow.getY());
+    p.lineTo(arrow.getCentreX(), up ? arrow.getY() : arrow.getBottom());
+    p.lineTo(arrow.getRight(), up ? arrow.getBottom() : arrow.getY());
+    g.strokePath(p, juce::PathStrokeType(1.5f));
+}
+
+int PromptPanel::inputHeight() const
+{
+    // Grows with the prompt, then scrolls.
+    return juce::jlimit(Metrics::inputMinH, Metrics::inputMaxH, promptInput.getTextHeight() + 16);
+}
+
+int PromptPanel::collapsedHeight() const
+{
+    return Metrics::padTop + Metrics::inputMinH + Metrics::gap + Metrics::statusH + Metrics::gap;
+}
+
+int PromptPanel::preferredHeight() const
+{
+    return collapsedHeight() - Metrics::inputMinH + inputHeight()
+           + (errorBox.isVisible() ? Metrics::errorH + Metrics::gap : 0)
+           + (optionsOpen ? Metrics::optionsH + Metrics::gap : 0);
+}
+
+juce::Rectangle<int> PromptPanel::meterSlot() const
+{
+    return juce::Rectangle<int>(getWidth() - Metrics::padX - Metrics::meterW,
+                                getHeight() - Metrics::gap - Metrics::statusH,
+                                Metrics::meterW, Metrics::statusH)
+        .withSizeKeepingCentre(Metrics::meterW, Metrics::meterH);
+}
+
+void PromptPanel::notifyIfHeightChanged()
+{
+    if (preferredHeight() != getHeight() && onHeightChanged)
+        onHeightChanged();
+}
+
+void PromptPanel::setOptionsOpen(bool shouldBeOpen)
+{
+    optionsOpen = shouldBeOpen;
+    optionsButton.setToggleState(optionsOpen, juce::dontSendNotification);
+    for (auto* c : optionWidgets())
+        c->setVisible(optionsOpen);
+    notifyIfHeightChanged();
+}
+
+std::array<juce::Component*, 6> PromptPanel::optionWidgets()
+{
+    return { &familySelector, &refineSelector, &providerSelector, &modelField,
+             &historyButton, &pathsButton };
+}
+
+void PromptPanel::updateOptionsLabel()
+{
+    // The two choices that decide what Generate will do stay readable while the
+    // options are closed. A narrow bar has room for one: the mode, unless it is New.
+    const auto family = selectedFamilyId() == "auto"
+        ? juce::String(GenerationProfiles::resolveAuto(promptInput.getText(), PF_IS_SYNTH != 0).displayName)
+        : familySelector.getText();
+    const auto mode = refineSelector.getSelectedId();
+    optionsButton.setButtonText(getWidth() < Metrics::narrowW ? (mode == 1 ? juce::String("Options") : refineSelector.getText())
+        : family + (mode == 2 ? ", add" : mode == 3 ? ", redo" : mode == 4 ? ", plan" : ", new patch"));
+}
+
 void PromptPanel::resized()
 {
-    // Bounds-robust: the panel lays its children out inside whatever rectangle the
-    // shell hands it (Chrome::promptH -- 220px as of 2026-08-12, not the 108px this
-    // comment named when it was written pre-split). In a shallow band the error
-    // region and progress row simply collapse to zero height rather than overflow.
-    // juce::Rectangle::removeFrom* clamps to the space available, so nothing
-    // overruns or asserts.
-    auto area = getLocalBounds();
-    const int gap = 6, buttonH = 28, progressH = 18, statusH = 20;
-
-    // Reserve the fixed control rows from the BOTTOM so the prompt + error region
-    // absorb the slack and the controls stay visible even in a shallow band.
-    auto statusR = area.removeFromBottom(statusH);
-    auto progressR = area.removeFromBottom(progressH);
+    // Carved from the bottom, so a bar squeezed by a tiny window loses the error
+    // and the options before it loses Generate.
+    const int gap = Metrics::gap;
+    auto area = getLocalBounds().reduced(Metrics::padX, 0);
     area.removeFromBottom(gap);
 
-    // Three control rows, bottom-up: actions (generateButton/historyButton),
-    // generation options (familySelector/refineSelector), and — since ADR-032 v1
-    // — the provider/model picker. Was one row until 2026-08-12 (split when 65/35
-    // narrowed the right column and refineSelector dropped to 0px, session 010 §3);
-    // the picker row is the third. Chrome::promptH funds all three.
-    auto actionRow = area.removeFromBottom(buttonH);   // generateButton, historyButton
-    area.removeFromBottom(gap);
-    auto genRow = area.removeFromBottom(buttonH);       // familySelector, refineSelector
-    area.removeFromBottom(gap);
-    // Third control row (ADR-032 item 2): providerSelector + modelField. The
-    // Chrome::promptH budget grew by (buttonH + gap) to fund it; in a shallow
-    // band it collapses the same way genRow's widgets do — the picker is a
-    // set-once preference, not needed to generate.
-    auto optRow = area.removeFromBottom(buttonH);
-    area.removeFromBottom(gap);
-
-    // Remaining top area splits between the prompt (min 60px per Prompt B, growing
-    // to ~half the slack) and the error region (everything left over).
-    const int promptH = juce::jlimit(60,
-                                     juce::jmax(60, area.getHeight() - 24),
-                                     juce::jmax(60, area.getHeight() / 2));
-    promptInput.setBounds(area.removeFromTop(promptH));
-    area.removeFromTop(gap);
-    errorBox.setBounds(area);   // may be zero-height until S3 widens the band
-
-    generateButton.setBounds(actionRow.removeFromLeft(110));
-    actionRow.removeFromLeft(gap);
-    historyButton.setBounds(actionRow.removeFromLeft(90));
-    // "Paths…" is right-aligned so it never crowds Generate; in a band too
-    // narrow for it the ComboBoxes below already collapse the same way.
-    pathsButton.setBounds(actionRow.removeFromRight(juce::jmin(72, actionRow.getWidth())));
-
-    // Family selector: generation-time family override, replacing the old
-    // Instrument/Effect kind selector (main, "deterministic plugin families";
-    // kind is now fixed to the build target, PluginEditor.h's kindForTest()).
-    // Wider than kindSelector was (150 vs 90) -- "Drum Synth"/"Granular Effect"
-    // and the "Auto -> <resolved>" label both need more room than "Effect" did.
-    // Fixed-ish width; if the band is too narrow the ComboBox collapses below
-    // its text and the user still has History + Generate.
-    familySelector.setBounds(genRow.removeFromLeft(150));
-    genRow.removeFromLeft(gap);
-    // Takes whatever is left rather than a fixed width, so the selector simply
-    // disappears in a band too narrow for it instead of overlapping familySelector.
-    refineSelector.setBounds(genRow);
-
-    // Provider picker: fixed-ish, same width as familySelector; model field takes
-    // the rest (same collapse-gracefully contract as refineSelector above).
-    providerSelector.setBounds(optRow.removeFromLeft(150));
-    optRow.removeFromLeft(gap);
-    modelField.setBounds(optRow);
-
-    progressLabel.setBounds(progressR);
+    auto statusR = area.removeFromBottom(Metrics::statusH);
+    statusR.removeFromRight(Metrics::meterW + 12);
+    progressLabel.setBounds(statusR.removeFromRight(juce::jmin(240, statusR.getWidth() / 2)));
     statusLabel.setBounds(statusR);
+    area.removeFromBottom(gap);
+
+    auto row = area.removeFromBottom(inputHeight());
+    generateButton.setBounds(row.removeFromRight(110).removeFromBottom(Metrics::inputMinH));
+    row.removeFromRight(gap);
+    optionsButton.setBounds(row.removeFromRight(getWidth() < Metrics::narrowW ? 84 : 170)
+                                .removeFromBottom(Metrics::inputMinH));
+    row.removeFromRight(gap);
+    promptInput.setBounds(row);
+
+    if (optionsOpen)
+    {
+        area.removeFromBottom(gap);
+        auto opts = area.removeFromBottom(Metrics::optionsH);
+        familySelector.setBounds(opts.removeFromLeft(150));
+        opts.removeFromLeft(gap);
+        refineSelector.setBounds(opts.removeFromLeft(80));
+        opts.removeFromLeft(gap);
+        pathsButton.setBounds(opts.removeFromRight(64));
+        opts.removeFromRight(gap);
+        historyButton.setBounds(opts.removeFromRight(68));
+        opts.removeFromRight(gap);
+        providerSelector.setBounds(opts.removeFromLeft(112));
+        opts.removeFromLeft(gap);
+        modelField.setBounds(opts);
+    }
+
+    if (errorBox.isVisible())
+    {
+        area.removeFromBottom(gap);
+        errorBox.setBounds(area.removeFromBottom(Metrics::errorH));
+    }
+
+    updateOptionsLabel();
+}
+
+std::vector<std::pair<juce::String, juce::Rectangle<int>>> PromptPanel::partsForTest() const
+{
+    std::vector<std::pair<juce::String, juce::Rectangle<int>>> out;
+    const std::pair<const char*, const juce::Component*> parts[] = {
+        { "prompt", &promptInput }, { "options button", &optionsButton }, { "generate", &generateButton },
+        { "family", &familySelector }, { "mode", &refineSelector }, { "provider", &providerSelector },
+        { "model", &modelField }, { "history", &historyButton }, { "paths", &pathsButton },
+        { "error", &errorBox }, { "status", &statusLabel }, { "progress", &progressLabel } };
+    for (const auto& [name, c] : parts)
+        if (c->isVisible()) out.push_back({ name, c->getBounds() });
+    return out;
 }
