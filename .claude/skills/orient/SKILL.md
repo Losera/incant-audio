@@ -1,7 +1,7 @@
 ---
 name: orient
 description: Session-start orientation for PluginForge — injects live repo state plus the open half of STATUS.md (Broken, Assumed, Next three, Waiting on you) instead of reading the whole file. Run this at the start of any non-trivial session, before planning work, or when returning after time away. Trigger on "where are we", "what's the status", "what needs my attention", "catch me up", "/orient".
-allowed-tools: Bash(${CLAUDE_PROJECT_DIR}/tools/status_digest.sh)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/../../../tools/status_digest.sh)
 ---
 
 # Orient
@@ -14,7 +14,7 @@ Everything under the rule is computed at load time, not recalled.
 
 ---
 
-!`${CLAUDE_PROJECT_DIR}/tools/status_digest.sh`
+!`${CLAUDE_SKILL_DIR}/../../../tools/status_digest.sh`
 
 ---
 
@@ -42,9 +42,8 @@ The digest leaves out **"Works — and how we know"**. The evidence for every cl
 
 - you need to know *how* a capability was proven, not just that it was;
 - you are about to claim something works, and want the artifact that showed it;
-- the digest printed **DIGEST INCOMPLETE**. That means STATUS.md no longer has the
-  headings `tools/status_digest.sh` reads. Read the file directly this session, then fix
-  the script or the headings. **Do not read a short digest as good news** — that
+- the digest printed **DIGEST INCOMPLETE**. It names the records it couldn't
+  read, so what they say is missing. Fix them first: `forge check` says how. **Do not read a short digest as good news** — that
   inference is what made the deleted `attention-report` skill useless for weeks.
 
 ## Ending a session

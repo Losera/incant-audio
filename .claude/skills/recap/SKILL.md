@@ -1,7 +1,7 @@
 ---
 name: recap
 description: Summarize progress on demand -- what happened in this session so far, plus what landed in the repo since the last recorded session boundary. Spoken/printed only, nothing written to disk (contrast with /handoff, which persists context for the next agent). Trigger on "recap", "recap me", "recap this session", "what have we done so far", "summarize progress", "/recap".
-allowed-tools: Bash(${CLAUDE_PROJECT_DIR}/tools/recap_git.sh)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/../../../tools/recap_git.sh)
 ---
 
 # Recap
@@ -11,7 +11,7 @@ if the user wants this preserved for a future session, that's `/handoff`, not th
 
 ## Repo state since the last session boundary
 
-!`${CLAUDE_PROJECT_DIR}/tools/recap_git.sh`
+!`${CLAUDE_SKILL_DIR}/../../../tools/recap_git.sh`
 
 That's computed, not recalled -- read it, don't guess at commit history from memory.
 "boundary none recorded" means there's no `.claude/HANDOFF.md` and no PreCompact

@@ -18,7 +18,7 @@ stay `/orient`'s. This is for "what should I work on" and "brief me from scratch
 
 Read-only. Never merges, never touches the index, never stashes.
 
-1. Run `${CLAUDE_PROJECT_DIR}/tools/status_digest.sh` for live repo state and the CI line.
+1. Run `${CLAUDE_SKILL_DIR}/../../../tools/status_digest.sh` for live repo state and the CI line.
 2. `git fetch origin --quiet`, then `git rev-list --count HEAD..origin/main`. If non-zero:
    **do not brief off the working tree's `STATUS.md` or `docs/BUGS.md`.** Read them from
    `origin/main` instead — `git show origin/main:STATUS.md` and
