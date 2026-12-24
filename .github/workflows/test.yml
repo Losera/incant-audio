@@ -34,10 +34,10 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
@@ -118,7 +118,7 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install system dependencies
         # libfaust — package names checked against packages.ubuntu.com (noble,
@@ -175,7 +175,7 @@ jobs:
       # compile, that is worth failing fast on. This is the regression guard for
       # the 2026-07-21 incident (ef.ping_pong / ef.chorus / ef.flanger).
       - name: Set up Python for prompt tests
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
@@ -244,7 +244,7 @@ jobs:
       # a same-day change.
       - name: Cache JUCE
         id: cache-juce
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/JUCE
           key: juce-7.0.9
@@ -540,7 +540,7 @@ jobs:
 
       - name: Upload editor snapshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: editor-session-snapshots
           path: artifacts/images/session_*.png
@@ -565,7 +565,7 @@ jobs:
       # diff of drawing code is not a thing anyone can actually do.
       - name: Upload UI design gallery
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ui-design-gallery
           path: artifacts/ui_gallery/
