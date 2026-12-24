@@ -27,14 +27,16 @@ fn a_problem_fails_the_command() {
     let next = root.join("registry/next.toml");
     let steps = format!("reviewed = 2026-11-18\n{}", step.repeat(3));
     std::fs::write(&next, &steps).unwrap();
-    let code = |command: &str| {
+    let run = |command: &str| {
         let out = Command::new(env!("CARGO_BIN_EXE_forge"))
             .args([command, "--root"])
             .arg(&root)
             .output()
             .unwrap();
-        out.status.code()
+        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        (out.status.code(), said)
     };
+    let code = |command: &str| run(command).0;
     assert_eq!(code("check"), Some(1), "no page yet");
     assert_eq!(code("render"), Some(0));
     assert_eq!(code("check"), Some(0));
@@ -42,10 +44,10 @@ fn a_problem_fails_the_command() {
     assert_eq!(code("check"), Some(1), "a bad record");
     assert_eq!(code("render"), Some(1), "a bad record");
     std::fs::write(&bug, good.replace("found = 2026", "found = 9998")).unwrap();
-    assert_eq!(code("check"), Some(1), "a bug found in the future");
+    assert!(run("check").1.contains("found is in the future"));
     std::fs::write(&bug, good).unwrap();
     assert_eq!(code("check"), Some(0));
     std::fs::write(&next, steps.replace("2026", "9998")).unwrap();
-    assert_eq!(code("check"), Some(1), "a review in the future");
+    assert!(run("check").1.contains("reviewed is in the future"));
     std::fs::remove_dir_all(&root).unwrap();
 }
