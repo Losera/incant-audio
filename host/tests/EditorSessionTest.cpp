@@ -4633,6 +4633,29 @@ void scenario64_failuresOpenTheSheet(const juce::File& tmp)
     check(sheet.errorTextForTest() == longError.trimEnd(), "a long message is kept whole");
     check(sheet.errorShowsItsStartForTest(), "and starts at its start");
     check(sheet.errorHeightForTest() <= 110, "in a box that leaves room for the code");
+    s.editor.setSize(900, 640);
+    check(s.editor.sheetBoundsForTest().getY() >= 44 + 100, "and some knobs stay in sight above it: " + s.editor.sheetBoundsForTest().toString());
+
+    // One line in a wide window, two in a narrow one. The box is measured at its new width.
+    s.editor.setSize(1200, 900);
+    s.editor.sheetForTest().setError(juce::String::repeatedString("a message as long as one line ", 6));
+    s.editor.resized();
+    const int wide = s.editor.sheetBoundsForTest().getHeight();
+    s.editor.setSize(700, 900);
+    const int narrow = s.editor.sheetBoundsForTest().getHeight();
+    s.editor.resized();
+    check(narrow > wide && narrow == s.editor.sheetBoundsForTest().getHeight(),
+          "a message that wraps gets its height at once: " + juce::String(wide) + ", " + juce::String(narrow) + ", then "
+              + juce::String(s.editor.sheetBoundsForTest().getHeight()));
+
+    // It reaches the prompt bar, or the band above the bar.
+    check(s.editor.sheetBoundsForTest().getBottom() == s.editor.promptBarBoundsForTest().getY(), "the sheet sits on the prompt bar");
+    s.editor.clickSamplesButtonForTest();
+    pump(50);
+    for (const auto& [name, r] : s.editor.bandsForTest())
+        if (name == "samples")
+            check(! r.isEmpty() && ! r.intersects(s.editor.sheetBoundsForTest()), "or above the samples, with no plan open");
+    s.editor.clickSamplesButtonForTest();
 
     // Nothing a failure needs is under the sheet.
     FakeGenerator::install(FakeGenerator::writeRecommendationFailureThenSuccess(tmp, "plan64.sh", "error", kTinyPatch));
