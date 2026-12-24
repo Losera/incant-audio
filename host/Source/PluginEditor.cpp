@@ -43,6 +43,12 @@ int parseFaustErrorLine(const juce::String& error)
     return sawDigit ? line : 0;
 }
 
+// What a saved face is filed under: the source it was made for.
+juce::String sourceKey(const juce::String& source)
+{
+    return juce::String(source.hashCode64());
+}
+
 // ADR-035 §5/A3b. llm/ui_face.py's kind_of map only special-cases two exact
 // lowercase strings -- "button" and "checkbutton" (PF-005: neither may render
 // continuous) -- and "meter" (never a control). Every other value is treated
@@ -79,18 +85,12 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // LookAndFeel first.
     setLookAndFeel(&lnf);
 
-    // Two-panel authoring screen (Track 1.1). Wider than the pre-split shell so
-    // the left preview/grid column has room to breathe next to the right prompt
-    // column. Height is the max(right column, grid) + vertical chrome; 500 fits
-    // both an empty grid and the fixed 276px right column comfortably.
-    setSize(900, 500);
+    setSize(kDefaultWindowW, kDefaultWindowH);
 
-    // Resizable: prompt band and grid both flex, and the code band appears/disappears
-    // under the split. Minimum width keeps both columns wide enough to be usable
-    // at the 65/35 split (432 grid + 232 prompt at kMinWindowW, after margins +
-    // divider); minimum height keeps the fixed right column visible.
+    // At the minimum width the title bar's buttons and the whole options row still
+    // fit (EditorSessionTest scenario 61).
     setResizable(true, true);
-    setResizeLimits(kMinWindowW, kMinWindowH, 1600, 1200);
+    setResizeLimits(kMinWindowW, kMinWindowH, 1600, kMaxWindowH);
 
     addAndMakeVisible(promptPanel);
     addAndMakeVisible(paramGridPanel);
@@ -109,21 +109,39 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // (FaustEngine.h:338); resized() sets the real visibility every layout pass.
     addChildComponent(keyboardPanel);
 
-    // Sample browser stays unconditional -- NOT gated the same way. It feeds
+    // The sample browser opens from its button or a dropped file, and is NOT tied
+    // to the instrument boolean the way the keyboard is. It feeds
     // the audition input bus for auditioning a generated EFFECT against a real
     // source (PluginProcessor.h's "Sample audition" block, loadAuditionSample),
     // which is the opposite of the instrument case the keyboard boolean tracks.
     // Gating both bands on one boolean would hide the sample browser for
     // exactly the patches it exists to serve.
-    addAndMakeVisible(sampleBrowserPanel);
+    addChildComponent(sampleBrowserPanel);
 
-    // The read-only Faust view (ux_roadmap Phase 3a). Still an invisible child
-    // with no layout space UNTIL the user asks for it: this is a no-code tool and
-    // must not open on a wall of DSL. The band it takes when shown (Chrome::codeH)
-    // has been reserved in resized() and updateWindowSizeForParams() since the
-    // Task-0 split — the plumbing was finished long before the panel was.
-    addChildComponent(codeEditorPanel);
     addChildComponent(recommendationPanel);
+
+    addChildComponent(compareStrip);
+    compareStrip.onPick = [this](int i) { playVersion(i); };
+    compareStrip.onKeep = [this]
+    {
+        const bool byKey = compareStrip.keepButton().hasKeyboardFocus(false);
+        endComparison();
+        if (byKey)
+            promptPanel.focusPrompt();   // the button is gone, and focus has to be somewhere
+    };
+    promptPanel.onSecondVersion = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
+        (juce::var first, juce::var second)
+    {
+        if (safeThis != nullptr) safeThis->offerSecondVersion(first, second);
+    };
+
+    // Last, so it covers the bands above. Hidden until something fails or the user
+    // asks: this is a no-code tool and must not open on a wall of DSL.
+    addChildComponent(codeEditorPanel);
+    codeEditorPanel.onClose = [this] { setCodeViewVisible(false); };
+    closeSheetOnEscape(promptPanel);
+    closeSheetOnEscape(sampleBrowserPanel);
+    promptPanel.onErrorChanged = [this] { showCurrentError(); };
 
     promptPanel.onRecommendationReady = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
         (const juce::var& plan, const juce::String& provider, const juce::String& model)
@@ -147,10 +165,19 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // the compile-success callback -- see its own header comment for why
     // reading it back here is safe without a per-request stamp.
     promptPanel.onUiFaceResult = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
-        (juce::var response)
+        (const juce::String& key, juce::var response)
     {
         if (safeThis == nullptr)
             return;
+        if (key != sourceKey(safeThis->processor.currentSource()))
+        {
+            // The user switched versions while this was on its way. Ask again next time.
+            if (safeThis->compareStrip.isVisible())
+                for (int i = 0; i < 2; ++i)
+                    if (auto& v = safeThis->compareStrip.version(i); key == sourceKey(v.code))
+                        v.faceAsked = false;
+            return;
+        }
         if (! response.isObject())
             return;   // any failure: deterministic layout stays
         if (! static_cast<bool>(response.getProperty("success", false)))
@@ -171,7 +198,11 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         // is the patch this face was produced for -- the request rode the
         // compile that committed it.
         safeThis->processor.setUiIr(
-            face, juce::String(safeThis->processor.currentSource().hashCode64()));
+            face, key);
+        // While a switch is compiling, what the leaving version comes back with is
+        // already copied, so this has to reach the copy.
+        if (auto& strip = safeThis->compareStrip; strip.isVisible() && key == sourceKey(strip.current().code))
+            strip.current().face = face;
     };
     recommendationPanel.onGenerate = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
         (const juce::var& plan, const juce::String& provider, const juce::String& model)
@@ -197,8 +228,38 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     addAndMakeVisible(codeToggle);
     codeToggle.onClick = [this] { setCodeViewVisible(! codeEditorPanel.isVisible()); };
 
-    addAndMakeVisible(styleToggle);
-    styleToggle.onClick = [this] { cycleControlStyle(); };
+    addAndMakeVisible(samplesToggle);
+    samplesToggle.setTooltip("Find or load a sample to play through the plugin. "
+                             "You can also drop an audio file on the window.");
+    samplesToggle.onClick = [this] { setSamplesVisible(! sampleBrowserPanel.isVisible()); };
+
+    // Written through the PROCESSOR, not straight to the panel: it owns the stored
+    // value and its callback applies it here, so the buttons, the state blob and a
+    // second editor cannot diverge.
+    using Style = ParamGridPanel::ControlStyle;
+    static constexpr std::array<Style, 3> styles { Style::Faithful, Style::Rotary, Style::Horizontal };
+    static constexpr std::array<const char*, 3> styleNames { "Auto", "Knobs", "Sliders" };
+    static constexpr std::array<const char*, 3> styleTips {
+        "Draw each control the way the patch asks for", "Draw every control as a knob",
+        "Draw every control as a slider" };
+    for (size_t k = 0; k < styleButtons.size(); ++k)
+    {
+        auto& b = styleButtons[k];
+        b.setButtonText(styleNames[k]);
+        b.setTooltip(styleTips[k]);
+        b.setConnectedEdges((k > 0 ? juce::Button::ConnectedOnLeft : 0)
+                            | (k + 1 < styleButtons.size() ? juce::Button::ConnectedOnRight : 0));
+        b.onClick = [this, k] { processor.setUiStyle(ParamGridPanel::controlStyleName(styles[k])); };
+        addAndMakeVisible(b);
+    }
+    for (auto* b : { &codeToggle, &samplesToggle, &styleButtons[0], &styleButtons[1], &styleButtons[2] })
+    {
+        b->setToggleable(true);   // so a screen reader says whether it is on
+        b->setColour(juce::TextButton::buttonOnColourId, Theme::textPrimary);
+        b->setColour(juce::TextButton::textColourOnId,   Theme::background);
+    }
+
+    promptPanel.onHeightChanged = [this] { resized(); };
 
     // Come up in whatever style is stored, not the default -- a project reopened
     // with rotaries must not snap back to sliders. Applied before any compile, so
@@ -247,22 +308,25 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         juce::MessageManager::callAsync([safeThis, error, attemptedSource]
         {
             if (safeThis == nullptr) return;
-            safeThis->promptPanel.setStatus(
-                "Faust compile error: " + error.substring(0, 200));
-            // Full, untruncated stderr (C6) -- PromptPanel.h's setError() has
-            // documented "the shell can route Faust-compiler stderr here
-            // instead of truncating into the status label" since before this
-            // call existed; this is what actually wires it.
+            auto& strip = safeThis->compareStrip;
+            if (strip.isVisible() && strip.isSwitching())
+            {
+                const int tried = strip.pendingIndex();
+                const bool ours = attemptedSource == strip.version(tried).code;
+                strip.setPending(-1);   // the patch that was playing still is
+                if (ours)
+                {
+                    strip.markBroken(tried);
+                    safeThis->promptPanel.setStatus("That version didn't compile, so the other one is still playing.");
+                    return;
+                }
+            }
+            safeThis->promptPanel.setStatus("The new patch didn't compile.");
+            // What was ATTEMPTED, not the source of record: PF-022 keeps
+            // currentSource() at the last patch that compiled, and the marked line
+            // would point into unrelated code.
+            safeThis->codeEditorPanel.showFailedSource(attemptedSource, parseFaustErrorLine(error));
             safeThis->promptPanel.setError(error);
-            // Show what was actually ATTEMPTED, not the source of record --
-            // PF-022 means currentSource() still holds the last SUCCESSFUL
-            // compile, so without this the code view would keep showing old,
-            // unrelated code while highlightErrorLine() pointed at an
-            // arbitrary line inside it. attemptedSource is the same string
-            // FaustEngine just failed to compile, threaded through
-            // onFaustCompileFailure's second parameter for exactly this.
-            safeThis->codeEditorPanel.showSource(attemptedSource);
-            safeThis->codeEditorPanel.highlightErrorLine(parseFaustErrorLine(error));
         });
     };
 
@@ -297,6 +361,17 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             if (safeThis->promptPanel.priorSourceDroppedForTest())
                 status += "  (prior source dropped — refine became a fresh generation)";
             safeThis->promptPanel.setStatus(status);
+            const auto source = safeThis->processor.currentSource();
+            auto& strip = safeThis->compareStrip;
+            if (strip.isVisible())
+            {
+                // Anything but the version just picked is another project or a new patch.
+                if (strip.isSwitching() && source == strip.version(strip.pendingIndex()).code)
+                    strip.setPlaying(strip.pendingIndex());
+                else
+                    safeThis->endComparison();
+            }
+
             const auto rebuild = safeThis->rebuildGridAndFace(params);
             const UiIr::Layout& layoutToApply = rebuild.layout;
             const bool haveCachedFace = rebuild.usedCachedFace;
@@ -316,7 +391,9 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             // Skipped entirely when a cached face was just restored (ADR-035
             // A5): the accepted face is already on screen and re-requesting it
             // would only spend quota to reproduce it.
-            if (! haveCachedFace)
+            // Switching back and forth asks once for each version.
+            const bool asked = strip.isVisible() && std::exchange(strip.current().faceAsked, true);
+            if (! haveCachedFace && ! asked)
             {
                 juce::Array<juce::var> paramsJson;
                 for (const auto& p : params)
@@ -347,12 +424,14 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
                     reqObj->setProperty("action", "ui_face");
                     reqObj->setProperty("params", paramsJson);
                     reqObj->setProperty("is_instrument", safeThis->processor.isInstrumentForTest());
+                    // The prompt that made this patch, not what is in the box now:
+                    // that may be a draft the user never sent.
                     // Best-effort context for the LLM (archetype/tone cues),
                     // not a validated or identity-bearing field -- ui_face.py
                     // reads it as free text with a "" default and never
                     // rejects on it, same treatment as generate.py's own
                     // prompt field.
-                    reqObj->setProperty("prompt", safeThis->promptPanel.currentPromptText());
+                    reqObj->setProperty("prompt", safeThis->processor.livePrompt());
                     const auto provider = safeThis->promptPanel.currentProvider();
                     const auto model = safeThis->promptPanel.currentModel();
                     // Omitted when empty -- an explicit "" would defeat
@@ -365,15 +444,19 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
                     // constructor) once the request completes -- see
                     // lastDerivedComponentsForUiFace's header comment.
                     safeThis->lastDerivedComponentsForUiFace = rebuild.derivedComponents;
-                    safeThis->promptPanel.requestUiFace(juce::var(reqObj));
+                    safeThis->promptPanel.requestUiFace(juce::var(reqObj), sourceKey(source));
                 }
             }
+            // After the face request above, so the worker takes that one first. A second
+            // version can take minutes.
+            safeThis->promptPanel.patchIsLive(source);
             // The source of record is committed in the same success branch that
             // fires this callback (PluginProcessor.cpp:180-181), so by the time
             // this message-thread hop runs, currentSource() is the patch that
             // just went live. Pushed unconditionally, even while the view is
             // hidden, so revealing it is instant and never shows a stale patch.
             safeThis->codeEditorPanel.showSource(safeThis->processor.currentSource());
+            safeThis->promptPanel.clearError();
             // Same "source of record already committed" reasoning as showSource()
             // above: a patch just went live, so Add/Redo now have something to
             // add to or redo from. The panel's OWN constructor already seeds this
@@ -467,9 +550,8 @@ PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
     // either a fresh compile or processor.lastPublishedParamsForReplay(), and
     // in both cases the right face is whatever is cached for the CURRENT
     // source, if anything is.
-    const juce::String sourceKey =
-        juce::String(processor.currentSource().hashCode64());
-    const UiIr::Layout cachedFace = processor.uiIrForRestoredSource(sourceKey);
+    const juce::String key = sourceKey(processor.currentSource());
+    const UiIr::Layout cachedFace = processor.uiIrForRestoredSource(key);
     const bool haveCachedFace = (cachedFace.schema == 3);
 
     const UiIr::Layout& layoutToApply = haveCachedFace ? cachedFace : derivedLayout;
@@ -483,7 +565,7 @@ PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
     // Hand the layout back to the processor so it rides the state blob,
     // stamped with the key of the source it describes (ADR-035 A5). Also
     // correct on a reopen: re-stamping what was already stored is a no-op.
-    processor.setUiIr(layoutToApply, sourceKey);
+    processor.setUiIr(layoutToApply, key);
 
     return { layoutToApply, haveCachedFace, derivedLayout.components };
 }
@@ -493,78 +575,200 @@ void PluginForgeEditor::applyControlStyle(const juce::String& styleName)
     const auto s = ParamGridPanel::controlStyleFromName(styleName);
     paramGridPanel.setControlStyle(s);
 
-    switch (s)
-    {
-        case ParamGridPanel::ControlStyle::Rotary:     styleToggle.setButtonText("Knobs: rotary"); break;
-        case ParamGridPanel::ControlStyle::Horizontal: styleToggle.setButtonText("Knobs: sliders"); break;
-        case ParamGridPanel::ControlStyle::Faithful:   styleToggle.setButtonText("Knobs: auto"); break;
-    }
+    styleButtons[0].setToggleState(s == ParamGridPanel::ControlStyle::Faithful,   juce::dontSendNotification);
+    styleButtons[1].setToggleState(s == ParamGridPanel::ControlStyle::Rotary,     juce::dontSendNotification);
+    styleButtons[2].setToggleState(s == ParamGridPanel::ControlStyle::Horizontal, juce::dontSendNotification);
 
     // The two styles want different content heights, so the window follows.
     updateWindowSizeForParams();
 }
 
-void PluginForgeEditor::cycleControlStyle()
-{
-    using CS = ParamGridPanel::ControlStyle;
-    const auto next = [cur = paramGridPanel.controlStyle()]
-    {
-        switch (cur)
-        {
-            case CS::Faithful:   return CS::Rotary;
-            case CS::Rotary:     return CS::Horizontal;
-            case CS::Horizontal: break;
-        }
-        return CS::Faithful;
-    }();
-
-    // Write through the PROCESSOR, not straight to the panel: the processor owns
-    // the stored value and its callback is what applies it here. One direction of
-    // data flow, so the button, the state blob and a second editor cannot diverge.
-    processor.setUiStyle(ParamGridPanel::controlStyleName(next));
-}
-
 void PluginForgeEditor::setCodeViewVisible(bool shouldBeVisible)
 {
-    if (codeEditorPanel.isVisible() == shouldBeVisible)
+    openedByError = false;
+    if (shouldBeVisible)
+        codeEditorPanel.setCodeShown(true);
+    showSheet(shouldBeVisible);
+}
+
+void PluginForgeEditor::showCurrentError()
+{
+    const auto& error = promptPanel.currentError();
+    if (error.isEmpty())
+    {
+        // Back to the live patch. Only a sheet that a failure opened closes by itself.
+        codeEditorPanel.showSource(processor.currentSource());
+        codeEditorPanel.setError({});
+        if (openedByError)
+            showSheet(false);
+        openedByError = false;
+        return;
+    }
+
+    if (! codeEditorPanel.isVisible())
+        openedByError = true;
+    codeEditorPanel.setError(error);
+    showSheet(true);
+}
+
+void PluginForgeEditor::closeSheetOnEscape(juce::Component& root)
+{
+    for (auto* child : root.getChildren())
+        if (auto* box = dynamic_cast<juce::TextEditor*>(child))
+            box->onEscapeKey = [this] { keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)); };
+}
+
+void PluginForgeEditor::showSheet(bool shouldBeVisible)
+{
+    if (! shouldBeVisible)
+        codeEditorPanel.setCodeShown(false);   // the next failure may have no code to show
+    codeEditorPanel.setVisible(shouldBeVisible);
+    codeToggle.setToggleState(shouldBeVisible, juce::dontSendNotification);
+    resized();
+}
+
+void PluginForgeEditor::offerSecondVersion(const juce::var& first, const juce::var& second)
+{
+    if (! static_cast<bool>(second.getProperty("success", false)))
+    {
+        // Usually there is no second model, which is not worth interrupting anyone for.
+        juce::Logger::writeToLog("PluginForge: no second version: "
+                                 + second.getProperty("reason", "no answer").toString());
+        return;
+    }
+    const auto read = [&second](const juce::var& from, const char* which)
+    {
+        CompareStrip::Version v;
+        v.code     = from.getProperty("faust_code", {}).toString();
+        v.provider = from.getProperty("provider", {}).toString();
+        v.model    = from.getProperty("model", {}).toString();
+        const auto check = second.getProperty("checks", {}).getProperty(which, {});
+        v.check = check.getProperty("status", "unchecked").toString();
+        if (const auto* why = check.getProperty("why", {}).getArray())
+            for (const auto& line : *why)
+                v.why.add(line.toString());
+        return v;
+    };
+    auto a = read(first, "first"), b = read(second, "second");
+    if (a.code != processor.currentSource() || b.code.isEmpty() || b.code == a.code || b.check == "unsafe")
+        return;
+    a.faceAsked = true;   // when it went live
+    compareStrip.begin(std::move(a), std::move(b));
+    showBand(compareStrip, chrome.compareH, true);
+}
+
+void PluginForgeEditor::uiFaceResultForTest(const juce::String& code, const juce::var& response)
+{
+    promptPanel.onUiFaceResult(sourceKey(code), response);
+}
+
+void PluginForgeEditor::playVersion(int index)
+{
+    if (compareStrip.isSwitching() || index == compareStrip.playingIndex())
+        return;
+    matchLoudness();   // the last word on the version that is leaving
+    auto& leaving = compareStrip.current();
+    leaving.values = processor.currentSlotValues();
+    leaving.face   = processor.uiIr();
+
+    const auto& next = compareStrip.version(index);
+    PluginForgeProcessor::Resume resume;
+    resume.values = next.values;
+    resume.gain   = Loudness::gainToMatch(next.loudness, leaving.loudness);
+    if (next.face.schema == 3)   // or the grid would ask for one again
+    {
+        resume.face    = next.face;
+        resume.faceKey = sourceKey(next.code);
+    }
+    compareStrip.setPending(index);
+    processor.loadFaustCode(next.code, processor.livePrompt(), PluginForgeProcessor::LoadMode::Fresh,
+                            processor.currentFamily(), processor.currentFamilySource(), resume);
+}
+
+void PluginForgeEditor::endComparison()
+{
+    processor.endMatching();
+    showBand(compareStrip, chrome.compareH, false);
+}
+
+void PluginForgeEditor::matchLoudness()
+{
+    if (! compareStrip.isVisible() || compareStrip.isSwitching())
+        return;
+    // Until this version has been heard for a moment, what was measured last time stands.
+    if (const auto now = processor.loudness(); now.heard >= Loudness::kEnough)
+        compareStrip.current().loudness = now;
+    processor.setMatchGain(Loudness::gainToMatch(compareStrip.current().loudness,
+                                                 compareStrip.other().loudness));
+}
+
+void PluginForgeEditor::setSamplesVisible(bool shouldBeVisible)
+{
+    if (sampleBrowserPanel.isVisible() == shouldBeVisible)
         return;
 
-    if (shouldBeVisible)
-        codeEditorPanel.showSource(processor.currentSource());
+    samplesToggle.setToggleState(shouldBeVisible, juce::dontSendNotification);
+    showBand(sampleBrowserPanel, chrome.samplesH, shouldBeVisible);
+}
 
-    codeEditorPanel.setVisible(shouldBeVisible);
-    codeToggle.setButtonText(shouldBeVisible ? "Hide code" : "Show code");
+void PluginForgeEditor::showBand(juce::Component& band, int height, bool shouldBeVisible)
+{
+    band.setVisible(shouldBeVisible);
 
-    // updateWindowSizeForParams already adds Chrome::codeH when the panel is
-    // visible, so the window grows and shrinks with the disclosure rather than
-    // stealing the band from the param grid.
-    updateWindowSizeForParams();
+    // The window grows by the band, from whatever size the user gave it, and
+    // gives back what it grew.
+    const int now  = getHeight();
+    auto& grew = band.getProperties();
+    const int step = shouldBeVisible ? juce::jlimit(0, chrome.band(height, true), tallestWindow() - now)
+                                     : juce::jmax(-static_cast<int>(grew["grewBy"]),
+                                                  juce::jmin(0, kDefaultWindowH - now));
+    grew.set("grewBy", step);
+    setSize(getWidth(), now + step);
     resized();
+}
+
+int PluginForgeEditor::tallestWindow() const
+{
+    // Generate is at the bottom, so a window taller than the screen would lose it.
+    // The margin is for the title bar the host or the desktop adds.
+    constexpr int kFrame = 60;
+    const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
+    return display == nullptr ? kMaxWindowH
+                              : juce::jlimit(kMinWindowH, kMaxWindowH, display->userArea.getHeight() - kFrame);
+}
+
+bool PluginForgeEditor::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    return sampleBrowserPanel.isInterestedInFileDrag(files);
+}
+
+void PluginForgeEditor::filesDropped(const juce::StringArray& files, int x, int y)
+{
+    // Show the browser too: that is where the outcome is reported.
+    setSamplesVisible(true);
+    sampleBrowserPanel.filesDropped(files, x, y);
+}
+
+int PluginForgeEditor::windowHeightForContent() const
+{
+    // Past kMaxGridRows the knobs scroll instead of growing the window.
+    const auto& c = chrome;
+    const int gridH = juce::jmin(paramGridPanel.preferredContentHeight(),
+                                 kMaxGridRows * ParamGridPanel::kCellH);
+    const int baseH = juce::jmax(kDefaultWindowH,
+                                 c.titleH + c.padY * 2 + gridH
+                                     + promptPanel.collapsedHeight());
+    const int winH  = baseH
+                      + c.band(c.recommendationH, recommendationPanel.isVisible())
+                      + c.band(c.samplesH,        sampleBrowserPanel.isVisible())
+                      + c.band(c.keyboardH,       processor.isInstrumentForTest())
+                      + c.band(c.compareH,        compareStrip.isVisible());
+    return juce::jmin(winH, tallestWindow());
 }
 
 void PluginForgeEditor::updateWindowSizeForParams()
 {
-    // Two-panel window height: the split region is the taller of the left grid
-    // column (variable) and the right prompt column (fixed rightColumnHeight()).
-    // Grid content is capped to kMaxGridRows so the window stays reasonable — past
-    // the cap the grid Viewport scrolls. The code band, when visible, is added as
-    // a full-width strip below the split, so revealing code always grows the
-    // window (the grow-on-show contract scenario 11 pins).
-    const int wanted = paramGridPanel.preferredContentHeight();
-    const int capH   = kMaxGridRows * ParamGridPanel::kCellH;
-    const int gridH  = juce::jmin(wanted, capH);
-    const int splitH = juce::jmax(gridH, rightColumnHeight(chrome));
-    const int codeH  = codeEditorPanel.isVisible() ? (chrome.gapCode + chrome.codeH) : 0;
-    const int recommendationH = recommendationPanel.isVisible()
-                                  ? (chrome.gapRecommendation + chrome.recommendationH) : 0;
-    // Same voice-contract boolean as resized()'s keyboard band and
-    // KeyboardPanel::setPlayable() -- an effect patch's window does not
-    // reserve gapKeyboard+keyboardH for a band it will not lay out.
-    const bool instrument = processor.isInstrumentForTest();
-    const int winH   = juce::jmax(kMinWindowH,
-                                   verticalChrome(chrome, instrument) + splitH + codeH
-                                       + recommendationH);
-    setSize(getWidth(), winH);   // synchronously triggers resized() below
+    setSize(getWidth(), windowHeightForContent());   // synchronously triggers resized() below
 }
 
 PluginForgeEditor::~PluginForgeEditor()
@@ -596,6 +800,7 @@ PluginForgeEditor::~PluginForgeEditor()
     processor.onUiStyleChanged = nullptr;
     processor.onFaustCompileFailure = nullptr;
     processor.onFaustCompileSuccess = nullptr;
+    processor.endMatching();   // a comparison ends with its window
 }
 
 // ADR-035 Step 3. See the header for the contract; the lifetime reasoning is in
@@ -719,6 +924,7 @@ void PluginForgeEditor::timerCallback()
     auto peak = processor.outputLevel.load(std::memory_order_relaxed);
     displayLevel = (peak > displayLevel) ? peak : displayLevel * 0.85f;
     repaint(meterBounds);
+    matchLoudness();
 
     // Same 30Hz tick, no second timer (fact #7 / PluginProcessor.h's
     // isInstrumentForTest() comment): enable the keyboard only for a patch
@@ -859,9 +1065,16 @@ bool PluginForgeEditor::keyPressed(const juce::KeyPress& key)
     // getParentComponent() on a false return, juce_ComponentPeer.cpp:185-189,
     // the same walk C4's comment cites for keyStateChanged -- reaches this
     // override without this editor needing to compete with typing.
+    // Escape is different: a TextEditor keeps it (juce_TextEditor.cpp:2166), so each
+    // text box passes it on through closeSheetOnEscape().
     if (key == juce::KeyPress('c', juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier, 0))
     {
         setCodeViewVisible(! codeEditorPanel.isVisible());
+        return true;
+    }
+    if (key == juce::KeyPress::escapeKey && codeEditorPanel.isVisible())
+    {
+        setCodeViewVisible(false);
         return true;
     }
     return false;
@@ -870,159 +1083,144 @@ bool PluginForgeEditor::keyPressed(const juce::KeyPress& key)
 void PluginForgeEditor::paint(juce::Graphics& g)
 {
     g.fillAll(Theme::background);
-    g.setColour(Theme::textPrimary);
-    // resolveThemeFont, not Theme::Type::title() directly -- see
-    // ForgeLookAndFeel.h's header comment on that function for why a
-    // name-based Font alone never actually resolves to the embedded Pirata
-    // One. Safe here: paint() only ever runs once this component is fully
-    // wired into the editor's tree.
-    g.setFont(resolveThemeFont(*this, Theme::Type::title()));
-    // Title lives in the top-margin+title band so it reads as a shell header, not
-    // as part of either column. Left-aligned (was centred) since 2026-08-12: the
-    // disclosure row now shares this band on the right (titleTextBounds, set in
-    // resized()), and centring the text would risk it drifting under those
-    // controls as the window resizes.
-    // ADR-029 §5: a name derived from this compile's (params, isInstrument)
-    // hash, the same inputs derivePalette() already hashes for the accent --
-    // replaces the literal "PluginForge" so the title agrees with the accent
-    // colour rather than naming the engine regardless of what was generated.
-    g.drawText(paramGridPanel.getGeneratedTitle(), titleTextBounds,
-                juce::Justification::centredLeft);
 
-    // Divider between the left (grid) and right (prompt) columns. Drawn as a thin
-    // line down the middle of the dividerW gap. Set in resized().
-    //
-    // Bottom subtraction must track the SAME instrument conditional resized()
-    // and updateWindowSizeForParams() use: when the keyboard band is not laid
-    // out, getHeight() no longer includes gapKeyboard+keyboardH at all, so
-    // subtracting them unconditionally here would shorten the line by that
-    // same amount a second time -- found while wiring the conditional band,
-    // 2026-08-24, not previously reachable because the band was unconditional.
-    if (dividerX > 0)
+    // resolveThemeFont, not Theme::Type::*() directly: see ForgeLookAndFeel.h for
+    // why a name-based Font never reaches the embedded faces on its own.
+    const auto hairline = [&g, w = getWidth()](int y)
     {
-        // Theme::outline, not surfaceSunken: this is a hairline meant to be seen
-        // (same convention ParamGridPanel.cpp's section underlines and
-        // KeyboardPanel's key separators already use -- outline/background is a
-        // real 1.74:1, where surfaceSunken/background was 1.03:1, functionally
-        // invisible). This was the one structural divider in the shell drawn
-        // against the wrong token; found during the 2026-08-25 palette pass.
-        g.setColour(Theme::outline);
-        const bool instrument = processor.isInstrumentForTest();
-        const int bottomChrome = chrome.margin
-                                + (instrument ? (chrome.gapKeyboard + chrome.keyboardH) : 0);
-        g.fillRect(juce::Rectangle<int>(dividerX, chrome.margin + chrome.titleH,
-                                        1, getHeight() - (chrome.margin + chrome.titleH)
-                                              - bottomChrome));
+        g.setColour(Theme::hairline);
+        g.fillRect(0, y, w, 1);
+    };
+    hairline(chrome.titleH - 1);
+
+    // Product name, then the name derived from this patch (ADR-029 section 5).
+    auto title = titleTextBounds;
+    const auto wordmark = resolveThemeFont(*this, Theme::Type::title());
+    g.setFont(wordmark);
+    g.setColour(Theme::textPrimary);
+    g.drawText("Incant", title.removeFromLeft(wordmark.getStringWidth("Incant") + 12),
+               juce::Justification::centredLeft, false);
+
+    const bool havePatch = processor.currentSource().isNotEmpty();
+    if (havePatch)
+    {
+        g.setColour(Theme::hairline);
+        g.fillRect(title.getX(), title.getY() + 4, 1, title.getHeight() - 8);
+        title.removeFromLeft(12);
+        g.setColour(Theme::textPrimary);
+        g.setFont(resolveThemeFont(*this, Theme::Type::heading()));
+        g.drawText(paramGridPanel.getGeneratedTitle().toUpperCase(), title,
+                   juce::Justification::centredLeft, true);
+    }
+    else
+    {
+        g.setColour(Theme::textSecondary);
+        g.setFont(resolveThemeFont(*this, Theme::Type::heading()));
+        g.drawText("Describe a sound below and press Generate", paramGridPanel.getBounds(),
+                   juce::Justification::centred, true);
     }
 
-    // ── Output level meter (post-DSP peak) ──────────────────────────────────
-    auto track = meterBounds.toFloat();
-    g.setColour(Theme::surfaceSunken);
-    g.fillRoundedRectangle(track, 3.0f);
+    // The prompt bar's background. The panel itself stays transparent so the meter
+    // painted here shows through its status line.
+    const auto bar = promptPanel.getBounds();
+    g.setColour(Theme::surface);
+    g.fillRect(bar);
+    hairline(bar.getY());
 
-    // Map linear peak → meter fraction with a gentle curve so quiet material
-    // still registers; clip at 1.0 (levels above 0dBFS just pin the meter).
-    auto frac = juce::jlimit(0.0f, 1.0f, std::pow(displayLevel, 0.5f));
+    // Output level (post-DSP peak). A square-root curve keeps quiet material
+    // visible; anything above 0 dBFS pins the meter. The last 6 dB are amber.
+    const auto track = meterBounds.toFloat();
+    const float corner = track.getHeight() * 0.5f;
+    g.setColour(Theme::hairline);
+    g.fillRoundedRectangle(track, corner);
+
+    const auto frac = juce::jlimit(0.0f, 1.0f, std::pow(displayLevel, 0.5f));
     if (frac > 0.001f)
     {
-        auto fill = track.withWidth(track.getWidth() * frac);
-        g.setGradientFill(juce::ColourGradient(
-            Theme::accent, track.getX(), 0.0f,
-            Theme::meterHot, track.getRight(), 0.0f,
-            false));
-        g.fillRoundedRectangle(fill, 3.0f);
+        const auto filled = track.withWidth(track.getWidth() * frac);
+        g.setColour(Theme::meter);
+        g.fillRoundedRectangle(filled, corner);
+        juce::Graphics::ScopedSaveState clip(g);
+        if (g.reduceClipRegion(track.withTrimmedLeft(track.getWidth() * 0.708f).toNearestInt()))
+        {
+            g.setColour(Theme::progress);
+            g.fillRoundedRectangle(filled, corner);
+        }
     }
 }
 
 void PluginForgeEditor::resized()
 {
-    // Two-panel authoring screen. The window is a full-width title bar (title
-    // text left, disclosure row right — moved here 2026-08-12, see Chrome::
-    // promptH's comment), a split region (left preview/grid column | right
-    // prompt column), an optional full-width code band, a full-width sample-
-    // browser band, and a full-width keyboard band at the bottom. Every band
-    // comes from `chrome`;
-    // updateWindowSizeForParams() sums the same numbers via
-    // rightColumnHeight()/verticalChrome(), so window arithmetic cannot drift from
-    // what is carved here. Do not reintroduce a literal.
-    //
-    // The two derived sums replace the pre-split single chromeHeight() pin. When
-    // one fires, update the height baselines in the same commit as the band change
-    // — do not relax it. (Lives here, not at class scope: `Chrome{}` needs default
-    // member initializers the enclosing class has not finished declaring yet.)
-    static_assert(rightColumnHeight(Chrome{}) == 276,
-                  "Right column: promptH(254) + gapMeter(8) + meterH(14) = 276. "
-                  "promptH went 220 -> 254 when ADR-032 v1 added the provider/model row.");
-    static_assert(verticalChrome(Chrome{}) == 216,
-                  "Vertical chrome: margin(16) + titleH(32) + gapSamples(8) "
-                  "+ samplesH(64) + gapKeyboard(8) + keyboardH(72) + margin(16) = 216.");
-
     const auto& c = chrome;
+    auto area = getLocalBounds();
 
-    auto area = getLocalBounds().reduced(c.margin);
-    auto titleArea = area.removeFromTop(c.titleH);
+    // Title bar. The buttons keep their width and the title gives way.
+    auto title = area.removeFromTop(c.titleH).reduced(c.padX, c.padY);
+    codeToggle.setBounds(title.removeFromRight(56));
+    title.removeFromRight(6);
+    samplesToggle.setBounds(title.removeFromRight(72));
+    title.removeFromRight(12);
+    for (auto i = styleButtons.size(); i-- > 0;)
+        styleButtons[i].setBounds(title.removeFromRight(60));
+    title.removeFromRight(12);
+    titleTextBounds = title;
 
-    // Disclosure row: claims the right side of the title band, same left-to-
-    // right order and widths it had as its own row before the 65/35 split left
-    // the right column too narrow for it (see Chrome::promptH's comment).
-    // Whatever remains on the left is the title text's bounds, read by paint().
-    codeToggle.setBounds(titleArea.removeFromRight(110));
-    titleArea.removeFromRight(6);
-    styleToggle.setBounds(titleArea.removeFromRight(120));
-    titleArea.removeFromRight(6);
-    titleTextBounds = titleArea;
+    // The width first: the prompt has to wrap to it before its height is known.
+    promptPanel.setSize(area.getWidth(), promptPanel.getHeight());
+    promptPanel.setBounds(area.removeFromBottom(promptPanel.preferredHeight()));
+    meterBounds = promptPanel.meterSlot() + promptPanel.getPosition();
 
-    // Keyboard: full-width band at the bottom, laid out only for a patch that
-    // has declared a voice contract (see the addChildComponent comment in the
-    // constructor) -- the same FaustEngine::isInstrument() boolean
-    // updateWindowSizeForParams() already reads for the window-height sum
-    // above, so the two cannot disagree about whether the band exists.
-    const bool instrument = processor.isInstrumentForTest();
-    keyboardPanel.setVisible(instrument);
-    if (instrument)
+    const auto aboveTheBar = area;
+
+    // The knobs' inset, and what separates the lowest band from the prompt bar.
+    area = area.reduced(c.padX, c.padY);
+
+    const auto placeBand = [&area, &c](juce::Component& panel, int height)
     {
-        auto keyboardArea = area.removeFromBottom(c.keyboardH);
-        keyboardPanel.setBounds(keyboardArea);
-        area.removeFromBottom(c.gapKeyboard);
-    }
+        if (! panel.isVisible())
+            return;
+        panel.setBounds(area.removeFromBottom(height));
+        area.removeFromBottom(c.padY);
+    };
 
-    sampleBrowserPanel.setBounds(area.removeFromBottom(c.samplesH));
-    area.removeFromBottom(c.gapSamples);
+    // The keyboard exists only for a patch with a voice contract, the same test
+    // updateWindowSizeForParams() makes.
+    keyboardPanel.setVisible(processor.isInstrumentForTest());
+    placeBand(compareStrip,        c.compareH);
+    placeBand(keyboardPanel,       c.keyboardH);
+    placeBand(sampleBrowserPanel,  c.samplesH);
+    placeBand(recommendationPanel, c.recommendationH);
 
-    // Code editor: full-width band above the keyboard, only while visible.
-    // Placing it here (rather than inside the left column, as the plan diagram
-    // suggested) preserves scenario 11's grow-on-show contract even when the right
-    // prompt column would otherwise absorb the code band's height.
+    paramGridPanel.setBounds(area);
+
+    // Over the knobs, so opening it moves nothing. The plan, the samples and the
+    // keyboard stay in reach, unless the window is too short to show both.
     if (codeEditorPanel.isVisible())
     {
-        codeEditorPanel.setBounds(area.removeFromBottom(c.codeH));
-        area.removeFromBottom(c.gapCode);
+        const bool bands = compareStrip.isVisible() || keyboardPanel.isVisible() || sampleBrowserPanel.isVisible() || recommendationPanel.isVisible();
+        const auto knobs = aboveTheBar.withBottom(bands ? area.getBottom() : aboveTheBar.getBottom());
+        codeEditorPanel.placeIn(knobs.getHeight() >= CodeEditorPanel::kMinH ? knobs : aboveTheBar);
     }
+}
 
-    if (recommendationPanel.isVisible())
+std::vector<std::pair<juce::String, juce::Rectangle<int>>> PluginForgeEditor::bandsForTest() const
+{
+    std::vector<std::pair<juce::String, juce::Rectangle<int>>> out;
+    const auto add = [&out](const char* name, const juce::Component& comp)
     {
-        recommendationPanel.setBounds(area.removeFromBottom(c.recommendationH));
-        area.removeFromBottom(c.gapRecommendation);
-    }
-
-    // Split what remains into left (grid) and right (prompt) columns.
-    const int splitW = area.getWidth();
-    const int leftW  = juce::jmax(0, juce::roundToInt((splitW - c.dividerW) * kLeftFraction));
-    auto leftCol  = area.removeFromLeft(leftW);
-    area.removeFromLeft(c.dividerW);              // divider gap
-    auto rightCol = area;                          // remainder
-
-    // Record the divider x (in window coords) for paint() to draw the seam.
-    dividerX = leftCol.getRight() + c.dividerW / 2;
-
-    // Left column: the whole thing is the grid. Section titles (Track 1.2) paint
-    // inside the panel; no dedicated header band is carved here.
-    paramGridPanel.setBounds(leftCol);
-
-    // Right column, top to bottom: prompt → meter. Any vertical slack (the
-    // column is taller than rightColumnHeight when the left grid is tall) falls
-    // below the meter.
-    promptPanel.setBounds(rightCol.removeFromTop(c.promptH));
-    rightCol.removeFromTop(c.gapMeter);
-    meterBounds = rightCol.removeFromTop(c.meterH);
+        if (comp.isVisible()) out.push_back({ name, comp.getBounds() });
+    };
+    out.push_back({ "title", titleTextBounds });
+    for (const auto& b : styleButtons) add("style button", b);
+    add("samples button", samplesToggle);
+    add("code button", codeToggle);
+    add("knobs", paramGridPanel);
+    add("plan", recommendationPanel);
+    add("samples", sampleBrowserPanel);
+    add("keyboard", keyboardPanel);
+    add("compare", compareStrip);
+    for (const auto& [name, r] : promptPanel.partsForTest())
+        out.push_back({ name, r + promptPanel.getPosition() });
+    out.push_back({ "meter", meterBounds });
+    return out;
 }

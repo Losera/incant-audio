@@ -11,6 +11,7 @@ enumerated by hand because a regex/brace-counter cannot build a call graph:
       -> ParamPool::pushToFaust             writes Faust zones every block
       -> FaustEngine::process               calls dsp->compute()
       -> OutputGuard::process               NaN/DC/limit before the speakers
+      -> LoudnessMeter::add                 the A/B comparison's level reading
 
 PF-015: only the first and third of those used to be scoped. `pushToFaust` moved
 ONTO the audio thread with the PF-004 fix (efbb5a5) and was never added, so for
@@ -56,7 +57,7 @@ from pathlib import Path
 
 WATCHED_FILE_RE = re.compile(
     r"(^|/)host/Source/"
-    r"(FaustEngine|PluginProcessor|ParamPool|OutputGuard)\.(cpp|h)$"
+    r"(FaustEngine|PluginProcessor|ParamPool|OutputGuard|LoudnessMatch)\.(cpp|h)$"
 )
 
 # One alternative per entry in the closure documented above. `FaustEngine::process`
@@ -68,6 +69,7 @@ ANCHOR_RE = re.compile(
     r"|\w+::processBlock"
     r"|ParamPool::pushToFaust"
     r"|OutputGuard::process\b"
+    r"|(?:LoudnessMeter::|void\s+)add\b"   # defined inside its class
     r")\s*\([^{]*?\)\s*\{"
 )
 

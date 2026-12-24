@@ -31,6 +31,8 @@ struct ControlRef
     std::string paramLabel;   // FaustEngine::ParamInfo::label, the lookup key
     std::string style;        // "arc-knob", "slider", "toggle", "inc-dec", "" (auto)
     std::string size;         // "sm", "md", "lg", "" (default md)
+    std::string group;        // the Faust group it came from, "" if unknown. Tells apart
+                              // two controls with one label. Not saved with the project.
 };
 
 struct Section

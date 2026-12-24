@@ -13,6 +13,7 @@ public:
     ~SampleBrowserPanel() override;
 
     void resized() override;
+    void parentHierarchyChanged() override;   // the fonts need the editor's look
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int, int) override;
 

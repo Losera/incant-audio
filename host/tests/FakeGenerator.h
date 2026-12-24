@@ -251,6 +251,93 @@ inline juce::File writeSuccessThenFace(const juce::File& dir, const juce::String
     return script;
 }
 
+// A first patch from groq, and another model's version of it when asked. Every request
+// is appended to `<name>.requests`, one JSON line each. No face is ever offered.
+struct TwoVersions
+{
+    juce::String first, second;
+    juce::String author { "groq" };
+    juce::String firstCheck { "safe" }, secondCheck { "safe" };
+    int secondSleep = 0;          // seconds, and then no answer
+    int secondDelay = 0;          // seconds, and then the answer
+    bool secondSucceeds = true;
+    juce::String accent;          // of the face every version gets, if any
+};
+
+inline juce::File writeTwoVersions(const juce::File& dir, const juce::String& name, const TwoVersions& v)
+{
+    const auto patch = [](const juce::String& code, const juce::String& provider, const juce::String& model)
+    {
+        auto* obj = new juce::DynamicObject();
+        obj->setProperty("success", true);
+        obj->setProperty("reason", "ok");
+        obj->setProperty("faust_code", code);
+        if (provider.isNotEmpty())
+        {
+            obj->setProperty("provider", provider);
+            obj->setProperty("model", model);
+        }
+        return juce::var(obj);
+    };
+    const auto check = [](const juce::String& status)
+    {
+        auto* obj = new juce::DynamicObject();
+        obj->setProperty("status", status);
+        obj->setProperty("why", juce::Array<juce::var> { juce::var("says the fake") });
+        return juce::var(obj);
+    };
+    auto* checks = new juce::DynamicObject();
+    checks->setProperty("first", check(v.firstCheck));
+    checks->setProperty("second", check(v.secondCheck));
+    auto second = patch(v.second, "ollama", "vendor/qwen-coder:free");
+    second.getDynamicObject()->setProperty("checks", juce::var(checks));
+    second.getDynamicObject()->setProperty("success", v.secondSucceeds);
+
+    auto* theme = new juce::DynamicObject();
+    theme->setProperty("accent", v.accent);
+    auto* face = new juce::DynamicObject();
+    face->setProperty("schema", 3);
+    face->setProperty("theme", juce::var(theme));
+    auto* faceAnswer = new juce::DynamicObject();
+    faceAnswer->setProperty("success", v.accent.isNotEmpty());
+    faceAnswer->setProperty("face", juce::var(face));
+
+    const auto write = [&](const char* suffix, const juce::var& body)
+    {
+        auto file = dir.getChildFile(name + suffix);
+        file.replaceWithText(juce::JSON::toString(body, true) + "\n", false, false, "\n");
+        return "'" + file.getFullPathName() + "'";
+    };
+    const auto firstFile  = write("_first.json", patch(v.first, v.author, "llama-3.3"));
+    const auto secondFile = write("_second.json", second);
+    const auto faceFile   = write("_face.json", juce::var(faceAnswer));
+    const auto log = "'" + dir.getChildFile(name + ".requests").getFullPathName() + "'";
+
+    auto script = dir.getChildFile(name);
+    script.replaceWithText(
+        "#!/bin/sh\n(cat \"$2\"; echo) >> " + log + "\n"
+        "if grep -q '\"action\": *\"alternate\"' \"$2\"; then\n"
+        // exec, so killing the script ends the wait too
+        + (v.secondSleep > 0 ? "  exec sleep " + juce::String(v.secondSleep) + "\n" : juce::String())
+        + (v.secondDelay > 0 ? "  sleep " + juce::String(v.secondDelay) + "\n" : juce::String())
+        + "  cat " + secondFile + "\n"
+        "elif grep -q '\"action\": *\"ui_face\"' \"$2\"; then\n  cat " + faceFile + "\n"
+        "else\n  cat " + firstFile + "\nfi\n",
+        false, false, "\n");
+    script.setExecutePermission(true);
+    return script;
+}
+
+// The requests such a script has received for one action.
+inline juce::Array<juce::var> requestsFor(const juce::File& dir, const juce::String& name, const juce::String& action)
+{
+    juce::Array<juce::var> out;
+    for (const auto& line : juce::StringArray::fromLines(dir.getChildFile(name + ".requests").loadFileAsString()))
+        if (const auto v = juce::JSON::parse(line); v.getProperty("action", {}).toString() == action)
+            out.add(v);
+    return out;
+}
+
 // Like writeSuccessThenFace(), but (a) the face's `archetype` is a parameter,
 // and (b) every ui_face request the script answers appends one byte to
 // `<name>_uiface.count`, so a scenario can assert HOW MANY times the host asked

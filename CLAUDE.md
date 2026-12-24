@@ -197,9 +197,9 @@ not evidence.
   lookups. *(Corrected 2026-10-12 — this said "guards `FaustEngine.cpp` and
   `PluginProcessor.cpp` only... does not cover this function (PF-015)", which was true
   before PF-015 was fixed and has been stale since.)* `check_rt_safety.py` now scopes
-  exactly four functions by name — `FaustEngine::process`, `*::processBlock`,
-  `ParamPool::pushToFaust`, `OutputGuard::process` — across all four files, and still
-  cannot follow a call graph: a helper called from one of those four is invisible to it.
+  exactly five functions by name — `FaustEngine::process`, `*::processBlock`,
+  `ParamPool::pushToFaust`, `OutputGuard::process`, `LoudnessMeter::add` — and still
+  cannot follow a call graph: a helper called from one of those five is invisible to it.
   See `.claude/rules/tier2-evidence.md` for the current, authoritative description.
 - **Three prompt files, not one** *(corrected 2026-08-11 — this said "One system prompt"
   long after the second and third landed).* `llm/prompts/system_prompt.txt` (effects) and

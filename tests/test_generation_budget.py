@@ -251,7 +251,11 @@ class TestTypedReason:
         # to catch. "x" carries no instrument words, so the router says effect.
         assert payload == {"success": True, "faust_code": FAUST, "attempts": 1,
                            "error": None, "reason": "ok", "kind": "effect",
-                           "family": "effect", "family_source": "auto"}
+                           "family": "effect", "family_source": "auto",
+                           # Additive with ADR-049 step 3: the host names who wrote it.
+                           "provider": generate.DEFAULT_PROVIDER,
+                           "model": generate.providers.resolve_model(
+                               generate.DEFAULT_PROVIDER)}
 
     def test_every_response_carries_a_reason(self):
         """The host switches on this field; it must never be absent."""

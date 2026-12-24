@@ -27,10 +27,10 @@ fine", "this is the standard pattern" do not land Tier 2 changes.
 
 ## Audio-path invariants (`host/Source/`)
 
-- **`processBlock`, `FaustEngine::process`, `ParamPool::pushToFaust`, and
-  `OutputGuard::process` run on the audio thread.** No allocation, no locks, no I/O, no
-  logging, no map lookups. `check_rt_safety.py` blocks these four by name and **cannot
-  follow a call graph** — a fifth function arriving on the audio thread is invisible to
+- **`processBlock`, `FaustEngine::process`, `ParamPool::pushToFaust`,
+  `OutputGuard::process` and `LoudnessMeter::add` run on the audio thread.** No allocation,
+  no locks, no I/O, no logging, no map lookups. `check_rt_safety.py` blocks these five by
+  name and **cannot follow a call graph** — a sixth function arriving on the audio thread is invisible to
   it and is yours to catch.
 - **The DSP swap protocol is load-bearing.** The `audioBusy` drain guard
   (`enterAudio()`/`exitAudio()` bracketing `processBlock`, seq_cst store→load) closes the

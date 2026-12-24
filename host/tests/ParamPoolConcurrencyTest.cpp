@@ -105,7 +105,10 @@ int main()
 
         while (!stopAudioThread.load(std::memory_order_relaxed))
         {
-            buffer.clear();
+            // Sound, not silence: the loudness meter skips silence.
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < kAudioBlockSize; ++i)
+                    buffer.setSample(ch, i, (i / 64) % 2 == 0 ? 0.1f : -0.1f);
             processor.processBlock(buffer, midi);
         }
     });
@@ -122,10 +125,25 @@ int main()
     // and this test would quietly stop testing anything. The gap is chosen to
     // exceed a single libfaust compile of these tiny programs so each iteration
     // is actually picked up.
+    //
+    // It switches the way the A/B strip does: each program comes back with its knobs
+    // and gain, and between switches the loudness is read and the gain set, as the
+    // editor's timer does (PluginEditor::matchLoudness).
+    PluginForgeProcessor::Resume saved[2];
+    saved[0].gain = 0.3f;
+    float heard = 0.0f;
     for (int i = 0; i < kCompileIterations; ++i)
     {
-        processor.loadFaustCode(i % 2 == 0 ? kProgramA : kProgramB);
-        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        saved[1 - i % 2].values = processor.currentSlotValues();
+        processor.loadFaustCode(i % 2 == 0 ? kProgramA : kProgramB, {}, PluginForgeProcessor::LoadMode::Fresh,
+                                {}, {}, saved[i % 2]);
+        for (int tick = 0; tick < 8; ++tick)
+        {
+            const auto now = processor.loudness();
+            heard = juce::jmax(heard, now.heard);
+            processor.setMatchGain(tick % 2 == 0 ? 0.5f : Loudness::gainToMatch(now, { now.in, now.out * 0.5f, now.heard }));
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
     }
 
     // Settle time for the final compile. No longer load-bearing for correctness:
@@ -138,6 +156,11 @@ int main()
     stopAudioThread.store(true, std::memory_order_relaxed);
     audioThread.join();
 
+    if (heard < Loudness::kEnough)
+    {
+        std::puts("FAIL: the loudness meter never heard anything, so its half of this test tested nothing.");
+        return 1;
+    }
     std::puts("PASS: ran to completion with no ThreadSanitizer report above this line.");
     return 0;
 }

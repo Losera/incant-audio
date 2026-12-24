@@ -4,10 +4,9 @@
 #include "PluginProcessor.h"
 
 // ── CodeEditorPanel ─────────────────────────────────────────────────────────
-// Read-only view of the Faust source currently live (docs/ux_roadmap.md Phase
-// 3a). Created as an empty placeholder by the Task-0 split and left that way —
-// an invisible child with zero layout space — while the roadmap that described
-// it moved on. It shows the source now.
+// A sheet that sits on top of the knobs, against the prompt bar. It holds what went
+// wrong, when something did, and the Faust source. The shell opens it when a patch
+// fails or the user presses Code. Closed, it takes no space.
 //
 // WHY READ-ONLY, FOR NOW. Phase 3a is deliberately the view alone; 3b is
 // editable + a Compile button through the same loadFaustCode() path, and 3c is
@@ -64,6 +63,24 @@ public:
     // after the fact still shows the live patch rather than staying blank.
     void showSource(const juce::String& faustSource);
 
+    // The source of a patch that did not compile, with its bad line marked. A line
+    // <= 0 means the compiler named none. Lasts until the next showSource().
+    void showFailedSource(const juce::String& faustSource, int faustLineNumber);
+
+    // The full text of the last failure, or empty for none.
+    void setError(const juce::String& text);
+
+    // Whether the code itself is showing. A failure that produced no code, such as a
+    // refused API key, opens the sheet with the error alone.
+    void setCodeShown(bool shouldBeShown);
+
+    // Takes the height its content wants from the bottom of `above`.
+    void placeIn(juce::Rectangle<int> above);
+
+    std::function<void()> onClose;
+
+    static constexpr int kMinH = 180;   // less than this is not worth reading
+
     // Message-thread only (C6). Selects and scrolls to a 1-based Faust source
     // line -- Faust's own diagnostic numbering (createDSPFactoryFromString's
     // errors read "dsp:<line> : ERROR : ...", FaustEngine.cpp:799's literal
@@ -99,6 +116,15 @@ public:
     // highlighted -- that would be indistinguishable from a real error on
     // line 1.
     int          highlightedLineForTest() const { return lastHighlightedLine; }
+    juce::String headingForTest() const { return header.getText(); }
+    juce::String errorTextForTest() const { return errorBox.getText(); }
+    bool         codeShownForTest() const { return editor.isVisible(); }
+    int          firstLineForTest() const { return editor.getFirstLineOnScreen(); }
+    int          errorHeightForTest() const { return errorBox.getHeight(); }
+    int          linesOnScreenForTest() const { return editor.getNumLinesOnScreen(); }
+    void         scrollToLineForTest(int line) { editor.scrollToLine(line); }
+    bool         errorShowsItsStartForTest() const { return errorBox.getTextBounds({ 0, 1 }).getBounds().getY() >= 0; }
+    void         clickCloseForTest() { closeButton.triggerClick(); }
 
 private:
     // One-shot: reverts the button caption and stops itself. See the class
@@ -110,6 +136,13 @@ private:
     // actually attached under PluginForgeEditor -- see that override's
     // comment for why resolving any earlier would be both wrong and noisy.
     void applyFonts();
+    void updateHeading();
+    int  errorHeight() const;
+    int  preferredHeight(int available) const;
+    void scrollToErrorLine();
+
+    static constexpr int kPad = 8, kHeaderH = 24, kCodeH = 260;
+    static constexpr int kMinErrorH = 32, kMaxErrorH = 110;
 
     PluginForgeProcessor& processor;
 
@@ -121,8 +154,12 @@ private:
     juce::CodeEditorComponent editor { document, nullptr };
     juce::Label              header;
     juce::TextButton         copyButton { "Copy" };
+    juce::TextButton         closeButton { "Close" };
+    juce::TextEditor         errorBox;
+    bool                     failedSource = false;   // the code is not the live patch
 
     int lastHighlightedLine = 0;   // see highlightedLineForTest()
+    bool errorLineSeen = false;    // laid out once since it was marked
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CodeEditorPanel)
 };

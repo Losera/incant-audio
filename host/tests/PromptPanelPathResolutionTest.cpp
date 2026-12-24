@@ -39,6 +39,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginConfig.h"
 
+#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 
@@ -89,7 +90,7 @@ int main()
     std::printf("PromptPanelPathResolutionTest (PF-065)\n\n");
 
     auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                       .getChildFile("pluginforge_pf065_test");
+                       .getChildFile("pluginforge_pf065_test_" + juce::String(::getpid()));
     scratch.deleteRecursively();
     scratch.createDirectory();
 

@@ -34,6 +34,10 @@ struct PluginConfig
     juce::String activeProvider;
     // "" => providers.resolve_model() picks the selected provider's default.
     juce::String activeModel;
+    // Who writes the second version of a patch (ADR-049). "" => a local model, if there
+    // is one. "off" => nobody. The name of a cloud vendor is the user's consent to send
+    // their prompts there too; there is no other way to give it from the plugin.
+    juce::String secondProvider;
     // "" => resolveGenerateScript() falls through to the parent-dir walk / XDG.
     juce::String generateScriptPath;
     // "" => PromptPanel runs generate.py with PLUGINFORGE_PYTHON / "python3",
@@ -86,6 +90,7 @@ struct PluginConfig
         // non-string value gives "", which is the "not configured" sentinel.
         cfg.activeProvider           = parsed.getProperty("active_provider", "").toString().trim();
         cfg.activeModel              = parsed.getProperty("active_model", "").toString().trim();
+        cfg.secondProvider           = parsed.getProperty("second_provider", "").toString().trim();
         cfg.generateScriptPath       = parsed.getProperty("generate_script_path", "").toString().trim();
         cfg.pythonPath               = parsed.getProperty("python_path", "").toString().trim();
         cfg.soundfetchInterpreterPath = parsed.getProperty("soundfetch_interpreter_path", "").toString().trim();
@@ -110,6 +115,7 @@ struct PluginConfig
         obj->setProperty("schema", kSchemaVersion);
         if (activeProvider.isNotEmpty())            obj->setProperty("active_provider", activeProvider);
         if (activeModel.isNotEmpty())               obj->setProperty("active_model", activeModel);
+        if (secondProvider.isNotEmpty())            obj->setProperty("second_provider", secondProvider);
         if (generateScriptPath.isNotEmpty())        obj->setProperty("generate_script_path", generateScriptPath);
         if (pythonPath.isNotEmpty())                obj->setProperty("python_path", pythonPath);
         if (soundfetchInterpreterPath.isNotEmpty()) obj->setProperty("soundfetch_interpreter_path", soundfetchInterpreterPath);

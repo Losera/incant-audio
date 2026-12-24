@@ -444,7 +444,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     try:  # free-only rule; see llm/providers.py
-        providers.assert_free(registry_name(args.provider))
+        providers.assert_free(registry_name(args.provider), args.model)
     except providers.PaidProviderError as exc:
         print(f"Preflight check FAILED:\n  ✗ {exc}", file=sys.stderr)
         return 1

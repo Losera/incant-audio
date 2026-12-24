@@ -669,6 +669,9 @@ with patch.object(Path, 'resolve', resolve):
         ("host/Source/OutputGuard.cpp",
          "void OutputGuard::process(juce::AudioBuffer<float>& b) {\n"
          "  std::lock_guard<std::mutex> lock(m);\n}\n"),
+        ("host/Source/LoudnessMatch.h",
+         "class LoudnessMeter {\n  void add(float in, float out, float s)\n"
+         "  { float* p = new float[4]; }\n};\n"),
     ])
     def test_rt_safety_covers_everything_reachable_from_process_block(self, source_file, code):
         assert _run_hook("check_rt_safety.py", {
