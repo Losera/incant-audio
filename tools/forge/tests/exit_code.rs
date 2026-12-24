@@ -20,7 +20,7 @@ fn a_problem_fails_the_command() {
     .unwrap();
     std::fs::write(
         root.join("registry/claims/sound.md"),
-        "+++\nclaim = \"It makes sound\"\nstate = \"works\"\n+++\n\nHeard it.\n",
+        "+++\nclaim = \"It makes sound\"\nstate = \"works\"\nchecked = 2026-01-02\n+++\n\nHeard it.\n",
     )
     .unwrap();
     let step = "[[next]]\ntitle = \"One\"\ntext = \"Do it.\"\nevidence = true\n";

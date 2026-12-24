@@ -6,7 +6,8 @@ const GOOD: &str = "title = \"Knobs jump\"\nseverity = \"high\"\nstatus = \"open
 const DECISION: &str =
     "+++\ntitle = \"Use Faust\"\nstatus = \"accepted\"\ndate = 2026-04-28\n+++\n\nWhy.\n";
 
-const CLAIM: &str = "+++\nclaim = \"It makes sound\"\nstate = \"works\"\n+++\n\nHeard it.\n";
+const CLAIM: &str =
+    "+++\nclaim = \"It makes sound\"\nstate = \"works\"\nchecked = 2026-01-02\n+++\n\nHeard it.\n";
 
 const NEXT: &str = "reviewed = 2026-11-18\n\
     [[next]]\ntitle = \"One\"\ntext = \"Do it.\"\nevidence = true\n\

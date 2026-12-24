@@ -71,7 +71,7 @@ fn run(root: &Path, command: &Command) -> ((usize, usize, usize), Vec<String>) {
     let status = claims::load(root);
     problems.extend(status.problems);
     let (claims, next) = (status.claims, status.next.as_ref());
-    problems.extend(claims::check(&claims, next, &bugs));
+    problems.extend(claims::check(&claims, next, &bugs, records::latest_today()));
 
     let pages = [
         (bugs::PAGE, bugs::DIR, bugs_page, bugs::render(&bugs)),

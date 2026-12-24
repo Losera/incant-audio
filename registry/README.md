@@ -51,6 +51,7 @@ How we know, or what is missing.
 ```
 
 - **When something changes, change its `state`.** Delete a claim only if it no longer matters.
+- **A claim that `works` needs a `check` or a `checked` date,** and can't name an open bug.
 - A claim that names only resolved bugs can't stay `broken` or `assumed`.
 - Refer to a claim by its file name, not by its place in the list. Places move.
 
