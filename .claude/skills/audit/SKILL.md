@@ -94,18 +94,15 @@ fixed.
 **Passes when:** it exits 0 and prints a claim count with no `FORMAT DRIFT DETECTED`
 banner.
 
-**A failing answer means:** `STATUS.md`'s "Assumed, never checked" section has a claim
-written as bare bold prose with no leading `- **` bullet, invisible to the counter even
-though a human reading the section sees it immediately. This happened for real — PF-079's
-claim sat uncounted for two days before this audit found it (2026-10-18 → 2026-10-20) —
-which is why `tools/check.sh assumed` now cross-checks against
-`tools/health_report.py`'s `_check_assumed_drift` and fails loud rather than silently.
+**A failing answer means:** `STATUS.md` was edited by hand, or `forge render` changed its
+shape. The claims are in `registry/claims/`; `forge check` says which. When the page was
+written by hand, a claim in the wrong shape went uncounted for two days (2026-10-18).
 
 ## D1 — What is blocked on a human, and for how long?
 
 **Command:** `tools/status_digest.sh`'s `### Decision queue` section (ADRs still
 `Proposed`, plus any using a status value outside the four the template names — read,
-don't assume, those are undecided too) and `### Waiting on you` (from `STATUS.md`).
+don't assume, those are undecided too) and `### Waiting on you` (from `registry/next.toml`).
 
 **Passes when:** nothing in either list is older than about a month without a stated
 reason it's deliberately parked.

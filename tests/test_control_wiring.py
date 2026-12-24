@@ -307,7 +307,9 @@ LIVE_DOC_FILES = [
     ROOT / "README.md",
 ] + sorted((ROOT / "docs" / "phases").glob("*.md")) \
   + sorted((ROOT / "registry" / "bugs").glob("*.md")) \
-  + [ROOT / "registry" / "README.md", ROOT / "docs" / "decisions.md"]
+  + sorted((ROOT / "registry" / "claims").glob("*.md")) \
+  + [ROOT / "registry" / "README.md", ROOT / "registry" / "next.toml",
+     ROOT / "docs" / "decisions.md"]
 
 
 class TestLiveDocsDoNotReferenceDeletedFiles:

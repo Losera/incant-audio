@@ -4,8 +4,8 @@ Incant Audio / PluginForge is built in six phases, from the core generate→comp
 loop to an initial supported release. This directory is the **per-phase rollup**:
 `phase-1.md` … `phase-6.md`, one file each.
 
-**This set defers to `STATUS.md` and `docs/BUGS.md`.** STATUS.md is the live weekly
-picture (rewritten each session per `COLLABORATION.md` §5); docs/BUGS.md is the durable,
+**This set defers to `STATUS.md` and `docs/BUGS.md`.** STATUS.md is the live
+picture (made from `registry/claims/`, see `COLLABORATION.md` §5); docs/BUGS.md is the durable,
 IDed defect registry. When a phase file disagrees with either, they win — fix the phase
 file.
 

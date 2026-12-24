@@ -8,7 +8,7 @@ allowed-tools: Bash(${CLAUDE_PROJECT_DIR}/tools/status_digest.sh)
 
 Authorized 2026-07-27 to **replace** CLAUDE.md's former "read STATUS.md first, every
 session" instruction. The digest below is the session-start read. Reading STATUS.md in
-full is now the exception, not the default — see "When to read the file anyway".
+full is now the exception, not the default — see "When to read more".
 
 Everything under the rule is computed at load time, not recalled.
 
@@ -21,7 +21,7 @@ Everything under the rule is computed at load time, not recalled.
 ## How to use what is above
 
 **The digest reports; it does not verify.** Every line under *Broken* and *Assumed* is
-what the last writer of STATUS.md asserted. COLLABORATION.md §3 still applies: before
+what the last writer of the record asserted. COLLABORATION.md §3 still applies: before
 repeating any of it as fact in your own output, check it against the code, or mark it
 *(unverified)*. This project's recurring defect is a claim that outlived the thing it
 described — three hooks that never ran, a benchmark measuring a deleted prompt, a
@@ -32,13 +32,13 @@ move at least one claim out of that list. It cannot be improved by writing
 documentation, which is the entire reason it is the number.
 
 **A staleness banner is a warning, not a blocker.** If it says commits have landed since
-STATUS.md was rewritten, the gap is the risk: work landed that nobody wrote down. Ask
+the claims were last reviewed, the gap is the risk: work landed that nobody wrote down. Ask
 what happened in those commits before trusting the Broken list to be complete.
 
-## When to read STATUS.md in full anyway
+## When to read more
 
-The digest deliberately omits **"Works — and how we know"** — 57% of the file, and an
-evidence archive rather than an open question. Go read it when:
+The digest leaves out **"Works — and how we know"**. The evidence for every claim is in
+`registry/claims/`. Go read it when:
 
 - you need to know *how* a capability was proven, not just that it was;
 - you are about to claim something works, and want the artifact that showed it;
@@ -49,8 +49,8 @@ evidence archive rather than an open question. Go read it when:
 
 ## Ending a session
 
-COLLABORATION.md §5: STATUS.md is **rewritten**, not appended to, at the end of any
-session that changed something, and §4's five-line change report is due in-session for
-each landed change (see `/change-report`). If you changed something and STATUS.md still
-carries the old date, the next session's digest will open with a staleness banner
-pointing at you.
+COLLABORATION.md §5: at the end of any session that changed something, change the records it
+touched in `registry/claims/` and `registry/next.toml`, then run `forge render`. §4's
+five-line change report is due in-session for each landed change (see `/change-report`).
+Move the date in the title (`reviewed`) only after reading every claim. Until then the
+digest keeps its staleness banner, and it should.

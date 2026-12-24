@@ -33,6 +33,32 @@ detail = ["PF-073.md"]        # optional, the long story, in the same folder
 - A detail file may cover several bugs. Its headings may state a status, and a test checks
   that they agree with the record.
 
+## Status: `claims/NAME.md` and `next.toml`
+
+`STATUS.md` is made from these. A claim is one sentence about the project, with its evidence:
+
+```
++++
+claim = "The plugin runs in a real DAW"
+state = "works"               # works, assumed (believed, never checked) or broken
+bugs = ["PF-079"]             # optional
+rank = 1                      # broken only, 1 is the worst
+check = "tools/check.sh audio"   # optional, a command that shows it
+checked = 2026-08-28          # optional, when someone last did
++++
+
+How we know, or what is missing.
+```
+
+- **When something changes, change its `state`.** Delete a claim only if it no longer matters.
+- **A claim that `works` needs a `check` or a `checked` date,** and can't name an open bug.
+- A claim that names only resolved bugs can't stay `broken` or `assumed`.
+- Refer to a claim by its file name, not by its place in the list. Places move.
+
+`next.toml` holds what comes next: exactly three `[[next]]` items, one with `evidence = true`,
+then `[[later]]`, and `[[waiting]]` for what only the owner can do. Rewrite them, don't add up.
+`reviewed` is the last day someone read every claim. Changing one record is not a review.
+
 ## Decisions: `adr/ADR-NNN.md`
 
 The facts are TOML between two `+++` lines. The reasoning follows as ordinary Markdown.

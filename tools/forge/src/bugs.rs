@@ -1,6 +1,6 @@
 //! Bug records: registry/bugs/PF-NNN.toml, with the long stories in .md files beside them.
 
-use crate::records::{is_date, mentions, names, parse_id};
+use crate::records::{bad_past_date, latest_today, mentions, names, parse_id};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -44,7 +44,7 @@ pub enum Status {
 }
 
 impl Status {
-    fn is_open(self) -> bool {
+    pub fn is_open(self) -> bool {
         matches!(self, Status::Open | Status::InProgress)
     }
 }
@@ -164,6 +164,7 @@ fn inside(path: &str) -> bool {
 pub fn check(root: &Path, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
     let mut problems = Vec::new();
     let mut linked: BTreeSet<&str> = BTreeSet::new();
+    let today = latest_today();
     for (&n, bug) in bugs {
         let mut say = |what: String| problems.push(format!("{DIR}/{}.toml: {what}", id(n)));
         let title_len = bug.title.chars().count();
@@ -197,12 +198,12 @@ pub fn check(root: &Path, bugs: &BTreeMap<u32, Bug>) -> Vec<String> {
                 }
             }
         }
-        if !is_date(&bug.found) {
-            say("found must be a date".into());
+        if let Some(wrong) = bad_past_date(&bug.found, today) {
+            say(format!("found {wrong}"));
         }
         if let Some(closed) = &bug.closed {
-            if !is_date(closed) {
-                say("closed must be a date".into());
+            if let Some(wrong) = bad_past_date(closed, today) {
+                say(format!("closed {wrong}"));
             } else if closed.date < bug.found.date {
                 say("closed is earlier than found".into());
             }
@@ -309,7 +310,7 @@ fn closed_cell(bug: &Bug) -> String {
 }
 
 /// The enum's name in the file, so the page and the records always use the same words.
-fn severity(s: Severity) -> &'static str {
+pub fn severity(s: Severity) -> &'static str {
     match s {
         Severity::Critical => "critical",
         Severity::High => "high",
@@ -319,7 +320,7 @@ fn severity(s: Severity) -> &'static str {
     }
 }
 
-fn status(s: Status) -> &'static str {
+pub fn status(s: Status) -> &'static str {
     match s {
         Status::Open => "open",
         Status::InProgress => "in-progress",
