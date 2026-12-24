@@ -3379,7 +3379,7 @@ question — it discards information and biases toward 0/1 at small n.
 |---|---|
 | **Status** | Proposed — 2026-10-09 |
 | **Date** | 2026-10-09 |
-| **Relates to** | PF-081 (the retry loop's blindness — this ADR's prerequisite), PF-079 (compile rate overstates render-safety by 25-40pp — the metric this ADR must be scored on), PF-076 (faust-rs diagnostics A/B — mechanism withdrawn 2026-09-24, result stands), ADR-039 (cross-provider failover, Proposed, overlaps and is absorbed here), ADR-005 (the 3-attempt retry loop this amends), ADR-030 (declined LangGraph; names failover as reopen-item 3 of 3), ADR-032 (rejected *general* auto-failover — this ADR must say why escalation-on-typed-failure is not what that refused), ADR-006/PR #88 (compile rate reclassified as a routine decision, not load-bearing), ADR-042 (the n≥3 repetition schema this ADR's measurement gate depends on), `docs/research/R1-grammar-constrained-decoding.md`, `R2-restricted-faust-dialect.md`
+| **Relates to** | PF-081 (the retry loop's blindness — this ADR's prerequisite), PF-079 (compile rate overstates render-safety by 11-14pp — the metric this ADR must be scored on), PF-076 (faust-rs diagnostics A/B — mechanism withdrawn 2026-09-24, result stands), ADR-039 (cross-provider failover, Proposed, overlaps and is absorbed here), ADR-005 (the 3-attempt retry loop this amends), ADR-030 (declined LangGraph; names failover as reopen-item 3 of 3), ADR-032 (rejected *general* auto-failover — this ADR must say why escalation-on-typed-failure is not what that refused), ADR-006/PR #88 (compile rate reclassified as a routine decision, not load-bearing), ADR-042 (the n≥3 repetition schema this ADR's measurement gate depends on), `docs/research/R1-grammar-constrained-decoding.md`, `R2-restricted-faust-dialect.md`
 
 **Context**
 
@@ -3422,8 +3422,8 @@ local model. This is a finding about how to use faust-rs, not a defect in it —
 faust-rs efficacy study belongs to a separate, currently active agentic session (issue #26,
 PR #94, PF-080); this ADR cites PF-076/081 and must not re-measure them.
 
-**PF-079, found 2026-09-23: the compile gate overstates success by 25-40 percentage
-points.** A render-oracle pass over all four committed efficacy archives (325 compiled
+**PF-079, found 2026-09-23: the compile gate overstates success by 11-14 percentage
+points** *(corrected 2026-12-24 from "25-40", which counted unjudgeable patches as unsafe)*. A render-oracle pass over all four committed efficacy archives (325 compiled
 cells, $0) found real render-safety far below `faust -lang cpp` accept/reject, with two
 `dynamics` idioms failing identically across two independent generator models. ADR-006's
 "first-try compile rate as the primary benchmark metric" was one of 8 decisions PR #88

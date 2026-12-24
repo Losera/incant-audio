@@ -6,7 +6,7 @@ Do not interpret this workflow update as verification of those product claims.
 The existing staleness banner should continue to draw attention to that gap.
 
 **2026-11-18 — targeted reconciliation of the open half; the "Works" archive is carried
-forward untouched.** This file had gone 39 days without a rewrite against its own §5 rule,
+forward untouched.** This file had gone 29 days without a rewrite against its own §5 rule,
 and several of its claims had been overtaken by work that landed on `origin/main`. Folded in:
 
 1. **PF-032 is closed and was still ranked Broken #2.** `docs/BUGS.md` has read `fixed`
@@ -25,8 +25,8 @@ and several of its claims had been overtaken by work that landed on `origin/main
 3. **The Broken list had drifted out of agreement with the registry.** Seven open rows
    were missing or buried in another item's prose: PF-079 and PF-081 sat in a pre-list note
    rather than the ranking, PF-085 was a sentence inside PF-074's item, and PF-013, PF-035,
-   PF-052, PF-053 and PF-086 appeared nowhere. All **seventeen** `open`/`in-progress` rows
-   — 15 `open`, 2 `in-progress`, counted with `parse_registry()`, the registry's own parser,
+   PF-052, PF-053 and PF-086 appeared nowhere. All **eighteen** `open`/`in-progress` rows
+   — 16 `open`, 2 `in-progress`, counted with `parse_registry()`, the registry's own parser,
    not a fresh regex — are now reachable from this section, with PF-056 under "Waiting on
    you" where a credential belongs.
 
@@ -435,8 +435,10 @@ repaired-within-2 on `qwen2.5-coder:3b`). Caveat: all of it is small models on C
 Registry with IDs, severity, discovery dates: `docs/BUGS.md`.
 
 **1. The compile gate systematically overstates success.** *(PF-079, high, open.)*
-Real render-safety runs **25–40pp below compile rate** across all four committed efficacy
-archives — groq 56–68% render-safe against an 84–96% compile headline, ollama similar.
+Of the patches the oracle can judge, groq compiles 91% and renders **80%** safely (n=100);
+ollama compiles 87% and renders **73%** safely (n=112). *(Corrected 2026-12-24: this said
+"25–40pp below compile rate", which counted patches the oracle cannot judge as unsafe. The
+26 broken patches are real; the gap is 11–14pp.)*
 26 compiled-but-broken patches: silence, NaN/Inf, up to **+715 dB** runaway gain, DC offset
 up to 39.5 (`docs/records/efficacy-adversarial-review-2026-09-23.md` §B1). Two
 `dynamics`-category idioms fail *identically* across two independent generator models and
@@ -461,7 +463,10 @@ silently, which is the entire point.
   (`bench/results/oracle_20261014_session_kit.json`). Until that number exists, every
   reliability claim this project makes is downstream of an unmeasured quantity.
 
-**2. The retry loop never sees the program it is repairing.** *(PF-081, high, open.)*
+**2. The retry loop never saw the program it was repairing.** *(PF-081, high, open.)*
+**The product path was fixed 2026-12-23 (#131):** a retry now carries the failed program when
+it fits the provider's limit. It stays open because nobody has measured whether that rescues
+more patches. What follows describes the behaviour before the fix.
 The corrective message is the original natural-language prompt plus the diagnostic; the
 failing code is used only to *compute* the diagnostic and is never placed in the message,
 and there is no conversation history — so every attempt regenerates from the unchanged spec
@@ -559,10 +564,9 @@ the disambiguating held-chord test (all 5 sustain vs 4 decay) has not been run.
 `processor.onFaustCompileSuccess`/`onFaustCompileFailure`/`onUiStyleChanged` — the
 `SafePointer` null check makes the stale callback a no-op rather than a crash, but the
 result is never replayed when a new editor later appears. Same root cause as the fixed
-PF-082, different trigger. **Fix landed 2026-10-18 on `fix/pf083-editor-callback-clear`,
-not yet merged** — clears all three in the destructor; `EditorSessionTest` scenario 59 is
-the red-then-green proof (3 failures without the fix, 0 with it, 507 checks total, no
-regressions elsewhere).
+PF-082, different trigger. **The destructor now clears all three** (#103, merged
+2026-10-20; `EditorSessionTest` scenario 59). The row stays open because no test finishes a
+compile while the editor is closed and then checks what a reopened editor shows.
 
 **13. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open,
 found 2026-10-09.)* A REAPER FX-chain editor plus a floating window, or two hosts
@@ -589,7 +593,9 @@ no MIDI CC mapping (`PluginProcessor.cpp:288-317`).
   row is now blocked on PF-041/PF-042 rather than on quota.
 - **PF-035** *(low, open.)* `min_max_tokens` makes a per-call output budget unenforceable —
   the judge asks for 300 tokens and silently gets 4096.
-- **PF-086** *(open, filed with PR #121.)* `ubuntu-latest` rolled 24.04 → 26.04 and
+- **PF-087** *(medium, open.)* The groq grid is measured once per cell. The three runs per
+  cell that PF-031's reporting rule asks for have never been done, and need quota.
+- **PF-086** *(high, open, filed with PR #121.)* `ubuntu-latest` rolled 24.04 → 26.04 and
   `pf_cpu_shim` stopped controlling the JIT's ISA, so PF-036's AVX-512 protection is no
   longer in force in CI: the shim still loads but the CPU name no longer reaches codegen,
   and both arms of `JitTargetTest` emit byte-identical census numbers — exactly the
@@ -604,8 +610,8 @@ no MIDI CC mapping (`PluginProcessor.cpp:288-317`).
 **PF-032** (two compiling patches rendered silent; the low-pass Hz contract closed
 `a4f942e`, the noise gate's att/hold/rel seconds contract closed `fedb377`, and the
 shipping-model gap WP2 left open closed 2026-10-20 — 6/6 fresh groq generations render
-clean, `docs/records/pf032-groq-remeasurement-2026-10-20.md`; **this file ranked it Broken
-#2 for 39 days after `docs/BUGS.md` read `fixed`**);
+clean, `docs/records/pf032-groq-remeasurement-2026-10-20.md`; **this file still ranked it Broken
+#2 for 29 days after that**);
 **PF-065** (generate.py unresolvable as an installed VST3 — config source PR #42, picker
 PR #43, install-layout PR #45; **clean-machine REAPER rehearsal PASSED 2026-09-01**,
 launcher-started, nothing hand-set, `ollama`); **PF-071** (stale XDG runtime → paid
@@ -653,7 +659,7 @@ when someone produces evidence, never by reformatting.
 
 - **The compile gate was assumed to track real plugin success; checked 2026-09-23, and
   it doesn't.** *(PF-079, high, open.)* `faust -lang cpp` accept/reject overstates
-  render-safety by 25–40pp on the committed archives — see Broken #1 for the number and
+  render-safety by 11–14pp on the committed archives — see Broken #1 for the number and
   the two root-caused failure classes. This is exactly the kind of claim this section
   exists to track; it was missing from here even after the defect was filed, which is its
   own small instance of the thing `check.sh assumed` is supposed to catch.
@@ -661,12 +667,12 @@ when someone produces evidence, never by reformatting.
   and proved itself on six fresh groq generations of the two exact prompts — 6/6
   render-safe, neither original mechanism present. That is evidence about *two prompts*,
   not about the gate.
-  The 25–40pp figure is still the only measured relationship between compile rate and
+  The 11–14pp figure is still the only measured relationship between compile rate and
   render-safety, it was measured against a prompt that has since changed twice, and the
   post-fix number has never been computed — which is now Next-three #1 and costs $0.
 
 - **The groq 125-cell efficacy grid answers the tier-gradient question but not the
-  generalization one — n≥3 per cell is still owed.** *(PF-031, medium, open.)* The grid
+  generalization one — n≥3 per cell is still owed.** *(PF-087, medium, open; PF-031 set the rule and is closed.)* The grid
   closed PF-011 at n=1 (2026-09-08): the groq / `openai/gpt-oss-120b` grid completed all
   125 cells and was scored ($0). Result in "Works" above: no monotonic tier gradient
   (L2–L4 flat ~84% first-try), a sharp L1 metaphor-only trough (48%), and a
@@ -697,7 +703,7 @@ when someone produces evidence, never by reformatting.
 
 1. *(evidence)* **Re-measure the compile-vs-render-safety gap on today's prompt
    (PF-079).** `bench/render_oracle.py` replays a committed archive with **zero model
-   calls and zero quota**, which is how the 25–40pp figure was produced in the first place
+   calls and zero quota**, which is how the 11–14pp figure was produced
    (`docs/records/efficacy-adversarial-review-2026-09-23.md` §B1). The two root-caused
    mechanisms were fixed in `system_prompt.txt` on 2026-10-20 and proved on six generations
    of two prompts; nobody has computed what the *gap* is now. This is the one item that can
@@ -706,28 +712,30 @@ when someone produces evidence, never by reformatting.
    `bench/sig_check.py` reads the program
    rather than one render, so it catches a patch that is only broken away from declared
    defaults. It is a measurement, explicitly **not** a gate.
-2. **Carry the failing program into Fresh-mode retries (PF-081).** Broken #2. The retry
-   loop asks the model to repair code it is never shown, in the harness and in the shipping
-   product alike, and the pre-registered experiment behind it found source-line visibility
-   dominant at p ≈ 5.3e-10 while diagnostic *content* did nothing (p = 0.545). The reusable
-   part already exists — `preflight_prior_source` (`llm/generate.py:568`) is the token-budget
-   guard — and this is ADR-043's own step 1, scoped before any routing change. Measure it on
-   the local `ollama` lane so no spend gate applies.
+2. **Measure whether showing the failed program rescues more patches (PF-081).** Broken #2.
+   The fix landed 2026-12-23 (#131); its effect is unmeasured. Compare retries with and
+   without the program on the local `ollama` lane, so no spend gate applies, and score on
+   render-safety. This is ADR-043's step 1, scoped before any routing change.
 3. **Capture repros for PF-072 and PF-074.** The two medium in-host findings are
    unactionable until each has the triggering patch source and the action immediately
    before it. The capture harness landed (PR #93, `bench/capture.py`,
    `PLUGINFORGE_CAPTURE=1`); what is missing is a human session in a DAW, not more code.
 
+**Smaller, so they are not lost.** The dynamics few-shot stops at the compressor call and the
+model then writes `: *makeup`; showing `: par(i, 2, *(makeup))` needs about 120 characters of
+prompt headroom. Five shell-GUI recommendations from the ADR-044 research are not yet an ADR;
+they are in `https://claude.ai/code/artifact/b20c80d3-4762-4fb5-b9b0-4ca129f994fa`.
+
 **Authorized, parallel, not blocking the Next three.** ADR-038's cheap steps —
-**F1 landed** (PR #82, bipolar-knob arc fill), **F2/F3** (chip rows, bespoke archetype
-geometry) still open, **E1–E3** (AOT emit → wire `processBlock` → prove sound + un-gate
-`/export`). One step per session, each independently landable;
+**F1** (PR #82, bipolar-knob arc fill), **F2/F3** (PR #108, chip rows and archetype
+geometry) and **E1/E2** (PR #105, AOT emit and `processBlock`) landed; **E3** (prove sound +
+un-gate `/export`) is open. One step per session, each independently landable;
 `docs/sessions/020-generated-faces-v2.md` has the order and the `file:line` traps.
 **F4 is now ADR-041 (Accepted 2026-09-15, PR #86)** — its own landing ladder (prep commit →
 `FaceContext` → `FaceVisual`/F4a → PF-052 split → offline eval/F4b → ring buffer/F4c).
 **Step 1 (prep commit) landed** — `ArchetypeLayout::VisualRegion` + `Result::visuals`,
 `rail()` returns its reserved display region instead of discarding it. Next: step 2
-(`FaceContext` + `TypefaceRegistry`) once F2/F3/E1–E3 are further along — that step's own
+(`FaceContext` + `TypefaceRegistry`) now that F2/F3 have landed — that step's own
 pause trigger applies if it's seen crowding out PF-024/PF-032. E4 remains gated behind its
 own future ADR.
 

@@ -9,18 +9,13 @@ Part of the six-phase plan — see [`README.md`](README.md). Defers to `STATUS.m
 
 ## What this phase proves
 
-Installation and support become repeatable on a clean machine. Today generation is broken
-when the plugin runs as an installed VST3 from a launcher-started DAW.
+Installation and support become repeatable on a clean machine.
 
 ## Where it stands
 
-Packaging exists; release proof does not. The blocking defects are in runtime discovery of
-`llm/generate.py` and the installed Python runtime's configuration. ADR-032 v1 is the fix
-path for the config half: the **backend landed 2026-08-31 (PR #42)** — a plugin-read
-`~/.config/pluginforge/config.json`, `generate_script_path` resolved before the XDG step,
-`provider`/`model` in the request JSON. The **in-plugin picker + resolved-path surface**
-(ADR-032 items 2 & 7) is in flight (PR #43). Neither PF-065 nor PF-071 is closed until a
-human runs the repro in a launcher-started DAW.
+Packaging exists; release proof does not. The runtime-discovery defects PF-065 and PF-071
+are closed: ADR-032 v1 (PRs #42, #43) and the install layout (PR #45) landed, and the
+clean-machine REAPER rehearsal passed on 2026-09-01.
 
 ## Evidence on record
 
@@ -35,15 +30,6 @@ human runs the repro in a launcher-started DAW.
 
 ## Open work
 
-- **PF-065 / PF-071 — verify in a real launcher-started DAW.** The resolution logic is
-  tested (`PromptPanelPathResolutionTest`, `EditorSessionTest` scenarios 43/44), but no one
-  has yet launched REAPER or Carla *from the desktop launcher* — no `PLUGINFORGE_*`, no
-  `.env` — with a `~/.config/pluginforge/config.json` and confirmed generation succeeds.
-  Only that closes the two defects. A human interaction pass; see `STATUS.md` "Waiting on
-  you".
-- **PF-065's install-layout half** — a real `install.sh` that writes a version-matched
-  runtime + `.env` and has the plugin prefer it over a stale one. Out of scope for ADR-032;
-  stays with PF-065.
 - Clean-checkout Release smoke; supported-platform matrix; toolchain-range pins; a staged
   release artifact with licenses / hashes / provenance; a defined release-acceptance gate
   (`PLUGIN_HEALTH_PLAN.md` P1.1–P1.5).
