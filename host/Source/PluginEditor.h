@@ -7,6 +7,7 @@
 #include "ParamGridPanel.h"
 #include "KeyboardPanel.h"
 #include "SampleBrowserPanel.h"
+#include "CompareStrip.h"
 #include "ForgeLookAndFeel.h"
 #include "GeneratedFaceLookAndFeel.h"
 #include <array>
@@ -116,6 +117,9 @@ public:
                      { promptPanel.clickGenerateButtonForTest(text); }
     bool         recommendationVisibleForTest() const { return recommendationPanel.isVisible(); }
     bool         recommendationStaleForTest() const { return recommendationPanel.isStale(); }
+    CompareStrip& compareForTest() { return compareStrip; }
+    void offerSecondVersionForTest(const juce::var& first, const juce::var& second) { offerSecondVersion(first, second); }
+    void uiFaceResultForTest(const juce::String& code, const juce::var& response);
     juce::String recommendationTitleForTest() const { return recommendationPanel.titleForTest(); }
     int          recommendationModuleCountForTest() const { return recommendationPanel.moduleCountForTest(); }
     int          recommendationControlCountForTest() const { return recommendationPanel.controlCountForTest(); }
@@ -459,6 +463,7 @@ private:
         int recommendationH = 260;
         int samplesH        = 64;
         int keyboardH       = 72;
+        int compareH        = 34;
 
         // A band plus the gap below it, or nothing when it is hidden.
         constexpr int band(int height, bool shown) const { return shown ? height + padY : 0; }
@@ -532,6 +537,15 @@ private:
     ParamGridPanel  paramGridPanel;
     KeyboardPanel   keyboardPanel;
     SampleBrowserPanel sampleBrowserPanel;
+    CompareStrip    compareStrip;
+
+    // ── Two versions of a patch (ADR-049) ────────────────────────────────────
+    // The strip is up only while there are two to choose from. Any other patch going
+    // live, from a new prompt or a project load, ends the comparison.
+    void offerSecondVersion(const juce::var& first, const juce::var& second);
+    void playVersion(int index);
+    void endComparison();
+    void matchLoudness();
 
     // The read-only Faust view. Off by default: the code is for the user who wants
     // it, and a no-code tool must not open on a wall of DSL.

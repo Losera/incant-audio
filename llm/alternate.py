@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -35,15 +36,18 @@ class NoSecondModel(ValueError):
     """There is no second model this prompt may be sent to."""
 
 
-def second_model(first: str) -> tuple[str, str]:
+def second_model(first: str, configured: str = "") -> tuple[str, str]:
     """(provider, model) for the second patch.
 
     Privacy rule (ADR-049 decision 2): a local model is always allowed, and a cloud
-    vendor only when the user names one in PLUGINFORGE_SECOND_PROVIDER.
+    vendor only when the user names one, in PLUGINFORGE_SECOND_PROVIDER or in the
+    plugin's config file (`configured`). The environment wins, but "off" in either
+    place is final.
     """
-    chosen = os.environ.get("PLUGINFORGE_SECOND_PROVIDER", "").strip()
-    if chosen.lower() in {"off", "none", "0"}:
-        raise NoSecondModel("PLUGINFORGE_SECOND_PROVIDER turns the second model off")
+    asked = [os.environ.get("PLUGINFORGE_SECOND_PROVIDER", "").strip(), configured.strip()]
+    if {"off", "none", "0"} & {name.lower() for name in asked}:
+        raise NoSecondModel("the second model is turned off")
+    chosen = asked[0] or asked[1]
     if not chosen:
         chosen = next((name for name, spec in providers.PROVIDERS.items()
                        if spec.prompt_use == "local" and name != first), "")
@@ -90,28 +94,35 @@ def check_render(faust_code: str, timeout: float = CHECK_TIMEOUT_S) -> dict[str,
     a release archive does not ship it.
 
     A separate process, because a patch can hang the C++ compiler or crash scipy, and
-    because faust2sndfile starts children of its own. Killing the group ends them all.
+    because faust2sndfile starts children of its own. Killing the group ends them all. The
+    host kills only this process, so the check also watches a pipe that closes with it.
     """
     def unchecked(why: str) -> dict[str, Any]:
         return {"status": "unchecked", "why": [why[:300]]}
 
     if timeout <= 0:
         return unchecked("no time left for the check")
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
-        try:
-            child = subprocess.Popen(
-                [sys.executable, str(_CHECKER)], stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
-                errors="replace", start_new_session=True,
-                env={**os.environ, "TMPDIR": scratch})
-        except OSError as exc:
-            return unchecked(str(exc))
-        try:
-            out, err = child.communicate(faust_code, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
-            child.communicate()
-            return unchecked(f"the check took longer than {timeout:.0f}s")
+    # Nothing is ever written to it, and only this process holds the end that matters.
+    alive, ours = os.pipe()
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+            try:
+                child = subprocess.Popen(
+                    [sys.executable, str(_CHECKER), str(alive), scratch], stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+                    errors="replace", start_new_session=True, pass_fds=(alive,),
+                    env={**os.environ, "TMPDIR": scratch})
+            except OSError as exc:
+                return unchecked(str(exc))
+            try:
+                out, err = child.communicate(faust_code, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(child.pid, signal.SIGKILL)
+                child.communicate()
+                return unchecked(f"the check took longer than {timeout:.0f}s")
+    finally:
+        os.close(alive)
+        os.close(ours)
     if child.returncode != 0:
         return unchecked((err.strip().splitlines() or ["the check crashed"])[-1])
     return json.loads(out.splitlines()[-1])
@@ -127,7 +138,8 @@ def generate_alternate(request: dict[str, Any],
         raise ValueError("alternate needs 'provider', the one that wrote the first patch")
     deadline = time.monotonic() + TOTAL_S
     # Not resolve_model's default: PLUGINFORGE_MODEL names a model for the FIRST provider.
-    provider, model = second_model(providers.resolve_provider(request["provider"]))
+    provider, model = second_model(providers.resolve_provider(request["provider"]),
+                                   str(request.get("second_provider") or ""))
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         first_check = pool.submit(check_render, first_code)
@@ -150,5 +162,14 @@ def generate_alternate(request: dict[str, Any],
     return response
 
 
+def _end_with(alive: int, scratch: str) -> None:
+    os.read(alive, 1)   # returns when the process that started this one is gone
+    # A new session, because the group ends here and the files can only go after that.
+    subprocess.Popen(["sh", "-c", 'sleep 1; rm -rf -- "$1"', "sh", scratch],
+                     start_new_session=True)
+    os.killpg(0, signal.SIGKILL)
+
+
 if __name__ == "__main__":
+    threading.Thread(target=_end_with, args=(int(sys.argv[1]), sys.argv[2]), daemon=True).start()
     print(json.dumps(_check(sys.stdin.read())))

@@ -171,7 +171,8 @@ public:
     //     overwrites the pending body (coalescing, same as pendingPrompt) and
     //     runs once the worker is next free. Compiles are seconds apart in
     //     practice, so this is not a real queueing delay.
-    void requestUiFace(const juce::var& requestBody);
+    // `key` comes back with the answer, so the shell can tell which patch it is for.
+    void requestUiFace(const juce::var& requestBody, const juce::String& key);
 
     // Delivered on the message thread with the parsed ui_face response `var`
     // on completion, or a non-object `var` on ANY failure (bad script,
@@ -179,7 +180,18 @@ public:
     // to fall back, never to distinguish failure modes — ADR-035 §5's
     // contract: "additive and non-blocking... never a broken face and never
     // bad audio."
-    std::function<void(juce::var)> onUiFaceResult;
+    std::function<void(const juce::String& key, juce::var)> onUiFaceResult;
+
+    // ── A second version of the patch (ADR-049) ──────────────────────────────
+    // The shell says which source just went live. If it is the patch the last Generate
+    // wrote, another model is asked for its own version, on the same worker and behind
+    // everything else. Any other source means that patch is gone, and the request too.
+    void patchIsLive(const juce::String& source);
+
+    // Message thread. `first` is the request, with the first patch in `faust_code` and
+    // its author in `provider` and `model`. `second` is not an object if there was no
+    // answer. Nothing is delivered once the request has been cancelled.
+    std::function<void(juce::var first, juce::var second)> onSecondVersion;
 
     // Test-only. True while the worker thread exists — lets a test assert that a
     // panel which never generated also never spawned a thread.
@@ -221,7 +233,7 @@ public:
     // these are named for what they are used for.
     juce::String currentProvider() const { return activeProvider; }
     juce::String currentModel() const { return activeModel; }
-    juce::String currentPromptText() const { return promptInput.getText(); }
+    void focusPrompt() { promptInput.grabKeyboardFocus(); }
 
     // ── The bar's height ─────────────────────────────────────────────────────
     // The prompt grows with its text, and the options and the error open above it.
@@ -521,7 +533,13 @@ private:
     // requestUiFace()'s header comment for why sequencing alone (this worker
     // processes exactly one thing at a time) already makes a generation
     // counter unnecessary here.
-    void runUiFace(const juce::var& requestBody);
+    void runUiFace(const juce::var& requestBody, const juce::String& key);
+    void runSecondVersion(const juce::var& requestBody, juce::uint64 stamp);
+
+    // One background request: the parsed answer, or a non-object on any failure. Ends
+    // early once `unwanted` says so.
+    juce::var runQuietly(const juce::var& requestBody, int timeoutMs,
+                         const std::function<bool()>& unwanted);
     void shutdownWorker();
 
     std::thread             worker;
@@ -573,6 +591,17 @@ private:
     // pending behind it (hasn't started, nothing to invalidate yet).
     bool                    hasUiFaceJob = false;      // guarded by jobMutex
     juce::var               pendingUiFaceBody;         // guarded by jobMutex
+    juce::String            pendingUiFaceKey;          // guarded by jobMutex
+
+    // The patch the last Generate wrote, as the request a second version would need.
+    // Message thread. Not an object when there is nothing to ask for.
+    juce::var               firstPatch;
+
+    // The second version waits behind both other kinds. Every submit and
+    // teardown bumps the stamp, and a request whose stamp is old stops within a moment.
+    bool                    hasSecondJob = false;      // guarded by jobMutex
+    juce::var               pendingSecondBody;         // guarded by jobMutex
+    std::atomic<juce::uint64> secondStamp { 0 };
 
     // The subprocess currently in flight. Registered by runGeneration for exactly
     // as long as the Subprocess lives on the worker's stack, so submit and

@@ -42,6 +42,23 @@ class TestWhoMaySeeThePrompt:
         monkeypatch.setenv("PLUGINFORGE_SECOND_PROVIDER", "gemini")
         assert alternate.second_model("groq")[0] == "gemini"
 
+    def test_the_plugins_own_setting_is_an_opt_in_too(self, monkeypatch):
+        assert alternate.second_model("groq", "gemini")[0] == "gemini"
+        monkeypatch.setenv("PLUGINFORGE_SECOND_PROVIDER", "ollama")
+        assert alternate.second_model("groq", "gemini")[0] == "ollama"
+
+    @pytest.mark.parametrize("env,config", [("gemini", "off"), ("off", "gemini"), ("", "Off")])
+    def test_off_in_either_place_is_final(self, monkeypatch, env, config):
+        monkeypatch.setenv("PLUGINFORGE_SECOND_PROVIDER", env)
+        with pytest.raises(alternate.NoSecondModel, match="turned off"):
+            alternate.second_model("groq", config)
+
+    def test_the_plugins_setting_reaches_the_choice(self):
+        response = generate.process_json_request(
+            {"action": "alternate", "prompt": "x", "provider": "groq", "faust_code": GAIN,
+             "second_provider": "off"})
+        assert "turned off" in response["error"]
+
     @pytest.mark.parametrize("value", ["off", "groq"])
     def test_off_or_the_same_provider_means_no_second_patch(self, monkeypatch, value):
         monkeypatch.setenv("PLUGINFORGE_SECOND_PROVIDER", value)
@@ -174,6 +191,33 @@ class TestRenderCheck:
         assert time.monotonic() - started < 2
         time.sleep(1.5)
         assert not marker.exists()
+
+    def test_the_check_ends_when_the_generator_is_killed(self, tmp_path):
+        """The host kills only generate.py, when the user moves on or closes the window."""
+        pytest.importorskip("scipy")
+        began, survived = tmp_path / "began", tmp_path / "survived"
+        temp = tmp_path / "temp"
+        temp.mkdir()
+        for name in ("faust", "faust2sndfile"):   # the check runs one, then the other
+            slow = tmp_path / name
+            slow.write_text(f"#!/bin/sh\ntouch {began}\nsleep 2\ntouch {survived}\n")
+            slow.chmod(0o755)
+        parent = subprocess.Popen(
+            [sys.executable, "-c", f"import alternate; alternate.check_render({GAIN!r})"],
+            cwd=ROOT / "llm", env={**os.environ, "TMPDIR": str(temp),
+                                          "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+        try:
+            deadline = time.monotonic() + 30
+            while not began.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert began.exists(), "the check never started"
+            assert list(temp.iterdir())
+        finally:
+            parent.kill()
+            parent.wait()
+        time.sleep(2.5)
+        assert not survived.exists()
+        assert not list(temp.iterdir()), "its files are still there"
 
     def test_no_time_left_is_unchecked(self):
         assert alternate.check_render(GAIN, timeout=-1)["status"] == "unchecked"

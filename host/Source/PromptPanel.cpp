@@ -673,11 +673,13 @@ void PromptPanel::shutdownWorker()
         stopping = true;
         hasJob   = false;               // drop anything queued but not started
         hasUiFaceJob = false;           // ditto for a pending ui_face job
+        hasSecondJob = false;
     }
 
     // Bump first, so a run that is mid-flight discards its result rather than
     // touching the processor on the way out.
     generation.fetch_add(1, std::memory_order_acq_rel);
+    secondStamp.fetch_add(1, std::memory_order_acq_rel);
 
     // Don't wait out a 180s subprocess cap on plugin teardown — the DAW is
     // closing. SIGKILL makes waitForProcessToFinish return promptly.
@@ -745,6 +747,8 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
     lastPriorSourceDropped = false;
     lastPriorSourceRefused = false;
 
+    firstPatch = juce::var();   // a new prompt: no second version of the old one
+
     // Prevent double-submit. Re-enabled once the subprocess returns.
     generateButton.setEnabled(false);
     startWorking();
@@ -809,6 +813,8 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
         // to produce its own newer compile and its own newer ui_face
         // request anyway.
         hasUiFaceJob      = false;
+        hasSecondJob      = false;
+        secondStamp.fetch_add(1, std::memory_order_acq_rel);
 
         if (! worker.joinable())        // started lazily, on first use
             worker = std::thread([this] { workerLoop(); });
@@ -829,7 +835,7 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
 // PromptPanel's user-facing "a generation is in flight" state, which is the
 // whole point of this being invisible when it works and silent when it
 // doesn't.
-void PromptPanel::requestUiFace(const juce::var& requestBody)
+void PromptPanel::requestUiFace(const juce::var& requestBody, const juce::String& key)
 {
     if (uiFaceSuppressed)
         return;   // PF-078: env-disabled (the snapshot harness). Same
@@ -843,6 +849,7 @@ void PromptPanel::requestUiFace(const juce::var& requestBody)
         if (stopping)
             return;                     // tearing down: drop the request
         pendingUiFaceBody = requestBody;
+        pendingUiFaceKey  = key;
         hasUiFaceJob      = true;
 
         if (! worker.joinable())        // started lazily, same as queueRequest
@@ -856,6 +863,25 @@ void PromptPanel::requestUiFace(const juce::var& requestBody)
     // (bounded by its own timeout) is simpler than adding a second kill path
     // and costs nothing observable, since only the LATEST pendingUiFaceBody
     // survives to run next regardless.
+    jobCv.notify_one();
+}
+
+void PromptPanel::patchIsLive(const juce::String& source)
+{
+    const auto body = std::exchange(firstPatch, juce::var());
+    const bool ask  = body.getProperty("faust_code", {}).toString() == source && source.isNotEmpty();
+    // Read now and not when the window opened: turning this off has to work at once.
+    if (ask)
+        if (const auto second = PluginConfig::load().secondProvider; second.isNotEmpty())
+            body.getDynamicObject()->setProperty("second_provider", second);
+    {
+        std::lock_guard<std::mutex> lock(jobMutex);
+        secondStamp.fetch_add(1, std::memory_order_acq_rel);
+        hasSecondJob = ask && ! stopping;
+        pendingSecondBody = hasSecondJob ? body : juce::var();
+    }
+    // The worker exists: it wrote the patch. A second version already being written
+    // sees the new stamp and stops.
     jobCv.notify_one();
 }
 
@@ -974,14 +1000,16 @@ void PromptPanel::workerLoop()
         juce::String family;
         juce::String refineMode, action, provider, model;
         juce::var designPlan;
-        juce::var uiFaceBody;
-        bool runReal = false;
+        juce::var uiFaceBody, secondBody;
+        juce::String uiFaceKey;
+        juce::uint64 stamp = 0;
+        bool runReal = false, runSecond = false;
         {
             std::unique_lock<std::mutex> lock(jobMutex);
             // ADR-035 §5/A3b: a ui_face job alone is also enough to wake this
             // loop, but a real job (checked first below) always takes
             // priority — see requestUiFace()'s header comment.
-            jobCv.wait(lock, [this] { return hasJob || hasUiFaceJob || stopping; });
+            jobCv.wait(lock, [this] { return hasJob || hasUiFaceJob || hasSecondJob || stopping; });
             if (stopping)
                 return;
 
@@ -1001,18 +1029,28 @@ void PromptPanel::workerLoop()
                 hasJob       = false;
                 runReal      = true;
             }
-            else
+            else if (hasUiFaceJob)
             {
                 uiFaceBody   = pendingUiFaceBody;
+                uiFaceKey    = pendingUiFaceKey;
                 hasUiFaceJob = false;
+            }
+            else
+            {
+                secondBody   = pendingSecondBody;
+                stamp        = secondStamp.load(std::memory_order_acquire);
+                hasSecondJob = false;
+                runSecond    = true;
             }
         }
 
         if (runReal)
             runGeneration(prompt, myGeneration, mode, priorSource, kind, family,
                           refineMode, action, designPlan, provider, model);
+        else if (runSecond)
+            runSecondVersion(secondBody, stamp);
         else
-            runUiFace(uiFaceBody);
+            runUiFace(uiFaceBody, uiFaceKey);
     }
 }
 
@@ -1036,19 +1074,45 @@ void PromptPanel::workerLoop()
 // function's own bounded wait already treats as an ordinary early return
 // (empty/partial output -> onUiFaceResult delivers a harmless non-object
 // var, same as any other failure).
-void PromptPanel::runUiFace(const juce::var& requestBody)
+void PromptPanel::runUiFace(const juce::var& requestBody, const juce::String& key)
 {
-    juce::Component::SafePointer<PromptPanel> safeThis(this);
-
-    const auto deliver = [safeThis](juce::var result)
+    // One bounded LLM call (llm/ui_face.py: max_tokens=1100, no compile-retry loop), so
+    // a shorter wait than a generation's.
+    static constexpr int kUiFaceTimeoutMs = 45 * 1000;
+    const auto result = runQuietly(requestBody, kUiFaceTimeoutMs, [this]
     {
-        juce::MessageManager::callAsync([safeThis, result]
-        {
-            if (safeThis == nullptr) return;
-            if (safeThis->onUiFaceResult) safeThis->onUiFaceResult(result);
-        });
-    };
+        std::lock_guard<std::mutex> lock(jobMutex);
+        return hasJob || stopping;
+    });
 
+    juce::Component::SafePointer<PromptPanel> safeThis(this);
+    juce::MessageManager::callAsync([safeThis, key, result]
+    {
+        if (safeThis != nullptr && safeThis->onUiFaceResult)
+            safeThis->onUiFaceResult(key, result);
+    });
+}
+
+void PromptPanel::runSecondVersion(const juce::var& requestBody, juce::uint64 stamp)
+{
+    static constexpr int kSecondVersionTimeoutMs = 300 * 1000;   // llm/CONTRACT.md
+    const auto cancelled = [this, stamp]
+    { return secondStamp.load(std::memory_order_acquire) != stamp; };
+    const auto result = runQuietly(requestBody, kSecondVersionTimeoutMs, cancelled);
+
+    juce::Component::SafePointer<PromptPanel> safeThis(this);
+    juce::MessageManager::callAsync([safeThis, requestBody, result, stamp]
+    {
+        // Checked here as well: a submit can land while this message is queued.
+        if (safeThis != nullptr && safeThis->onSecondVersion
+            && safeThis->secondStamp.load(std::memory_order_acquire) == stamp)
+            safeThis->onSecondVersion(requestBody, result);
+    });
+}
+
+juce::var PromptPanel::runQuietly(const juce::var& requestBody, int timeoutMs,
+                                  const std::function<bool()>& unwanted)
+{
     // A4-style request file (see runGeneration below): one JSON escaping
     // layer via juce::JSON::toString, not a hand-assembled payload — the
     // params array can contain arbitrary Faust label text.
@@ -1060,10 +1124,7 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
         juce::JSON::toString(requestBody, /* allOnOneLine */ true), false, false, "\n");
 
     if (! wroteRequest)
-    {
-        deliver(juce::var());
-        return;
-    }
+        return {};
 
     Subprocess child;
 
@@ -1091,22 +1152,15 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
     // is invisible to queueRequest()'s activeChild->kill() -- killing a
     // null activeChild does nothing.
     // Without this check, the ui_face subprocess starts anyway and the real
-    // job sits behind it for as long as this one takes to finish (up to
-    // kUiFaceTimeoutMs) -- caught by EditorSessionTest scenario 9's 30s-sleep
+    // job sits behind it for as long as this one takes to finish -- caught by EditorSessionTest scenario 9's 30s-sleep
     // teardown probe timing out at ~30s instead of returning promptly.
     // runGeneration below closes the exact same window the exact same way:
     // register activeChild FIRST (so a kill reaching it once it registers
     // can still succeed), THEN check "am I still wanted" before start().
     // hasJob is the read that matters (a real job always wins -- see
     // requestUiFace()'s header comment); `stopping` covers teardown.
-    {
-        std::lock_guard<std::mutex> lock(jobMutex);
-        if (hasJob || stopping)
-        {
-            deliver(juce::var());
-            return;
-        }
-    }
+    if (unwanted())
+        return {};
 
     const auto pythonExeCopy = this->pythonExe;
     juce::StringArray argv { pythonExeCopy, generateScript.getFullPathName(),
@@ -1116,21 +1170,18 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
         argv, Subprocess::wantStdOut | Subprocess::wantStdErr);
 
     if (! started)
-    {
-        deliver(juce::var());
-        return;
-    }
+        return {};
 
-    // Bounded wait, kill on expiry — same reasoning as runGeneration's own
-    // 180s cap, sized down: one bounded LLM call (llm/ui_face.py:
-    // max_tokens=1100, no compile-retry loop), not up to three attempts
-    // through a compile loop.
-    static constexpr int kUiFaceTimeoutMs = 45 * 1000;
-    if (! child.waitForProcessToFinish(kUiFaceTimeoutMs))
+    // Bounded wait, kill on expiry. In short steps, because a kill() that lands between
+    // the check above and start() reaches nothing, and this wait can be minutes long.
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + timeoutMs;
+    while (! child.waitForProcessToFinish(100))
     {
-        child.kill();
-        deliver(juce::var());
-        return;
+        if (unwanted() || juce::Time::getMillisecondCounterHiRes() >= deadline)
+        {
+            child.kill();
+            return {};
+        }
     }
 
     // FOUND THE HARD WAY, same investigation as the pre-start() check above:
@@ -1151,14 +1202,8 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
     // present (full EditorSessionTest run: 428/0 in ~60s, down from
     // 4-5 minutes with recurring stalls before this and the pre-start()
     // check above both existed).
-    {
-        std::lock_guard<std::mutex> lock(jobMutex);
-        if (hasJob || stopping)
-        {
-            deliver(juce::var());
-            return;
-        }
-    }
+    if (unwanted())
+        return {};
 
     const auto raw = child.readAllProcessOutput();
 
@@ -1171,12 +1216,9 @@ void PromptPanel::runUiFace(const juce::var& requestBody)
     }
 
     if (jsonLine.isEmpty())
-    {
-        deliver(juce::var());
-        return;
-    }
+        return {};
 
-    deliver(juce::JSON::parse(jsonLine));
+    return juce::JSON::parse(jsonLine);
 }
 
 void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myGeneration,
@@ -1279,10 +1321,12 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
                                    || priorSource.isNotEmpty() || kind.isNotEmpty()
                                    || refineMode.isNotEmpty()
                                    || provider.isNotEmpty() || model.isNotEmpty();
+        juce::var request;
         if (needsRequestFile)
         {
             requestFile.emplace(".json");
             auto* obj = new juce::DynamicObject();
+            request = juce::var(obj);
             obj->setProperty("prompt", promptText);
             obj->setProperty("action", action);
             obj->setProperty("prior_source", priorSource);
@@ -1305,7 +1349,7 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
             // other write in this codebase already avoids it, for no reason to
             // be the one exception.
             usedRequestFile = requestFile->getFile().replaceWithText(
-                juce::JSON::toString(juce::var(obj), /* allOnOneLine */ true),
+                juce::JSON::toString(request, /* allOnOneLine */ true),
                 false, false, "\n");
         }
 
@@ -1570,6 +1614,27 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         // DAW-saved session persists what was asked for, not just the code.
         // `mode` is the one captured at submit (see submitPrompt), not a fresh
         // read of the toggle.
+        //
+        // A new patch can have a second version, so its request is kept, with what the
+        // answer added. Add and Redo change a patch the user already has: those get none.
+        // Posted first, so it is there before the compile reports back.
+        const auto author = parsed.getProperty("provider", {}).toString();
+        if (mode == PluginForgeProcessor::LoadMode::Fresh && author.isNotEmpty() && request.isObject())
+        {
+            auto* body = request.getDynamicObject();
+            body->setProperty("action", "alternate");
+            body->setProperty("faust_code", faustCode);
+            body->setProperty("provider", author);
+            body->setProperty("model", parsed.getProperty("model", {}).toString());
+            juce::MessageManager::callAsync([safeThis, request, myGeneration]
+            {
+                if (safeThis == nullptr
+                    || safeThis->generation.load(std::memory_order_acquire) != myGeneration)
+                    return;
+                safeThis->firstPatch = request;
+            });
+        }
+
         proc.loadFaustCode(faustCode, juce::String(prompt), mode,
                            resolvedFamily, familySource);
 
@@ -1748,7 +1813,7 @@ void PromptPanel::restoreFromHistory(const juce::String& prompt)
     promptInput.setText(prompt, juce::dontSendNotification);
     promptInput.moveCaretToEnd();
     notifyIfHeightChanged();
-    promptInput.grabKeyboardFocus();
+    focusPrompt();
     promptInput.setBrowsingHistory(true);   // C6: lets up-arrow keep cycling
 }
 

@@ -43,6 +43,12 @@ int parseFaustErrorLine(const juce::String& error)
     return sawDigit ? line : 0;
 }
 
+// What a saved face is filed under: the source it was made for.
+juce::String sourceKey(const juce::String& source)
+{
+    return juce::String(source.hashCode64());
+}
+
 // ADR-035 §5/A3b. llm/ui_face.py's kind_of map only special-cases two exact
 // lowercase strings -- "button" and "checkbutton" (PF-005: neither may render
 // continuous) -- and "meter" (never a control). Every other value is treated
@@ -114,6 +120,21 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
 
     addChildComponent(recommendationPanel);
 
+    addChildComponent(compareStrip);
+    compareStrip.onPick = [this](int i) { playVersion(i); };
+    compareStrip.onKeep = [this]
+    {
+        const bool byKey = compareStrip.keepButton().hasKeyboardFocus(false);
+        endComparison();
+        if (byKey)
+            promptPanel.focusPrompt();   // the button is gone, and focus has to be somewhere
+    };
+    promptPanel.onSecondVersion = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
+        (juce::var first, juce::var second)
+    {
+        if (safeThis != nullptr) safeThis->offerSecondVersion(first, second);
+    };
+
     // Last, so it covers the bands above. Hidden until something fails or the user
     // asks: this is a no-code tool and must not open on a wall of DSL.
     addChildComponent(codeEditorPanel);
@@ -144,10 +165,19 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // the compile-success callback -- see its own header comment for why
     // reading it back here is safe without a per-request stamp.
     promptPanel.onUiFaceResult = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
-        (juce::var response)
+        (const juce::String& key, juce::var response)
     {
         if (safeThis == nullptr)
             return;
+        if (key != sourceKey(safeThis->processor.currentSource()))
+        {
+            // The user switched versions while this was on its way. Ask again next time.
+            if (safeThis->compareStrip.isVisible())
+                for (int i = 0; i < 2; ++i)
+                    if (auto& v = safeThis->compareStrip.version(i); key == sourceKey(v.code))
+                        v.faceAsked = false;
+            return;
+        }
         if (! response.isObject())
             return;   // any failure: deterministic layout stays
         if (! static_cast<bool>(response.getProperty("success", false)))
@@ -168,7 +198,11 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         // is the patch this face was produced for -- the request rode the
         // compile that committed it.
         safeThis->processor.setUiIr(
-            face, juce::String(safeThis->processor.currentSource().hashCode64()));
+            face, key);
+        // While a switch is compiling, what the leaving version comes back with is
+        // already copied, so this has to reach the copy.
+        if (auto& strip = safeThis->compareStrip; strip.isVisible() && key == sourceKey(strip.current().code))
+            strip.current().face = face;
     };
     recommendationPanel.onGenerate = [safeThis = juce::Component::SafePointer<PluginForgeEditor>(this)]
         (const juce::var& plan, const juce::String& provider, const juce::String& model)
@@ -274,6 +308,19 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         juce::MessageManager::callAsync([safeThis, error, attemptedSource]
         {
             if (safeThis == nullptr) return;
+            auto& strip = safeThis->compareStrip;
+            if (strip.isVisible() && strip.isSwitching())
+            {
+                const int tried = strip.pendingIndex();
+                const bool ours = attemptedSource == strip.version(tried).code;
+                strip.setPending(-1);   // the patch that was playing still is
+                if (ours)
+                {
+                    strip.markBroken(tried);
+                    safeThis->promptPanel.setStatus("That version didn't compile, so the other one is still playing.");
+                    return;
+                }
+            }
             safeThis->promptPanel.setStatus("The new patch didn't compile.");
             // What was ATTEMPTED, not the source of record: PF-022 keeps
             // currentSource() at the last patch that compiled, and the marked line
@@ -314,6 +361,17 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             if (safeThis->promptPanel.priorSourceDroppedForTest())
                 status += "  (prior source dropped — refine became a fresh generation)";
             safeThis->promptPanel.setStatus(status);
+            const auto source = safeThis->processor.currentSource();
+            auto& strip = safeThis->compareStrip;
+            if (strip.isVisible())
+            {
+                // Anything but the version just picked is another project or a new patch.
+                if (strip.isSwitching() && source == strip.version(strip.pendingIndex()).code)
+                    strip.setPlaying(strip.pendingIndex());
+                else
+                    safeThis->endComparison();
+            }
+
             const auto rebuild = safeThis->rebuildGridAndFace(params);
             const UiIr::Layout& layoutToApply = rebuild.layout;
             const bool haveCachedFace = rebuild.usedCachedFace;
@@ -333,7 +391,9 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             // Skipped entirely when a cached face was just restored (ADR-035
             // A5): the accepted face is already on screen and re-requesting it
             // would only spend quota to reproduce it.
-            if (! haveCachedFace)
+            // Switching back and forth asks once for each version.
+            const bool asked = strip.isVisible() && std::exchange(strip.current().faceAsked, true);
+            if (! haveCachedFace && ! asked)
             {
                 juce::Array<juce::var> paramsJson;
                 for (const auto& p : params)
@@ -364,12 +424,14 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
                     reqObj->setProperty("action", "ui_face");
                     reqObj->setProperty("params", paramsJson);
                     reqObj->setProperty("is_instrument", safeThis->processor.isInstrumentForTest());
+                    // The prompt that made this patch, not what is in the box now:
+                    // that may be a draft the user never sent.
                     // Best-effort context for the LLM (archetype/tone cues),
                     // not a validated or identity-bearing field -- ui_face.py
                     // reads it as free text with a "" default and never
                     // rejects on it, same treatment as generate.py's own
                     // prompt field.
-                    reqObj->setProperty("prompt", safeThis->promptPanel.currentPromptText());
+                    reqObj->setProperty("prompt", safeThis->processor.livePrompt());
                     const auto provider = safeThis->promptPanel.currentProvider();
                     const auto model = safeThis->promptPanel.currentModel();
                     // Omitted when empty -- an explicit "" would defeat
@@ -382,9 +444,12 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
                     // constructor) once the request completes -- see
                     // lastDerivedComponentsForUiFace's header comment.
                     safeThis->lastDerivedComponentsForUiFace = rebuild.derivedComponents;
-                    safeThis->promptPanel.requestUiFace(juce::var(reqObj));
+                    safeThis->promptPanel.requestUiFace(juce::var(reqObj), sourceKey(source));
                 }
             }
+            // After the face request above, so the worker takes that one first. A second
+            // version can take minutes.
+            safeThis->promptPanel.patchIsLive(source);
             // The source of record is committed in the same success branch that
             // fires this callback (PluginProcessor.cpp:180-181), so by the time
             // this message-thread hop runs, currentSource() is the patch that
@@ -485,9 +550,8 @@ PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
     // either a fresh compile or processor.lastPublishedParamsForReplay(), and
     // in both cases the right face is whatever is cached for the CURRENT
     // source, if anything is.
-    const juce::String sourceKey =
-        juce::String(processor.currentSource().hashCode64());
-    const UiIr::Layout cachedFace = processor.uiIrForRestoredSource(sourceKey);
+    const juce::String key = sourceKey(processor.currentSource());
+    const UiIr::Layout cachedFace = processor.uiIrForRestoredSource(key);
     const bool haveCachedFace = (cachedFace.schema == 3);
 
     const UiIr::Layout& layoutToApply = haveCachedFace ? cachedFace : derivedLayout;
@@ -501,7 +565,7 @@ PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
     // Hand the layout back to the processor so it rides the state blob,
     // stamped with the key of the source it describes (ADR-035 A5). Also
     // correct on a reopen: re-stamping what was already stored is a no-op.
-    processor.setUiIr(layoutToApply, sourceKey);
+    processor.setUiIr(layoutToApply, key);
 
     return { layoutToApply, haveCachedFace, derivedLayout.components };
 }
@@ -563,6 +627,81 @@ void PluginForgeEditor::showSheet(bool shouldBeVisible)
     resized();
 }
 
+void PluginForgeEditor::offerSecondVersion(const juce::var& first, const juce::var& second)
+{
+    if (! static_cast<bool>(second.getProperty("success", false)))
+    {
+        // Usually there is no second model, which is not worth interrupting anyone for.
+        juce::Logger::writeToLog("PluginForge: no second version: "
+                                 + second.getProperty("reason", "no answer").toString());
+        return;
+    }
+    const auto read = [&second](const juce::var& from, const char* which)
+    {
+        CompareStrip::Version v;
+        v.code     = from.getProperty("faust_code", {}).toString();
+        v.provider = from.getProperty("provider", {}).toString();
+        v.model    = from.getProperty("model", {}).toString();
+        const auto check = second.getProperty("checks", {}).getProperty(which, {});
+        v.check = check.getProperty("status", "unchecked").toString();
+        if (const auto* why = check.getProperty("why", {}).getArray())
+            for (const auto& line : *why)
+                v.why.add(line.toString());
+        return v;
+    };
+    auto a = read(first, "first"), b = read(second, "second");
+    if (a.code != processor.currentSource() || b.code.isEmpty() || b.code == a.code || b.check == "unsafe")
+        return;
+    a.faceAsked = true;   // when it went live
+    compareStrip.begin(std::move(a), std::move(b));
+    showBand(compareStrip, chrome.compareH, true);
+}
+
+void PluginForgeEditor::uiFaceResultForTest(const juce::String& code, const juce::var& response)
+{
+    promptPanel.onUiFaceResult(sourceKey(code), response);
+}
+
+void PluginForgeEditor::playVersion(int index)
+{
+    if (compareStrip.isSwitching() || index == compareStrip.playingIndex())
+        return;
+    matchLoudness();   // the last word on the version that is leaving
+    auto& leaving = compareStrip.current();
+    leaving.values = processor.currentSlotValues();
+    leaving.face   = processor.uiIr();
+
+    const auto& next = compareStrip.version(index);
+    PluginForgeProcessor::Resume resume;
+    resume.values = next.values;
+    resume.gain   = Loudness::gainToMatch(next.loudness, leaving.loudness);
+    if (next.face.schema == 3)   // or the grid would ask for one again
+    {
+        resume.face    = next.face;
+        resume.faceKey = sourceKey(next.code);
+    }
+    compareStrip.setPending(index);
+    processor.loadFaustCode(next.code, processor.livePrompt(), PluginForgeProcessor::LoadMode::Fresh,
+                            processor.currentFamily(), processor.currentFamilySource(), resume);
+}
+
+void PluginForgeEditor::endComparison()
+{
+    processor.endMatching();
+    showBand(compareStrip, chrome.compareH, false);
+}
+
+void PluginForgeEditor::matchLoudness()
+{
+    if (! compareStrip.isVisible() || compareStrip.isSwitching())
+        return;
+    // Until this version has been heard for a moment, what was measured last time stands.
+    if (const auto now = processor.loudness(); now.heard >= Loudness::kEnough)
+        compareStrip.current().loudness = now;
+    processor.setMatchGain(Loudness::gainToMatch(compareStrip.current().loudness,
+                                                 compareStrip.other().loudness));
+}
+
 void PluginForgeEditor::setSamplesVisible(bool shouldBeVisible)
 {
     if (sampleBrowserPanel.isVisible() == shouldBeVisible)
@@ -622,7 +761,8 @@ int PluginForgeEditor::windowHeightForContent() const
     const int winH  = baseH
                       + c.band(c.recommendationH, recommendationPanel.isVisible())
                       + c.band(c.samplesH,        sampleBrowserPanel.isVisible())
-                      + c.band(c.keyboardH,       processor.isInstrumentForTest());
+                      + c.band(c.keyboardH,       processor.isInstrumentForTest())
+                      + c.band(c.compareH,        compareStrip.isVisible());
     return juce::jmin(winH, tallestWindow());
 }
 
@@ -660,6 +800,7 @@ PluginForgeEditor::~PluginForgeEditor()
     processor.onUiStyleChanged = nullptr;
     processor.onFaustCompileFailure = nullptr;
     processor.onFaustCompileSuccess = nullptr;
+    processor.endMatching();   // a comparison ends with its window
 }
 
 // ADR-035 Step 3. See the header for the contract; the lifetime reasoning is in
@@ -783,6 +924,7 @@ void PluginForgeEditor::timerCallback()
     auto peak = processor.outputLevel.load(std::memory_order_relaxed);
     displayLevel = (peak > displayLevel) ? peak : displayLevel * 0.85f;
     repaint(meterBounds);
+    matchLoudness();
 
     // Same 30Hz tick, no second timer (fact #7 / PluginProcessor.h's
     // isInstrumentForTest() comment): enable the keyboard only for a patch
@@ -1044,6 +1186,7 @@ void PluginForgeEditor::resized()
     // The keyboard exists only for a patch with a voice contract, the same test
     // updateWindowSizeForParams() makes.
     keyboardPanel.setVisible(processor.isInstrumentForTest());
+    placeBand(compareStrip,        c.compareH);
     placeBand(keyboardPanel,       c.keyboardH);
     placeBand(sampleBrowserPanel,  c.samplesH);
     placeBand(recommendationPanel, c.recommendationH);
@@ -1054,7 +1197,7 @@ void PluginForgeEditor::resized()
     // keyboard stay in reach, unless the window is too short to show both.
     if (codeEditorPanel.isVisible())
     {
-        const bool bands = keyboardPanel.isVisible() || sampleBrowserPanel.isVisible() || recommendationPanel.isVisible();
+        const bool bands = compareStrip.isVisible() || keyboardPanel.isVisible() || sampleBrowserPanel.isVisible() || recommendationPanel.isVisible();
         const auto knobs = aboveTheBar.withBottom(bands ? area.getBottom() : aboveTheBar.getBottom());
         codeEditorPanel.placeIn(knobs.getHeight() >= CodeEditorPanel::kMinH ? knobs : aboveTheBar);
     }
@@ -1075,6 +1218,7 @@ std::vector<std::pair<juce::String, juce::Rectangle<int>>> PluginForgeEditor::ba
     add("plan", recommendationPanel);
     add("samples", sampleBrowserPanel);
     add("keyboard", keyboardPanel);
+    add("compare", compareStrip);
     for (const auto& [name, r] : promptPanel.partsForTest())
         out.push_back({ name, r + promptPanel.getPosition() });
     out.push_back({ "meter", meterBounds });

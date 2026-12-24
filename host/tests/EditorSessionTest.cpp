@@ -5578,6 +5578,525 @@ process = _ * hgroup("All", vgroup("Tone", hslider("Gain", 0.5, 0, 1, 0.01) * hs
     snapshot(s.editor, "67b_titles");
 }
 
+// ── Two versions of a patch ─────────────────────────────────────────────────
+const char* kQuietVersion = R"(import("stdfaust.lib");
+g = hslider("Gain", 0.25, 0, 1, 0.01);
+process = _ * g, _ * g;
+)";
+
+const char* kLoudVersion = R"(import("stdfaust.lib");
+g = hslider("Gain", 1, 0, 1, 0.01);
+t = hslider("Tone", 2, 0, 5, 0.01);
+process = _ * g + t * 0.000001, _ * g + t * 0.000001;
+)";
+
+// Plays a second of a steady tone through the plugin and returns how loud the last block is.
+float playASecond(Session& s, int blocks = 94)
+{
+    juce::AudioBuffer<float> buffer(2, 512);
+    juce::MidiBuffer midi;
+    float rms = 0.0f;
+    for (int block = 0; block < blocks; ++block)
+    {
+        for (int i = 0; i < 512; ++i)
+        {
+            const float x = 0.2f * std::sin(0.058f * static_cast<float>(block * 512 + i));
+            buffer.setSample(0, i, x);
+            buffer.setSample(1, i, x);
+        }
+        s.processor.processBlock(buffer, midi);
+        rms = buffer.getRMSLevel(0, 0, 512);
+    }
+    pump(100);   // the editor reads the meter 30 times a second
+    return rms;
+}
+
+// The panel looks for the generator when it is built, so this comes before the Session.
+void installTwo(const juce::File& tmp, const juce::String& name, const FakeGenerator::TwoVersions& v)
+{
+    FakeGenerator::install(FakeGenerator::writeTwoVersions(tmp, name, v));
+}
+
+bool generate(Session& s, const juce::String& first)
+{
+    s.editor.submitPromptForTest("a warm gain stage");
+    return pumpUntil([&] { return s.processor.currentSource() == first && s.editor.statusTextForTest().contains("DSP live"); });
+}
+
+bool switchTo(Session& s, int i)
+{
+    auto& strip = s.editor.compareForTest();
+    strip.pickButton(i).onClick();
+    return pumpUntil([&] { return ! strip.isSwitching() && strip.playingIndex() == i
+                                  && s.processor.currentSource() == strip.version(i).code; });
+}
+
+void scenario68_twoVersions(const juce::File& tmp)
+{
+    scenario("68. two versions of a patch, compared by ear",
+             "ADR-049: the first plays at once, and a second model's version is offered beside it");
+
+    installTwo(tmp, "gen68", { kQuietVersion, kLoudVersion });
+    Session s;
+    auto& strip = s.editor.compareForTest();
+    const int height = s.editor.getHeight();
+    check(generate(s, kQuietVersion), "the first version plays");
+    check(pumpUntil([&] { return strip.isVisible(); }), "the strip appears");
+    check(s.processor.currentSource() == kQuietVersion && strip.playingIndex() == 0, "A keeps playing");
+    check(s.editor.getHeight() > height, "the window grew by the strip");
+    check(strip.pickButton(0).getButtonText() == "A  llama-3.3" && strip.pickButton(1).getButtonText() == "B  qwen-coder",
+          "both are named: " + strip.pickButton(0).getButtonText() + " / " + strip.pickButton(1).getButtonText());
+    check(strip.noteText() == "Sound check: both passed.", "and the check is reported: " + strip.noteText());
+
+    const auto asked = FakeGenerator::requestsFor(tmp, "gen68", "alternate");
+    check(asked.size() == 1, "one request for a second version");
+    if (asked.size() == 1)
+        check(asked[0]["faust_code"].toString() == kQuietVersion && asked[0]["provider"].toString() == "groq"
+                  && asked[0]["prompt"].toString() == "a warm gain stage" && asked[0]["kind"].toString().isNotEmpty(),
+              "it carries the first patch, its author and the original request");
+
+    // The user turns A up a little, then listens to both.
+    auto* gain = s.processor.apvts.getParameter(ParamPool::slotId(0));
+    gain->setValueNotifyingHost(0.4f);
+    const float a = playASecond(s);
+    check(std::abs(a - 0.4f * 0.1414f) < 0.004f, "A plays at its own loudness");
+
+    check(switchTo(s, 1), "B plays when picked");
+    check(s.editor.gridControlCountForTest() == 2 && std::abs(gain->getValue() - 1.0f) < 0.001f,
+          "with its own knobs, where its author put them");
+    snapshot(s.editor, "68_two_versions");
+    checkBands(s, "two versions");
+    playASecond(s);
+    const float b = playASecond(s);
+    check(std::abs(b / a - 1.0f) < 0.1f, "B is turned down to match A: " + juce::String(b / a, 3));
+
+    check(switchTo(s, 0), "back to A");
+    check(std::abs(gain->getValue() - 0.4f) < 0.001f, "A's knob is where the user left it");
+    float start = playASecond(s, 1);
+    check(std::abs(start / a - 1.0f) < 0.1f, "at its own loudness from the first block: " + juce::String(start / a, 3));
+    playASecond(s);
+    check(std::abs(playASecond(s) / a - 1.0f) < 0.1f, "the quieter one is never turned down");
+
+    check(switchTo(s, 1), "and to B again");
+    pump(300);
+    start = playASecond(s, 1);
+    check(std::abs(start / a - 1.0f) < 0.1f, "which is matched from the first block, on what was heard last time: "
+          + juce::String(start / a, 3));
+    pump(100);
+    start = playASecond(s, 20);   // half of what a new measurement needs
+    check(std::abs(start / a - 1.0f) < 0.1f, "and stays so until it has been heard long enough again: " + juce::String(start / a, 3));
+    check(FakeGenerator::requestsFor(tmp, "gen68", "ui_face").size() == 2, "each version asked for one face, not one per switch: "
+          + juce::String(FakeGenerator::requestsFor(tmp, "gen68", "ui_face").size()));
+    check(FakeGenerator::requestsFor(tmp, "gen68", "alternate").size() == 1, "switching asks for no more versions");
+
+    juce::MemoryBlock blob;
+    s.processor.getStateInformation(blob);
+    PluginForgeProcessor reopened;
+    reopened.setStateInformation(blob.getData(), (int) blob.getSize());
+    check(reopened.currentSource() == kLoudVersion && reopened.currentPromptForTest() == "a warm gain stage",
+          "a saved project keeps the version that is playing, with its prompt");
+
+    strip.keepButton().onClick();
+    check(! strip.isVisible() && s.processor.currentSource() == kLoudVersion, "Keep closes the strip and changes nothing else");
+    playASecond(s);
+    check(std::abs(playASecond(s) - 0.1414f) < 0.01f, "and B is back at its own loudness");
+}
+
+void scenario69_noSecondVersion(const juce::File& tmp)
+{
+    scenario("69. when there is no second version to offer", "a broken, late or unwanted version must never show up");
+
+    const auto never = [](Session& s, const juce::String& why)
+    {
+        check(! pumpUntil([&] { return s.editor.compareForTest().isVisible(); }, 600), "no strip: " + why);
+    };
+    {
+        FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
+        v.secondCheck = "unsafe";
+        installTwo(tmp, "gen69a", v);
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        never(s, "the second failed the sound check");
+    }
+    {
+        installTwo(tmp, "gen69b", { kQuietVersion, kQuietVersion });
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        never(s, "both models wrote the same patch");
+    }
+    {
+        installTwo(tmp, "gen69c", { kQuietVersion, kLoudVersion, "" });
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        never(s, "an older generate.py doesn't say who wrote the patch");
+        check(FakeGenerator::requestsFor(tmp, "gen69c", "alternate").isEmpty(), "and none was asked for");
+    }
+    {
+        installTwo(tmp, "gen69d", { kQuietVersion, kLoudVersion });
+        Session s;
+        check(loadAndSettle(s, kFourParamPatch, 4), "a patch to add to");
+        s.editor.setRefineForTest(2);
+        check(generate(s, kQuietVersion), "Add changed it");
+        never(s, "Add changes a patch the user already has");
+        check(FakeGenerator::requestsFor(tmp, "gen69d", "alternate").isEmpty(), "and none was asked for");
+    }
+    {
+        // Slow on purpose. The next prompt must not wait for it.
+        FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
+        v.secondSleep = 60;
+        installTwo(tmp, "gen69e", v);
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        const auto asked = [&] { return ! FakeGenerator::requestsFor(tmp, "gen69e", "alternate").isEmpty(); };
+        check(pumpUntil(asked), "a second version is being written");
+        const auto start = juce::Time::getMillisecondCounter();
+        check(loadAndSettle(s, kFourParamPatch, 4), "another project is loaded");
+        const auto faces = [&] { return FakeGenerator::requestsFor(tmp, "gen69e", "ui_face").size(); };
+        const int before = faces();
+        check(pumpUntil([&] { return faces() > before; }, 10000), "which stops the writing: the worker is free again");
+        installTwo(tmp, "gen69e", { kTinyPatch, kLoudVersion });
+        check(generate(s, kTinyPatch), "a new prompt works at once");
+        check(juce::Time::getMillisecondCounter() - start < 30000, "nothing waited for the slow one");
+        check(pumpUntil([&] { return s.editor.compareForTest().isVisible(); })
+                  && s.editor.compareForTest().version(0).code == kTinyPatch,
+              "and the strip belongs to the new patch");
+
+        check(loadAndSettle(s, kFourParamPatch, 4), "loading another project");
+        check(! s.editor.compareForTest().isVisible(), "ends the comparison");
+    }
+}
+
+void scenario70_aVersionThatDoesNotCompile(const juce::File& tmp)
+{
+    scenario("70. a version that doesn't compile here", "the check may be missing, and the other version has to keep playing");
+
+    FakeGenerator::TwoVersions v { kQuietVersion, "import(\"stdfaust.lib\");\nprocess = nonsense;" };
+    v.secondCheck = "unchecked";
+    installTwo(tmp, "gen70", v);
+    Session s;
+    check(generate(s, kQuietVersion), "the first version plays");
+    auto& strip = s.editor.compareForTest();
+    check(pumpUntil([&] { return strip.isVisible(); }), "the strip appears");
+    check(strip.noteText() == "Sound check: A passed, B not checked.", "and says so: " + strip.noteText());
+    strip.pickButton(1).onClick();
+    check(strip.isSwitching(), "the switch takes a moment");
+    strip.pickButton(0).onClick();
+    strip.keepButton().onClick();
+    check(strip.pendingIndex() == 1 && strip.isVisible(), "one switch at a time");
+    check(strip.pickButton(0).isEnabled() && strip.pickButton(1).isEnabled() && strip.keepButton().isEnabled(),
+          "and the buttons stay enabled, because a disabled one loses the keyboard focus");
+    check(pumpUntil([&] { return ! strip.isSwitching(); }), "the switch ends");
+    check(s.processor.currentSource() == kQuietVersion && strip.playingIndex() == 0, "A is still the patch");
+    check(playASecond(s) > 0.02f, "and still sounds");
+    check(! strip.pickButton(1).isEnabled() && strip.keepButton().isEnabled(), "B can't be picked again");
+    check(! s.editor.codeVisibleForTest() && s.editor.errorTextForTest().isEmpty(), "no code sheet opened over it");
+
+    { PluginForgeProcessor p; { PluginForgeEditor e(p); p.setMatchGain(0.2f); }
+      check(p.matchGainForTest() == 1.0f, "closing the window gives the patch its own loudness back"); }
+}
+
+void scenario71_theRestOfTheComparison(const juce::File& tmp)
+{
+    scenario("71. late answers, faces, loudness and the setting", "each of these could be taken out without a test noticing");
+
+    // Loudness, in mean squares.
+    const Loudness quiet { 0.01f, 0.01f, 1.0f }, loud { 0.01f, 0.04f, 1.0f };
+    check(std::abs(Loudness::gainToMatch(loud, quiet) - 0.5f) < 0.001f, "the louder version is turned down to the quieter one");
+    check(Loudness::gainToMatch(quiet, loud) == 1.0f, "the quieter one is never turned up");
+    check(Loudness::gainToMatch({ 0.04f, 0.04f, 1.0f }, quiet) == 1.0f, "a louder bar of music doesn't make a louder patch");
+    check(Loudness::gainToMatch({ 0.0f, 0.04f, 1.0f }, { 0.0f, 0.01f, 1.0f }) == 0.5f, "a patch that needs no input is judged by its output");
+    check(Loudness::gainToMatch(loud, { 0.01f, 1.0e-7f, 1.0f }) == Loudness::kFloor, "never by more than 20 dB");
+    check(Loudness::gainToMatch(loud, { 0.01f, 0.01f, 0.1f }) == 1.0f, "and not before both were heard");
+
+    const auto patch = [](const juce::String& code)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty("success", true);
+        o->setProperty("faust_code", code);
+        return juce::var(o);
+    };
+    {
+        installTwo(tmp, "gen71a", { kQuietVersion, "" });
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        s.editor.offerSecondVersionForTest(patch(kTinyPatch), patch(kLoudVersion));
+        check(! s.editor.compareForTest().isVisible(), "no strip: the first patch was replaced while the second was written");
+
+        playASecond(s);
+        s.processor.setMatchGain(0.1f);
+        juce::AudioBuffer<float> buffer(1, 64);
+        juce::MidiBuffer midi;
+        for (int i = 0; i < 64; ++i) buffer.setSample(0, i, 0.5f);
+        juce::AudioBuffer<float> stereo(2, 64);
+        for (int c = 0; c < 2; ++c) stereo.copyFrom(c, 0, buffer, 0, 0, 64);
+        s.processor.processBlock(stereo, midi);
+        const float first = stereo.getSample(0, 0), last = stereo.getSample(0, 63);
+        check(last > 0.9f * first && last < first, "a new gain glides, with no click: " + juce::String(first, 4) + " to " + juce::String(last, 4));
+    }
+    {
+        FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
+        v.secondSucceeds = false;
+        installTwo(tmp, "gen71b", v);
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        check(! pumpUntil([&] { return s.editor.compareForTest().isVisible(); }, 600), "no strip: a failed answer, even with code in it");
+        const auto asked = FakeGenerator::requestsFor(tmp, "gen71b", "alternate");
+        check(asked.size() == 1 && ! asked[0].hasProperty("second_provider"), "with nothing set, generate.py picks the second model");
+    }
+    {
+        const char* old = ::getenv("XDG_CONFIG_HOME");
+        const juce::String oldConfig = old != nullptr ? old : "";
+        ::setenv("XDG_CONFIG_HOME", tmp.getChildFile("cfg71").getFullPathName().toRawUTF8(), 1);
+        PluginConfig config;
+        config.secondProvider = "openrouter";
+        check(config.writeTo(PluginConfig::configFile()), "a config file that names a second provider");
+        installTwo(tmp, "gen71c", { kQuietVersion, kLoudVersion });
+        {
+            Session s;
+            check(generate(s, kQuietVersion), "the first version plays");
+            check(pumpUntil([&] { return ! FakeGenerator::requestsFor(tmp, "gen71c", "alternate").isEmpty(); }), "a second is asked for");
+        }
+        const auto asked = FakeGenerator::requestsFor(tmp, "gen71c", "alternate");
+        check(asked.size() == 1 && asked[0]["second_provider"].toString() == "openrouter", "from that provider");
+        if (oldConfig.isNotEmpty()) ::setenv("XDG_CONFIG_HOME", oldConfig.toRawUTF8(), 1);
+        else                        ::unsetenv("XDG_CONFIG_HOME");
+    }
+    {
+        // The answer is in the queue when the user sends a new prompt.
+        FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
+        v.secondDelay = 1;
+        installTwo(tmp, "gen71d", v);
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        check(pumpUntil([&] { return ! FakeGenerator::requestsFor(tmp, "gen71d", "alternate").isEmpty(); }), "a second is being written");
+        juce::Thread::sleep(2500);
+        s.editor.submitPromptForTest("something else");
+        pump(20);
+        check(! s.editor.compareForTest().isVisible(), "no strip: the user has moved on");
+    }
+    {
+        FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
+        v.accent = "#22ccaa";
+        installTwo(tmp, "gen71e", v);
+        Session s;
+        auto& strip = s.editor.compareForTest();
+        const auto accent = [&] { return juce::String(s.processor.uiIr().theme.accent); };
+        check(generate(s, kQuietVersion) && pumpUntil([&] { return strip.isVisible() && accent() == "#22ccaa"; }), "A plays, with its face");
+
+        auto* theme = new juce::DynamicObject();
+        theme->setProperty("accent", "#ff66cc");
+        auto* face = new juce::DynamicObject();
+        face->setProperty("schema", 3);
+        face->setProperty("theme", juce::var(theme));
+        auto* late = new juce::DynamicObject();
+        late->setProperty("success", true);
+        late->setProperty("face", juce::var(face));
+        const juce::var lateFace(late);
+        s.editor.uiFaceResultForTest(kLoudVersion, lateFace);
+        check(accent() == "#22ccaa", "a face made for B is not put on A");
+
+        check(switchTo(s, 1) && pumpUntil([&] { return accent() == "#22ccaa"; }), "B gets its own");
+        s.editor.uiFaceResultForTest(kLoudVersion, lateFace);
+        check(accent() == "#ff66cc", "B has another face now");
+        check(switchTo(s, 0) && accent() == "#22ccaa", "back to A, and A's face is back: " + accent());
+        check(switchTo(s, 1) && accent() == "#ff66cc", "and B's: " + accent());
+        check(FakeGenerator::requestsFor(tmp, "gen71e", "ui_face").size() == 2, "with one request for each");
+
+        // A host can save at any moment, so also while a switch is on its way.
+        strip.pickButton(0).onClick();
+        juce::MemoryBlock blob;
+        s.processor.getStateInformation(blob);
+        PluginForgeProcessor saved;
+        saved.setStateInformation(blob.getData(), (int) blob.getSize());
+        check(saved.uiIrSourceKeyForTest() == juce::String(juce::String(kLoudVersion).hashCode64())
+                  && juce::String(saved.uiIr().theme.accent) == "#ff66cc",
+              "a project saved during a switch has the face of the patch it holds");
+        check(pumpUntil([&] { return ! strip.isSwitching(); }) && strip.playingIndex() == 0, "the switch ends");
+        check(switchTo(s, 1), "B plays");
+        check(loadAndSettle(s, kQuietVersion, 1) && ! strip.isVisible(), "a project that happens to hold A ends the comparison too");
+    }
+}
+
+void scenario72_whatIsSentAndMeasured(const juce::File& tmp)
+{
+    scenario("72. what the second version is sent, and when", "a prompt goes only where the user said, and never as a draft");
+
+    {
+        // A rest in the music says nothing about how loud a patch is.
+        LoudnessMeter meter;
+        for (int i = 0; i < 100; ++i) meter.add(0.01f, 0.04f, 0.01f);
+        const auto before = meter.read();
+        for (int i = 0; i < 500; ++i) meter.add(0.0f, 0.0f, 0.01f);
+        const auto after = meter.read();
+        check(before.out > 0.039f && after.out == before.out && after.in == before.in && after.heard == before.heard,
+              "a pause is not a quiet patch");
+    }
+    const auto count = [&](const juce::String& name, const char* action) { return FakeGenerator::requestsFor(tmp, name, action).size(); };
+    const char* broken = "import(\"stdfaust.lib\");\nprocess = nonsense;";
+    {
+        PluginConfig config;
+        config.secondProvider = "openrouter";
+        check(config.writeTo(PluginConfig::configFile()), "a config file that names a second provider");
+        FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
+        v.secondSleep = 60;
+        v.accent = "#22ccaa";
+        installTwo(tmp, "gen72a", v);
+        Session s;
+        config.secondProvider = "off";
+        check(config.writeTo(PluginConfig::configFile()), "which the user turns off with the window open");
+        s.editor.submitPromptForTest("a warm gain stage");
+        s.editor.setPromptTextForTest("a draft that was never sent");
+        check(pumpUntil([&] { return juce::String(s.processor.uiIr().theme.accent) == "#22ccaa"; }, 15000),
+              "the face comes first, and doesn't wait for a slow second version");
+        check(pumpUntil([&] { return count("gen72a", "alternate") == 1; }), "then the second version is asked for");
+        const auto second = FakeGenerator::requestsFor(tmp, "gen72a", "alternate");
+        const auto face   = FakeGenerator::requestsFor(tmp, "gen72a", "ui_face");
+        check(second.size() == 1 && second[0]["second_provider"].toString() == "off", "with the setting as it is now");
+        check(face.size() == 1 && face[0]["prompt"].toString() == "a warm gain stage", "the face request has the prompt that was sent");
+        check(second.size() == 1 && second[0]["prompt"].toString() == "a warm gain stage", "and so has the other");
+        PluginConfig::configFile().deleteFile();
+    }
+    {
+        installTwo(tmp, "gen72b", { kQuietVersion, kLoudVersion });
+        Session s;
+        auto& strip = s.editor.compareForTest();
+        check(generate(s, kQuietVersion) && pumpUntil([&] { return strip.isVisible(); }), "two versions");
+        check(switchTo(s, 1) && pumpUntil([&] { return count("gen72b", "ui_face") == 2; }), "B plays, and both have asked for a face");
+        s.editor.uiFaceResultForTest(kQuietVersion, juce::var());   // A's answer, too late to show
+        strip.pickButton(0).onClick();
+        juce::Thread::sleep(300);   // compiled, but the window hasn't heard yet
+        strip.pickButton(0).onClick();
+        pump(600);
+        check(strip.isVisible() && strip.playingIndex() == 0, "a second click on the same version changes nothing");
+        check(pumpUntil([&] { return count("gen72b", "ui_face") == 3; }), "so A asks again when it is back");
+    }
+    {
+        installTwo(tmp, "gen72c", { broken, kLoudVersion });
+        Session s;
+        s.editor.submitPromptForTest("a warm gain stage");
+        check(pumpUntil([&] { return s.editor.statusTextForTest().contains("didn't compile"); }), "the first patch doesn't compile");
+        check(loadAndSettle(s, kFourParamPatch, 4), "and another project is loaded");
+        pump(600);
+        check(count("gen72c", "alternate") == 0, "nothing is asked for: that project isn't what the first model wrote");
+    }
+    {
+        installTwo(tmp, "gen72d", { kQuietVersion, kLoudVersion });
+        Session s;
+        s.editor.submitPromptForTest("a warm gain stage");
+        juce::Thread::sleep(1500);   // written and compiled, but the window hasn't heard yet
+        installTwo(tmp, "gen72d", { broken, kLoudVersion });
+        s.editor.submitPromptForTest("something else");
+        check(pumpUntil([&] { return s.editor.statusTextForTest().contains("didn't compile"); }), "the next prompt's patch doesn't compile");
+        pump(600);
+        check(s.processor.currentSource() == kQuietVersion && count("gen72d", "alternate") == 0,
+              "and the prompt it replaced is not sent to a second model");
+    }
+}
+
+void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
+{
+    scenario("73. a switch that something else interrupts", "the patch must not stay turned down, and the strip must not name the wrong one");
+
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(48000.0, 512);
+        {
+            PluginForgeEditor e(p);
+            PluginForgeProcessor::Resume resume;
+            resume.gain = 0.1f;
+            p.loadFaustCode(kLoudVersion, {}, PluginForgeProcessor::LoadMode::Fresh, {}, {}, resume);
+        }
+        check(pumpUntil([&] { return p.currentSource() == kLoudVersion; }) && p.matchGainForTest() == 1.0f,
+              "the window closes during a switch, and the patch still plays at its own loudness");
+    }
+
+    installTwo(tmp, "gen73", { kQuietVersion, kLoudVersion });
+    Session s;
+    auto& strip = s.editor.compareForTest();
+    // Holds the next compile just before it goes live, so what is asked for next has to
+    // wait. `heard` says whether the window is told about it.
+    std::atomic<bool> hold { false }, held { false }, heard { false };
+    juce::WaitableEvent go;
+    s.processor.onFaustCompileSuccess = [&, tellWindow = s.processor.onFaustCompileSuccess](const FaustEngine::ParamList& params)
+    {
+        if (! hold.exchange(false)) { tellWindow(params); return; }
+        if (heard) tellWindow(params);
+        held = true;
+        go.wait(20000);
+        held = false;
+    };
+    const auto holdACompile = [&](bool tell)
+    {
+        heard = tell;
+        hold = true;
+        s.processor.loadFaustCode(kTinyPatch, "another patch");
+        for (int i = 0; i < 2000 && ! held; ++i) juce::Thread::sleep(5);
+        return held.load();
+    };
+    const auto compare = [&]
+    {
+        if (! generate(s, kQuietVersion) || ! pumpUntil([&] { return strip.isVisible(); })) return false;
+        playASecond(s);
+        if (! switchTo(s, 1)) return false;
+        playASecond(s);
+        return switchTo(s, 0) && Loudness::gainToMatch(strip.version(1).loudness, strip.version(0).loudness) < 0.3f;
+    };
+
+    check(compare(), "two versions, both heard");
+    strip.pickButton(1).onClick();
+    for (int i = 0; i < 2000 && s.processor.currentSource() != kLoudVersion; ++i) juce::Thread::sleep(5);
+    juce::Thread::sleep(50);   // live, but the window hasn't heard yet
+    const float matched = s.processor.matchGainForTest();
+    s.editor.pumpMeterTickForTest();
+    check(matched < 0.3f && s.processor.matchGainForTest() == matched, "B starts turned down, and stays so: " + juce::String(matched, 3));
+    check(pumpUntil([&] { return strip.playingIndex() == 1; }) && switchTo(s, 0), "and back to A");
+
+    check(holdACompile(false), "another patch is compiling");
+    strip.pickButton(1).onClick();
+    s.processor.loadFaustCode("import(\"stdfaust.lib\");\nprocess = nonsense;", "a broken one");
+    go.signal();
+    check(pumpUntil([&] { return ! strip.isSwitching(); }) && strip.isVisible() && strip.playingIndex() == 0,
+          "a broken patch replaces the switch, and the strip can be used again");
+
+    check(holdACompile(false), "another patch is compiling");
+    strip.pickButton(1).onClick();
+    s.processor.loadFaustCode(kFourParamPatch, "another project");
+    go.signal();
+    check(pumpUntil([&] { return s.processor.currentSource() == kFourParamPatch; }), "a project replaces the switch");
+    check(pumpUntil([&] { return ! strip.isVisible(); }, 2000), "and is not called B: the comparison ends");
+
+    check(compare(), "two versions again");
+    check(holdACompile(true), "another patch is compiling");
+    strip.pickButton(1).onClick();
+    pump(100);
+    check(! strip.isVisible(), "which ends the comparison");
+    go.signal();
+    check(pumpUntil([&] { return s.processor.currentSource() == kLoudVersion; }), "B was picked last, so it plays");
+    pump(100);
+    check(s.processor.matchGainForTest() == 1.0f, "at its own loudness: " + juce::String(s.processor.matchGainForTest(), 3));
+
+    // A face can arrive while the version it was made for is leaving.
+    check(compare(), "and again");
+    auto* theme = new juce::DynamicObject();
+    theme->setProperty("accent", "#ff66cc");
+    auto* face = new juce::DynamicObject();
+    face->setProperty("schema", 3);
+    face->setProperty("theme", juce::var(theme));
+    auto* answer = new juce::DynamicObject();
+    answer->setProperty("success", true);
+    answer->setProperty("face", juce::var(face));
+    hold = true;
+    heard = true;
+    strip.pickButton(1).onClick();
+    s.editor.uiFaceResultForTest(kQuietVersion, juce::var(answer));
+    go.signal();
+    check(pumpUntil([&] { return strip.playingIndex() == 1; }) && switchTo(s, 0)
+              && juce::String(s.processor.uiIr().theme.accent) == "#ff66cc",
+          "a face that arrives during a switch is kept with its version");
+    s.processor.onFaustCompileSuccess = nullptr;
+}
+
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -5666,6 +6185,12 @@ int main()
     scenario66_sameNameInTwoSections(tmp);
     scenario67_look(tmp);
     scenario67b_marks(tmp);
+    scenario68_twoVersions(tmp);
+    scenario69_noSecondVersion(tmp);
+    scenario70_aVersionThatDoesNotCompile(tmp);
+    scenario71_theRestOfTheComparison(tmp);
+    scenario72_whatIsSentAndMeasured(tmp);
+    scenario73_whenAnotherPatchCutsIn(tmp);
     scenario67c_approvedPictures(tmp);
 
     tmp.deleteRecursively();

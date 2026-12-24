@@ -277,7 +277,7 @@ it. Edit one, and the test tells you to edit the other.
 
 | Hook | Enforces |
 |---|---|
-| `check_rt_safety.py` | No allocation, locking, or I/O inside the hand-enumerated closure of `processBlock` — `enterAudio`/`exitAudio`, `ParamPool::pushToFaust`, `FaustEngine::process`, `OutputGuard::process`. Body extracted by brace counting from the qualified signature, so neighbours that legitimately allocate off-thread are excluded. Fails closed on a stale read. |
+| `check_rt_safety.py` | No allocation, locking, or I/O inside the hand-enumerated closure of `processBlock` — `enterAudio`/`exitAudio`, `ParamPool::pushToFaust`, `FaustEngine::process`, `OutputGuard::process`, `LoudnessMeter::add`. Body extracted by brace counting from the qualified signature, so neighbours that legitimately allocate off-thread are excluded. Fails closed on a stale read. |
 | `check_prompt_invariants.py` | Four decidable properties of `llm/prompts/system_prompt.txt`: the ADR-009 duplicate-symbol sentence is present, the "process … exactly once" clause is present, the generated-stdlib-block markers are intact, and **every `ns.func` resolves against the installed `/usr/share/faust/*.lib`**. Skips (exit 0) when Faust is absent. |
 | `check_bash_denylist.py` | Blocks the CLAUDE.md "Do not" commands, including staging across the whole tree. |
 | `check_doc_naming.py` | Blocks a **new** `.md`/`.txt`/`.rst` file whose *filename* carries a date or a relative day word. `Write` only, and only when the file does not already exist, so the dated documents already on disk stay editable. Exempt: `docs/records/`, `bench/results/`, `logs/`, `artifacts/`. See "Naming documents" below. |
