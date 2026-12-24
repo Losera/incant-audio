@@ -206,7 +206,7 @@ def test_generate_json_sizes_the_prompt_for_the_requested_provider(monkeypatch, 
     assert (set(full.split()) <= set(seen["system_prompt"].split())) is whole
 
 
-@pytest.mark.parametrize("value, budget", [("4096", "4096"), ("", "16384"), ("16k", "16384")])
+@pytest.mark.parametrize("value, budget", [("4096", "4096"), ("", "16384"), ("16k", "16384"), ("0", "16384")])
 def test_the_ollama_context_can_be_set_in_dotenv(tmp_path, value, budget):
     """providers reads it when it is imported, so .env has to be loaded before that."""
     import os
@@ -221,4 +221,4 @@ def test_the_ollama_context_can_be_set_in_dotenv(tmp_path, value, budget):
          "print(providers.PROVIDERS['ollama'].request_token_budget)"],
         cwd=tmp_path / "llm", env=env, capture_output=True, text=True, check=True)
     assert out.stdout.strip() == budget
-    assert ("ignoring" in out.stderr) == (value == "16k")
+    assert ("ignoring" in out.stderr) == (value in ("16k", "0"))

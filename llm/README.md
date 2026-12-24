@@ -19,8 +19,8 @@ feed compiler stderr back into the next attempt, up to 3 retries.
 ## Providers
 
 `providers.py` is the registry every component calls — `generate.py`, all three bench harnesses,
-and the scorer's judge. Adding a provider is one entry in `PROVIDERS`, not a fourth copy of a
-client constructor.
+and the scorer's judge. The registry itself is `providers.toml`: adding a provider that speaks
+the OpenAI chat API is a new table there and no code.
 
 **PluginForge is free-only by default.** `anthropic` is the one paid entry and is refused unless
 `PLUGINFORGE_ALLOW_PAID=1`. The guard lives in `assert_free()`, called from each module's
@@ -30,7 +30,7 @@ functions stay drivable by tests with a mocked transport.
 | Provider | Key | Free-tier shape (measured 2026-07-21) |
 |---|---|---|
 | `gemini` | `GOOGLE_API_KEY` | no card; **5 requests/minute per model** |
-| `groq` | `GROQ_API_KEY` | no card; ~14,400 requests/day — the volume option |
+| `groq` | `GROQ_API_KEY` | no card; 200,000 tokens/day, about 57 generations |
 | `openrouter` | `OPENROUTER_API_KEY` | `:free` models; ~50/day until $10 spent |
 | `ollama` | *none* | fully local, no quota, offline |
 | `anthropic` | `ANTHROPIC_API_KEY` | **PAID** — needs `PLUGINFORGE_ALLOW_PAID=1` |

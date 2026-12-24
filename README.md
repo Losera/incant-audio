@@ -68,7 +68,7 @@ Generating Faust algebraic DSL instead of raw C++ or a JSON intermediate represe
 ### 1. Prerequisites
 - **CMake** 3.22+ & **Ninja**
 - **C++17 Compiler** (GCC, Clang, or MSVC)
-- **Python** 3.10+
+- **Python** 3.11+
 - **JUCE 7.0.9** (pass its checkout with `-DJUCE_PATH=...`)
 - **Faust & LLVM** libraries (`libfaust` 2.85+)
 
