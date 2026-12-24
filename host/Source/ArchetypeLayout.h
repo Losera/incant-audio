@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <string>
 #include <vector>
+#include "ParamGridLayout.h"
 
 // ── ArchetypeLayout ──────────────────────────────────────────────────────────
 // Free-function section/control geometry for a generated plugin's archetype
@@ -23,17 +24,14 @@
 // resolves to a real layout via `row()`, the new default. There is no second
 // grid implementation left anywhere for callers to fall through to.
 //
-// Packing (new: `perRowFor()`/`stackColumn()`) places more than one control
-// per row inside a section/column -- a PURE function of `controlCount` and
-// `span`, deliberately never of pixel width. `contentHeightForSections()`
-// (ParamGridPanel.cpp) calls `layoutFor()` with a width that CAN be 0 before
-// the shell has granted the panel a size yet, and depends on the resulting
-// `contentHeight` being the same answer regardless -- true only if row COUNT
-// never depends on width. This is also why packing is hand-rolled here
-// rather than routed through `juce::FlexBox`: FlexBox wrapping is measured
-// against the box's actual width, which would make content height a function
-// of width and reintroduce the exact "two answers for one Layout" shape the
-// kChromeHeight defect was.
+// Packing puts more than one control per row, by one of two rules:
+//   - row(), the default, spans the whole window and packs by WIDTH, on one
+//     column count shared by all its sections (ParamGridLayout::latticeColumns).
+//   - columns()/split()/rail() pack a narrow region by controlCount and span
+//     (perRowFor()), never by width.
+// Height therefore depends on width for row(). That stays safe because the
+// window-height request and the placement call layoutFor() with the same width
+// (ParamGridPanel::layoutWidth()), so there is still one answer per layout.
 //
 // `size:"lg"` (`llm/ui_face.py`'s `MAX_LG_CONTROLS = 2` per FACE, not per
 // section) is `SectionInput::large[i]` here: that control renders alone on
@@ -155,7 +153,8 @@ inline int perRowFor(int packedCount, int span)
 inline void stackColumn(const std::vector<SectionInput>& sections,
                          const std::vector<int>& which,
                          int x, int width, int rowH, int headingH, int sectionGapH,
-                         Result& out, int& yInOut, int targetRows = 0)
+                         Result& out, int& yInOut, int targetRows = 0,
+                         int latticeCols = 0)
 {
     for (int s : which)
     {
@@ -174,7 +173,11 @@ inline void stackColumn(const std::vector<SectionInput>& sections,
                 ++packedCount;
 
         int perRow;
-        if (targetRows > 0)
+        if (latticeCols > 0)
+        {
+            perRow = latticeCols;   // row(): same columns in every section
+        }
+        else if (targetRows > 0)
         {
             const int largeCount = sec.controlCount - packedCount;
             const int packedRowsWanted = std::max(1, targetRows - largeCount);
@@ -192,7 +195,9 @@ inline void stackColumn(const std::vector<SectionInput>& sections,
         {
             if (rowIdx.empty())
                 return;
-            const int cellW = width / static_cast<int>(rowIdx.size());
+            // A lattice row keeps its cell width even when it is not full.
+            const int cellW = width / (latticeCols > 0 ? latticeCols
+                                                       : static_cast<int>(rowIdx.size()));
             for (size_t k = 0; k < rowIdx.size(); ++k)
                 out.controls.push_back({ s, rowIdx[k],
                     Rect{ x + static_cast<int>(k) * cellW, yInOut, cellW, rowH } });
@@ -401,7 +406,8 @@ inline Result rail(const std::vector<SectionInput>& sections,
 // single packed row or two of knobs across the panel -- an Iron-Strip-style
 // strip, not a stack of one-knob islands.
 inline Result row(const std::vector<SectionInput>& sections,
-                   int width, int rowH, int headingH, int sectionGapH)
+                   int width, int rowH, int headingH, int sectionGapH,
+                   int minCellW = ParamGridLayout::kMinCellW)
 {
     Result out;
     out.headings.resize(sections.size());
@@ -412,8 +418,19 @@ inline Result row(const std::vector<SectionInput>& sections,
     for (size_t i = 0; i < sections.size(); ++i)
         all[i] = static_cast<int>(i);
 
+    std::vector<int> packed;
+    for (const auto& sec : sections)
+    {
+        int n = 0;
+        for (int i = 0; i < sec.controlCount; ++i)
+            if (i >= static_cast<int>(sec.large.size()) || ! sec.large[static_cast<size_t>(i)])
+                ++n;
+        packed.push_back(n);
+    }
+    const int cols = ParamGridLayout::latticeColumns(packed, width, minCellW);
+
     int y = 0;
-    stackColumn(sections, all, 0, width, rowH, headingH, sectionGapH, out, y);
+    stackColumn(sections, all, 0, width, rowH, headingH, sectionGapH, out, y, 0, cols);
     out.contentHeight = y;
     return out;
 }
@@ -427,7 +444,8 @@ inline Result row(const std::vector<SectionInput>& sections,
 // for a caller to special-case.
 inline Result layoutFor(const std::string& archetype,
                          const std::vector<SectionInput>& sections,
-                         int width, int rowH, int headingH, int sectionGapH)
+                         int width, int rowH, int headingH, int sectionGapH,
+                         int minCellW = ParamGridLayout::kMinCellW)
 {
     if (archetype == "synth-panel" || archetype == "channel-strip")
         return columns(sections, width, rowH, headingH, sectionGapH);
@@ -435,7 +453,7 @@ inline Result layoutFor(const std::string& archetype,
         return split(sections, width, rowH, headingH, sectionGapH);
     if (archetype == "texture-field")
         return rail(sections, width, rowH, headingH, sectionGapH);
-    return row(sections, width, rowH, headingH, sectionGapH);
+    return row(sections, width, rowH, headingH, sectionGapH, minCellW);
 }
 
 } // namespace ArchetypeLayout

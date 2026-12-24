@@ -1,0 +1,9 @@
+title = "`bench/run_efficacy_study.py` has a fixed generation budget that is too small for slow providers"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`bench/run_efficacy_study.py:83` (`_DEFAULT_GENERATION_BUDGET_S`), `:154-168` (`generation_budget_s`/`make_generation_budget`)"
+found = 2026-08-29
+closed = 2026-08-29
+closed_by = ["73b538a"]
+detail = ["PF-069.md"]

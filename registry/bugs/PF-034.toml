@@ -1,0 +1,9 @@
+title = "`EditorSessionTest` scenario 6 raced the message thread — green locally, red on the runner"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`host/tests/EditorSessionTest.cpp` `loadAndSettle`"
+found = 2026-07-28
+closed = 2026-07-28
+closed_by = ["unrecorded"]
+detail = ["PF-034.md"]

@@ -1,0 +1,9 @@
+title = "COLLABORATION.md §7's hook table named two hooks retired six days earlier and omitted the one that was running"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`COLLABORATION.md` §7"
+found = 2026-07-28
+closed = 2026-07-28
+closed_by = ["unrecorded"]
+detail = ["PF-028.md"]

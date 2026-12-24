@@ -1,0 +1,9 @@
+title = "Generation fails with \"generate.py not found\" in an installed VST3"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`host/Source/PromptPanel.cpp` (`resolveGenerateScript` / `resolvePythonExe`), `tools/install_release.sh`"
+found = 2026-08-19
+closed = 2026-09-01
+closed_by = ["unrecorded"]
+detail = ["PF-065.md"]

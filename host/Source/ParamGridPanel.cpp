@@ -42,7 +42,7 @@ int ParamGridPanel::contentHeightForCurrentMode() const
     // Sectioned layout has its own row geometry (a heading row per section
     // plus one row per control, regardless of style) -- checked first, same
     // as layoutControls() checks activeSections first. Before applyUiIr() had
-    // a caller this branch was unreachable, so the sqrt-grid formula below
+    // a caller this branch was unreachable, so the ungrouped formula below
     // was the only one the shell's window-size request had ever exercised;
     // wiring the renderer made this the load-bearing branch for any grouped
     // patch, so it has to agree with what layoutSectioned() actually lays out.
@@ -52,13 +52,13 @@ int ParamGridPanel::contentHeightForCurrentMode() const
     const int n = static_cast<int>(controls.size());
 
     // Horizontal stacks one full-width control per row. A horizontal slider needs
-    // WIDTH, not height, and the sqrt grid actively fights it: at 5 or 6 columns
+    // WIDTH, not height, and a grid actively fights it: at 5 or 6 columns
     // the track ends up shorter than its own value box, which is unusable. One
     // per row trades a taller window for a track you can actually aim with.
     if (style == ControlStyle::Horizontal)
         return n * kRowH;
 
-    return ParamGridLayout::rowsFor(n) * kCellH;
+    return ParamGridLayout::rowsFor(n, layoutWidth()) * kCellH;
 }
 
 int ParamGridPanel::contentHeightForSections() const
@@ -72,14 +72,9 @@ int ParamGridPanel::contentHeightForSections() const
     // not just four archetype names, closing the exact kChromeHeight defect
     // shape a second formula here used to risk.
     //
-    // Passing viewport.getWidth() unconditionally is safe even when it is
-    // still 0 (this function is called from contentHeightForCurrentMode(),
-    // which feeds the shell's window-size REQUEST -- it can run before the
-    // shell has granted a width at all): packing (ArchetypeLayout.h's
-    // perRowFor()) is a pure function of controlCount/span, never of pixel
-    // width, so row COUNT -- and therefore height -- cannot change once a
-    // real width is granted. Only the Rect's `w`/`x` fields depend on width,
-    // and this function discards them.
+    // Height depends on width for the default archetype, so this must use the same
+    // width as layoutSectioned() -- hence layoutWidth(). It can be 0 before the
+    // shell has laid the panel out; latticeColumns() then assumes a typical window.
     std::vector<ArchetypeLayout::SectionInput> inputs;
     inputs.reserve(activeSections.size());
     for (const auto& section : activeSections)
@@ -90,9 +85,22 @@ int ParamGridPanel::contentHeightForSections() const
         inputs.push_back({ static_cast<int>(section.controls.size()), section.span, std::move(large) });
     }
 
-    return ArchetypeLayout::layoutFor(activeArchetype.toStdString(), inputs, viewport.getWidth(),
-                                       kCellH, kHeadingH, kSectionGapH)
+    return ArchetypeLayout::layoutFor(activeArchetype.toStdString(), inputs, layoutWidth(),
+                                       kCellH, kHeadingH, kSectionGapH, minCellWidth())
                .contentHeight;
+}
+
+int ParamGridPanel::layoutWidth() const
+{
+    // Always leave room for the scrollbar, shown or not. Reserving it only when it
+    // is needed would let the column count flip as it appears, and the height with it.
+    return juce::jmax(0, viewport.getWidth() - viewport.getScrollBarThickness());
+}
+
+int ParamGridPanel::minCellWidth() const
+{
+    return style == ControlStyle::Horizontal ? ParamGridLayout::kMinSliderCellW
+                                             : ParamGridLayout::kMinCellW;
 }
 
 int ParamGridPanel::preferredContentHeight() const
@@ -630,7 +638,7 @@ void ParamGridPanel::layoutControls()
     content.repaint();
 
     // Sectioned layout: when a UI IR has defined sections, use the sectioned
-    // path instead of the default sqrt-grid. Controls not named in the IR are
+    // path instead of the ungrouped grid. Controls not named in the IR are
     // already appended to the trailing "Parameters" section by applyUiIr().
     if (! activeSections.empty())
     {
@@ -639,22 +647,17 @@ void ParamGridPanel::layoutControls()
     }
 
     const int n    = static_cast<int>(controls.size());
-    const int cols = ParamGridLayout::columnsFor(n);
+    const int viewW = layoutWidth();
+    const int cols = ParamGridLayout::columnsFor(n, viewW);
     // No `rows` local: the row count is only ever needed as a height, and that now
     // comes from contentHeightForCurrentMode() below.
 
-    // Decide the scrollbar from geometry (not from the Viewport's current, possibly
-    // stale, scrollbar state) so the content width is deterministic and no
-    // horizontal bar ever appears. getScrollBarThickness() verified juce_Viewport.h:244.
-    const int fullW    = viewport.getWidth();
     const int fullH    = viewport.getHeight();
     // Through contentHeightForCurrentMode(), NOT a second `rows * kCellH` — the
     // shell sizes the window from preferredContentHeight() and this lays the cells
     // out; two independent copies of that arithmetic is the kChromeHeight defect
     // (see PluginEditor.h), which drifted in exactly this way.
     const int contentH = contentHeightForCurrentMode();
-    const bool vscroll = contentH > fullH;
-    const int viewW    = juce::jmax(0, fullW - (vscroll ? viewport.getScrollBarThickness() : 0));
 
     // Content is at least as tall as the viewport so a short patch fills the region
     // (no dead scroll gap); a tall patch scrolls.
@@ -991,7 +994,7 @@ juce::String ParamGridPanel::deriveTitle(const FaustEngine::ParamList& params,
 // Applies a renderer-agnostic sectioned layout. The IR controls GROUPING and
 // COLUMN SPAN only — widget type still comes from applyPresentation() and the
 // Faust Kind. When no IR is present, or it names nothing, this is a no-op and
-// the default sqrt-grid rules.
+// the ungrouped grid is used.
 //
 // A parameter that is compiled but NOT named in the IR is appended to a
 // trailing "Parameters" section rather than dropped — an invisible parameter is
@@ -1027,6 +1030,17 @@ void ParamGridPanel::applyUiIr(const UiIr::Layout& ir)
     // "Level", so among controls with one label the ref's group decides, then the
     // section's title. Whatever matches neither takes the first one left, after every
     // section has had its own: a renamed section must not take another one's knob.
+    //
+    // Closest first: the group itself, a group inside others ("Amp/Env" for "Env"), a
+    // group that holds others ("Filter/Env" for "Filter"), anything.
+    const auto matches = [](const juce::String& group, const juce::String& want, int closeness) {
+        if (closeness == 0)
+            return group.equalsIgnoreCase(want);
+        const auto path = "/" + group + "/";   // "Voice/Osc" when nested
+        return closeness == 3
+            || (closeness == 1 ? path.endsWithIgnoreCase("/" + want + "/")
+                               : path.containsIgnoreCase("/" + want + "/"));
+    };
     std::vector<Control*> unplaced;
     for (auto& c : controls)
         unplaced.push_back(&c);
@@ -1035,7 +1049,7 @@ void ParamGridPanel::applyUiIr(const UiIr::Layout& ir)
     for (const auto& section : ir.sections)
         places.emplace_back(section.controls.size(), nullptr);
 
-    for (const bool byGroup : { true, false })
+    for (int closeness = 0; closeness <= 3; ++closeness)
         for (size_t s = 0; s < ir.sections.size(); ++s)
             for (size_t i = 0; i < places[s].size(); ++i)
             {
@@ -1044,10 +1058,8 @@ void ParamGridPanel::applyUiIr(const UiIr::Layout& ir)
                 const auto& ref  = ir.sections[s].controls[i];
                 const auto  want = juce::String(ref.group.empty() ? ir.sections[s].title : ref.group);
                 const auto  it   = std::find_if(unplaced.begin(), unplaced.end(), [&](const Control* c) {
-                    const auto group = juce::String(c->meta.group);   // "Voice/Osc" when nested
                     return c->meta.label == ref.paramLabel
-                        && (! byGroup || group.equalsIgnoreCase(want)
-                            || (want.isNotEmpty() && group.endsWithIgnoreCase("/" + want)));
+                        && matches(juce::String(c->meta.group), want, closeness);
                 });
                 if (it == unplaced.end())
                     continue;      // unknown label — silently ignored, never a crash
@@ -1098,10 +1110,7 @@ void ParamGridPanel::applyUiIr(const UiIr::Layout& ir)
 }
 
 // ── Sectioned geometry (used when activeSections is non-empty) ─────────────
-// Rows are computed per section: a heading row (section title) then one row of
-// cells per control, honouring the control's span. Column count derives from the
-// widest section rather than the global sqrt — a 12-param synth with a 2-wide
-// filter section reads as intended, not squashed.
+// ArchetypeLayout decides the cells. This fills one.
 void ParamGridPanel::placeControlInCell(Control& c, juce::Rectangle<int> cell)
 {
     c.label->setBounds(cell.removeFromTop(kLabelH));
@@ -1118,7 +1127,7 @@ void ParamGridPanel::layoutSectioned()
     if (controls.empty() || activeSections.empty())
         return;
 
-    const int fullW = viewport.getWidth();
+    const int fullW = layoutWidth();
     if (fullW == 0)
         return;
 
@@ -1162,7 +1171,8 @@ void ParamGridPanel::layoutSectioned()
     }
 
     const auto result = ArchetypeLayout::layoutFor(archetype, inputs, fullW,
-                                                     kCellH, kHeadingH, kSectionGapH);
+                                                     kCellH, kHeadingH, kSectionGapH,
+                                                     minCellWidth());
 
     // 4px inset on every heading rect so a section title reads with a
     // consistent left margin regardless of archetype.
@@ -1213,6 +1223,14 @@ void ParamGridPanel::ContentArea::paint(juce::Graphics& g)
 // from the Faust Kind. Re-deriving would make the test agree with
 // refreshParamKnobs by construction and prove nothing — the claim under test is
 // precisely that the switch above maps Kind to widget the way the header says.
+
+int ParamGridPanel::columnsForTest() const
+{
+    std::set<int> edges;
+    for (const auto& c : controls)
+        edges.insert(c.label->getX());
+    return static_cast<int>(edges.size());
+}
 
 ParamGridPanel::WidgetKind ParamGridPanel::controlKindForTest(int index) const
 {

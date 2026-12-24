@@ -1,0 +1,8 @@
+title = "Sample search mixed soundfetch's stderr into its JSON"
+severity = "critical"
+status = "fixed"
+lane = "S1 Backend"
+where = "`SoundfetchClient.cpp` `run`"
+found = 2026-08-13
+closed_by = ["0694a32"]
+detail = ["PF-055.md"]

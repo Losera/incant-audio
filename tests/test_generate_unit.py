@@ -587,8 +587,7 @@ class TestRequestFileMode:
         """The A2 trap, exercised for real: a bare `python generate.py
         --request-file <path>` under the paid-provider guard (no
         PLUGINFORGE_ALLOW_PAID) must print the ADR-011 JSON like --json/--prompt
-        do. If --request-file were missing from `:469`'s _subprocess_mode check,
-        this would instead print a bare `[!] ...` to stderr and exit 1."""
+        do, not a bare `[!] ...` on stderr with exit code 1."""
         req = tmp_path / "request.json"
         req.write_text(json.dumps({"prompt": "x"}), encoding="utf-8")
         env = os.environ.copy()
@@ -701,6 +700,30 @@ class TestSubprocessModeMissingApiKey:
         payload = json.loads(capsys.readouterr().out.strip())
         assert payload["success"] is False
         assert "free-only" in payload["error"]
+
+
+    def test_a_paid_model_in_the_request_is_gated(self, monkeypatch, capsys):
+        """OpenRouter sells free and paid models behind one key."""
+        monkeypatch.delenv("PLUGINFORGE_ALLOW_PAID", raising=False)
+        generate._run_subprocess_mode(
+            lambda: {"prompt": "x", "provider": "openrouter", "model": "vendor/paid-model"})
+        payload = json.loads(capsys.readouterr().out.strip())
+        assert payload["success"] is False
+        assert "paid model" in payload["error"]
+
+    def test_a_paid_default_does_not_block_a_free_request(self):
+        env = {**os.environ, "PLUGINFORGE_PROVIDER": "anthropic", "GROQ_API_KEY": ""}
+        env.pop("PLUGINFORGE_ALLOW_PAID", None)
+        result = subprocess.run(
+            [sys.executable, "generate.py", "--json"],
+            input=json.dumps({"prompt": "x", "provider": "groq"}),
+            cwd=Path(generate.__file__).parent, env=env, capture_output=True, text=True, timeout=30)
+        assert json.loads(result.stdout)["reason"] == "no_credentials"   # past the paid check
+
+    @pytest.mark.parametrize("request_value", [[1], None, "x", 5])
+    def test_a_request_that_is_not_an_object_still_gets_an_answer(self, request_value, capsys):
+        generate._run_subprocess_mode(lambda: request_value)
+        assert json.loads(capsys.readouterr().out)["success"] is False
 
 
 class TestSubprocessModeUnexpectedException:

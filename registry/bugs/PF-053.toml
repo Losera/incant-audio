@@ -1,0 +1,8 @@
+title = "No plugin exported by `tools/export_repo.py` has been built, loaded and heard, and MIDI is not wired"
+severity = "medium"
+status = "open"
+lane = "S1 Backend"
+where = "`tools/export_repo.py:61-156,201-240`, `host/tests/AotEmitTest.cpp`, `tests/test_export_repo.py`"
+found = 2026-08-06
+note = "`/export` remains gated by `.claude/skills/export/SKILL.md` until an exported plugin builds, loads, and makes sound; the ✅ in `docs/sessions/008-vision-architecture.md` was corrected 2026-08-06"
+detail = ["PF-053.md"]

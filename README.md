@@ -68,7 +68,7 @@ Generating Faust algebraic DSL instead of raw C++ or a JSON intermediate represe
 ### 1. Prerequisites
 - **CMake** 3.22+ & **Ninja**
 - **C++17 Compiler** (GCC, Clang, or MSVC)
-- **Python** 3.10+
+- **Python** 3.11+
 - **JUCE 7.0.9** (pass its checkout with `-DJUCE_PATH=...`)
 - **Faust & LLVM** libraries (`libfaust` 2.85+)
 
@@ -160,7 +160,7 @@ Incant Audio is developed via an explicit human-agent pairing protocol:
 - **`CLAUDE.md`**: Project invariants, toolchain configuration, real-time safety rules, and test ladder specs.
 - **`COLLABORATION.md`**: Protocol governing change reports, evidence verification standards, and architectural triggers.
 - **`docs/decisions.md`**: Architectural Decision Records (ADRs).
-- **`docs/BUGS.md`**: Durable ID-tracked defect registry (`PF-NNN`).
+- **`docs/BUGS.md`**: Every known bug (`PF-NNN`), generated from the records in `registry/bugs/`.
 
 ---
 

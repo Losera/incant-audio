@@ -181,11 +181,7 @@ void testLayoutForIsTotal()
                "pedal (row, stacked) and channel-strip (columns, side by side) are different geometries");
 }
 
-// Packing: more than one control per row inside a section, a PURE function
-// of controlCount/span (never of pixel width -- see ArchetypeLayout.h's
-// header comment on why). row() is the archetype that exercises this for
-// the common few-controls "pedal" case directly (no column/split/rail
-// region math in the way).
+// Every row of a section shares one y and one cell width, whatever the count.
 void testRowPackingProperties()
 {
     for (int n = 1; n <= 12; ++n)
@@ -239,24 +235,56 @@ void testLargeControlGetsItsOwnRow()
     }
 }
 
-// contentHeight must be identical regardless of the width layoutFor() is
-// called with -- contentHeightForSections() (ParamGridPanel.cpp) can call it
-// with width==0 before the shell has granted the panel a size yet, and its
-// answer has to match what the real width later produces. This is also the
-// property that rules out juce::FlexBox-style width-driven wrapping for the
-// packing above (see ArchetypeLayout.h's header comment).
+// columns()/split()/rail() pack a narrow region by control count, so their height
+// must not depend on width. row(), the default, wraps by width instead: see below.
 void testContentHeightIsWidthIndependent()
 {
     const auto sections = eighteenParamSynth();
     for (const std::string& archetype :
          { std::string("synth-panel"), std::string("channel-strip"),
-           std::string("tape-unit"), std::string("texture-field"), std::string("pedal") })
+           std::string("tape-unit"), std::string("texture-field") })
     {
         const int h0    = ArchetypeLayout::layoutFor(archetype, sections, 0,    kRowH, kHeadingH, kGapH).contentHeight;
         const int h400  = ArchetypeLayout::layoutFor(archetype, sections, 400,  kRowH, kHeadingH, kGapH).contentHeight;
         const int h1200 = ArchetypeLayout::layoutFor(archetype, sections, 1200, kRowH, kHeadingH, kGapH).contentHeight;
         expectEq(h400,  h0, archetype + ": contentHeight independent of width (0 vs 400)");
         expectEq(h1200, h0, archetype + ": contentHeight independent of width (0 vs 1200)");
+    }
+}
+
+// ADR-036 2a: the knob area spans the window and one column count serves every section.
+void testLatticeUsesTheWidth()
+{
+    using ParamGridLayout::latticeColumns;
+    expectEq(latticeColumns({ 4, 4 }, 700), 4, "4 fit in 700");
+    expectEq(latticeColumns({ 4, 4 }, 1280), 4, "no more columns than controls");
+    expectEq(latticeColumns({ 4, 4 }, 330), 2, "2 fit in 330");
+    expectEq(latticeColumns({ 4 }, 100), 1, "never fewer than 1");
+    expectEq(latticeColumns({ 5 }, 700), 3, "5 controls are 3 + 2, not 4 + 1");
+    expectEq(latticeColumns({ 20 }, 5000), 5, "6 is the ceiling, and 5 needs no more rows");
+    expectEq(latticeColumns({ 4 }, 700, ParamGridLayout::kMinSliderCellW), 2, "sliders need wider cells");
+    expectEq(latticeColumns({ 8 }, 0), latticeColumns({ 8 }, ParamGridLayout::kReferenceWidth),
+             "before the first layout, a typical width is assumed");
+    expectEq(latticeColumns({}, 700), 1, "no sections");
+
+    const auto sections = eighteenParamSynth();
+    int previous = 1 << 30;
+    for (int width : { 330, 672, 872, 1252 })
+    {
+        const auto r = ArchetypeLayout::row(sections, width, kRowH, kHeadingH, kGapH);
+        const std::string label = "lattice/w=" + std::to_string(width);
+        expectNoOverlaps(r, label);
+        expectFullCoverage(r, sections, label);
+        expectTrue(r.contentHeight <= previous, label + ": a wider window is never taller");
+        previous = r.contentHeight;
+
+        // Cells line up down the panel, including in a row that is not full.
+        for (const auto& c : r.controls)
+        {
+            expectEq(c.bounds.w, r.controls.front().bounds.w, label + ": one cell width");
+            expectEq(c.bounds.x % c.bounds.w, 0, label + ": on the lattice");
+            expectTrue(c.bounds.w >= ParamGridLayout::kMinCellW, label + ": wide enough");
+        }
     }
 }
 
@@ -502,6 +530,7 @@ int main()
     testRowPackingProperties();
     testLargeControlGetsItsOwnRow();
     testContentHeightIsWidthIndependent();
+    testLatticeUsesTheWidth();
     testColumnsBalanceHeight();
 
     std::cout << checks - failures << "/" << checks << " checks passed\n";

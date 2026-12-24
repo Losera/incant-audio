@@ -19,7 +19,7 @@
 //       generated plugin has ever shown a rotary. docs/ui_design_plan.md §3
 //       describes rotary as the live fallback; it is dead code until a
 //       presentation deliberately selects it;
-//   • lays them on a sqrt-derived grid (cols = clamp(ceil(sqrt(N)),2,6)) inside a
+//   • lays them on a grid whose columns come from the window width, inside a
 //     vertically-scrolling Viewport, so a 40-param synth doesn't overflow.
 // Per-slot Attachment wiring is preserved (Slider→SliderAttachment,
 // Toggle→ButtonAttachment), one attachment per pool slot, rebuilt each compile.
@@ -55,7 +55,7 @@ public:
     // "two copies of one layout arithmetic" shape that produced the kChromeHeight
     // defect (see PluginEditor.h) -- discovered here because wiring applyUiIr()
     // for the first time made contentHeightForCurrentMode() reachable with
-    // activeSections non-empty for the first time. Before that, its sqrt-grid
+    // activeSections non-empty for the first time. Before that, its ungrouped-grid
     // formula was the only formula anyone had ever asked it for.
     static constexpr int kHeadingH    = 20;   // section title row
     static constexpr int kSectionGapH = 4;    // gap after a section's last row
@@ -111,7 +111,7 @@ public:
     // ── UI IR rendering (ADR-024 / Phase 1a) ─────────────────────────────────
     // Applies a renderer-agnostic layout description to the grid. When a valid IR
     // is present, controls are laid out by section (grouped, with headings) rather
-    // than the default sqrt-grid. Any compiled param not in the IR is appended to
+    // than the ungrouped grid. Any compiled param not in the IR is appended to
     // a trailing "Parameters" section — a parameter is never invisible.
     //
     // Pass an empty/default UiIr::Layout to revert to the default grid. The IR
@@ -215,6 +215,9 @@ public:
     // does not retain the ParamList deriveTitle needs, and paint() may run
     // every frame.
     juce::String getGeneratedTitle() const { return currentTitle; }
+
+    // Distinct left edges among the placed controls.
+    int          columnsForTest() const;
 
     int          controlCountForTest() const { return static_cast<int>(controls.size()); }
     // Bumped once per refreshParamKnobs. A test cannot reliably wait for "the
@@ -390,6 +393,11 @@ private:
     // preferredContentHeight(). Two independent versions of this is the same defect
     // shape as the old kChromeHeight (see PluginEditor.h) — do not split it.
     int contentHeightForCurrentMode() const;
+
+    // The width every layout and height calculation uses, and the narrowest cell the
+    // current control style can live with.
+    int layoutWidth() const;
+    int minCellWidth() const;
 
     // The sectioned-layout total: sum of (heading + one row per control +
     // gap) across activeSections. Pure function of activeSections, no widget

@@ -1,0 +1,10 @@
+title = "CI has never run green with the new prompt steps (5 unchecked Ubuntu-Faust TODOs)"
+severity = "medium"
+status = "fixed"
+lane = "S4 Testing"
+where = "`.github/workflows/test.yml`"
+found = 2026-07-23
+closed = 2026-07-26
+closed_by = ["unrecorded"]
+note = "green run `30181544354`"
+detail = ["PF-016.md"]

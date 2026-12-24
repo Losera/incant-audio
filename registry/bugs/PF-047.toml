@@ -1,0 +1,8 @@
+title = "`scenario13_styleSwitchDoesNotThrash` was defined and never called; the control-style feature's only test did not run, and every gate was green"
+severity = "medium"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`host/tests/EditorSessionTest.cpp:971`"
+found = 2026-07-31
+closed_by = ["unrecorded"]
+detail = ["PF-047-048.md"]

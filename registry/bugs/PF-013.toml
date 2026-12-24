@@ -1,0 +1,7 @@
+title = "Semantic fidelity unmeasured. **Judge EXECUTED 2026-07-30 (44 graded, 0 errors) — that half closed; measurement now blocked on PF-041/PF-042, not quota**"
+severity = "medium"
+status = "open"
+lane = "S4 Testing"
+where = "`bench/score_efficacy.py`"
+found = 2026-07-23
+detail = ["PF-013.md"]

@@ -1,5 +1,6 @@
 #include "RecommendationPanel.h"
 #include "Theme.h"
+#include <juce_audio_processors/juce_audio_processors.h>
 
 namespace
 {
@@ -11,6 +12,17 @@ constexpr int kPurposeLimit = 160;
 juce::String property(const juce::var& value, const juce::Identifier& name)
 {
     return value.isObject() ? value.getProperty(name, {}).toString() : juce::String();
+}
+
+// A text box keeps Escape to itself (juce_TextEditor.cpp:2166). Hand it to the window,
+// which closes the error sheet with it.
+void passEscapeOn(juce::TextEditor& box)
+{
+    box.onEscapeKey = [&box]
+    {
+        if (auto* window = box.findParentComponentOfClass<juce::AudioProcessorEditor>())
+            window->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+    };
 }
 }
 
@@ -25,6 +37,8 @@ struct RecommendationPanel::ModuleRow : juce::Component
             addAndMakeVisible(c);
         name.setTextToShowWhenEmpty("Module", juce::Colours::grey);
         purpose.setTextToShowWhenEmpty("Purpose", juce::Colours::grey);
+        passEscapeOn(name);
+        passEscapeOn(purpose);
     }
     void resized() override
     {
@@ -52,6 +66,8 @@ struct RecommendationPanel::ControlRow : juce::Component
             addAndMakeVisible(c);
         name.setTextToShowWhenEmpty("Control", juce::Colours::grey);
         purpose.setTextToShowWhenEmpty("Audible purpose", juce::Colours::grey);
+        passEscapeOn(name);
+        passEscapeOn(purpose);
         hints.setColour(juce::Label::textColourId, Theme::textSecondary);
         hints.setJustificationType(juce::Justification::centredLeft);
     }

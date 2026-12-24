@@ -1,0 +1,9 @@
+title = "Two of 22 compiling patches render silent: a warm lowpass and a noise gate"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`llm/prompts/system_prompt.txt`"
+found = 2026-07-28
+closed_by = ["a4f942e", "fedb377"]
+note = "lowpass closed `a4f942e`; gate WP2 `fedb377`; groq confirmed"
+detail = ["PF-032.md"]

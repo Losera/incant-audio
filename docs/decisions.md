@@ -2117,7 +2117,7 @@ The multi-session build order and per-gap traps are written up in
 
 | | |
 |---|---|
-| **Status** | Proposed (2026-09-03). **Amended 2026-09-04: direction picked (2a) ahead of the real-build prototype; see amendment below — §1/§2 superseded.** |
+| **Status** | **Accepted 2026-12-24 (2a, the bottom command bar; see the last amendment).** Proposed 2026-09-03. **Amended 2026-09-04: direction picked (2a) ahead of the real-build prototype; see amendment below — §1/§2 superseded.** |
 | **Date** | 2026-09-03 |
 | **Relates to** | ADR-035 (shares `ArchetypeLayout.h` and the single content-height function), ADR-024 / ADR-029 (`UiIr` — `span` drives the lattice), ADR-022 §3 (Ember tokens — unchanged), ADR-019 (no WebView — unchanged), `docs/ui_design_plan.md` (prior UI-layout analysis), `docs/sessions/010-alpha-ui-architecture.md`, `docs/sessions/019-architecture-review-pipeline-and-ui.md` (the amendment's review) |
 
@@ -2302,6 +2302,36 @@ region as well as the prompt.
   persistent region would have — this amendment is itself a judgment made from
   screenshots, not from the running Standalone, and ADR-036's original point (judge on the
   real build) is not overruled in principle, only sequenced later for this one element.
+
+---
+
+**Amendment (2026-12-24): accepted, and built**
+
+The user confirmed 2a. What the build settled:
+
+- **Title bar:** labelled buttons (`Auto | Knobs | Sliders`, `Samples`, `Code`) instead of the
+  30px glyph squares, whose meaning had to be guessed. The title still gives way first. This
+  replaces PR #119, which built the squares.
+- **Columns come from width.** Every section shares one column count, so cells line up. A cell
+  is at least 160px wide, or 280px when every control is drawn as a slider. The square-root
+  rule and `kLeftFraction` are gone. The named archetypes (`columns`, `split`, `rail`) still
+  pack by control count.
+- **The prompt bar** holds the prompt, one options button and Generate. The other choices sit
+  in a row that opens above the prompt. The bar grows over the knobs and never resizes the
+  window. A long prompt stops growing at 104px and scrolls.
+- **The sample browser is hidden until asked for.** Dropping an audio file anywhere on the
+  window opens it.
+- **The error and code sheet** lies over the knobs, against the top of the prompt bar, or above
+  the plan, samples and keyboard when they are open. In a window too short for that it covers
+  them until it is closed. Opening it moves nothing and never resizes the window. A failure opens it, and the next run closes it
+  unless the user opened it. The code area is 260px tall and an error at most 110px, then each
+  scrolls. The sheet takes at most three quarters of its space, or 180px if that is more. It does
+  not slide.
+
+**§3 ("Ember tokens are unchanged") is replaced.** These changes are allowed, in their own pull
+request: outlines at 3:1 contrast or better, a green level meter, orange only for values and
+Generate, knobs with a centre value filling from the centre, and one font family in menus and
+text boxes.
 
 ---
 
@@ -3914,6 +3944,42 @@ remote sync or retirement of existing workflow machinery needs a new decision.
 
 ---
 
+## ADR-047 — Project facts are typed files, checked by code
+
+| | |
+|---|---|
+| **Status** | Accepted |
+| **Date** | 2026-12-24 |
+
+**Context**
+`docs/BUGS.md`, this file and `STATUS.md` were used as databases: synced by hand and read by
+regex in at least five tools. They drifted. Ten bugs read `open` after their fixes had landed,
+two used a status no parser knew and vanished from every count, and 13 closed bugs say
+"pending commit" for commits that landed months ago.
+
+**Decision**
+- Each fact is one TOML file under `registry/`. Prose stays prose, in files the record names.
+- `tools/forge`, a small Rust program, checks the records and generates the documents people read.
+  Unknown words, missing fields, dead links and hand edits to a generated file all fail.
+- Python reads the records with `tomllib`, so no hook, skill or test needs a Rust build.
+- CI runs `forge check`. `tools/check.sh` runs it too, and says so when it can't.
+- Rust, Lean and clang 20 may be used for development and CI. The plugin ships none of them.
+
+**Why not**
+- **JSON:** no comments or dates, and awkward to edit by hand.
+- **SQLite:** a diff can't be reviewed, and two branches can't be merged.
+- **Python with schemas:** it would work. Rust makes an unhandled value a compile error in the
+  one program everything else trusts.
+
+**Consequences**
+- Rendering a document needs `cargo`. Reading or editing a record needs only a text editor.
+- Bugs moved first. Decisions, claims and status follow in their own pull requests, and the
+  regex parsers go once every reader uses the records.
+- 37 bugs closed before this have no recorded commit. They are marked `unrecorded`, on a list
+  in the checker that no new bug can join.
+
+---
+
 ## ADR-049 — Generation layer: many providers, two different models, the render oracle picks
 
 | | |
@@ -3998,4 +4064,9 @@ counts, so a result can be repeated.
 - Groq's prompt is byte-for-byte what it was.
 - ollama's limit is still what `PLUGINFORGE_OLLAMA_NUM_CTX` claims. A model with a smaller
   context than that is not detected.
-- Step 3 changes the host's response format, so it needs its own review of the ADR-011 contract.
+- Step 3 adds an `alternate` request and leaves the existing messages alone. The first patch
+  is not delayed: the host asks for the second one after the first is playing.
+- A prompt written for the local model is never sent to a cloud vendor unless
+  `PLUGINFORGE_SECOND_PROVIDER` names one.
+- The render oracle needs `bench/`, numpy, scipy and `faust2sndfile`. A release archive has
+  none of these, so both patches come back unchecked there. Instruments are always unchecked.
