@@ -2,12 +2,12 @@
 //! what comes next in registry/next.toml. STATUS.md is made from both.
 
 use crate::bugs::{self, Bug};
-use crate::records::{facts_and_body, is_date, names, parse_id};
+use crate::records::{bad_past_date, facts_and_body, names, parse_id};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
-use toml::value::Datetime;
+use toml::value::{Date, Datetime};
 
 pub const DIR: &str = "registry/claims";
 pub const NEXT: &str = "registry/next.toml";
@@ -152,6 +152,7 @@ pub fn check(
     claims: &BTreeMap<String, Claim>,
     next: Option<&Next>,
     bugs: &BTreeMap<u32, Bug>,
+    today: Date,
 ) -> Vec<String> {
     let mut problems = Vec::new();
     let mut ranks: BTreeMap<u32, &str> = BTreeMap::new();
@@ -161,8 +162,12 @@ pub fn check(
         if claim.body.trim().is_empty() {
             say("has no text under the facts. Say how you know".into());
         }
-        if claim.checked.as_ref().is_some_and(|d| !is_date(d)) {
-            say("checked must be a date".into());
+        if let Some(wrong) = claim.checked.as_ref().and_then(|d| bad_past_date(d, today)) {
+            say(format!("checked {wrong}"));
+        }
+        // Without this, one changed word takes a claim off the "never checked" list.
+        if claim.state == State::Works && claim.check.is_none() && claim.checked.is_none() {
+            say("works, says who? Give a check, or the day it was checked".into());
         }
         if claim
             .check
@@ -179,6 +184,16 @@ pub fn check(
         {
             say("every bug it names is resolved. Change its state, or name what is left".into());
         }
+        if claim.state == State::Works {
+            for name in &claim.bugs {
+                if parse_id("PF", name)
+                    .and_then(|n| bugs.get(&n))
+                    .is_some_and(|b| b.status.is_open())
+                {
+                    say(format!("can't work while {name} is open"));
+                }
+            }
+        }
         if (claim.state == State::Broken) != claim.rank.is_some() {
             say("a broken claim needs a rank, and no other claim has one".into());
         }
@@ -192,8 +207,8 @@ pub fn check(
 
     let Some(next) = next else { return problems };
     let mut say = |what: String| problems.push(format!("{NEXT}: {what}"));
-    if !is_date(&next.reviewed) {
-        say("reviewed must be a date".into());
+    if let Some(wrong) = bad_past_date(&next.reviewed, today) {
+        say(format!("reviewed {wrong}"));
     }
     if next.next.len() != 3 {
         say(format!("has {} next items, not three", next.next.len()));

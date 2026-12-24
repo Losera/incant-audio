@@ -11,12 +11,12 @@ How to change anything here: `registry/README.md`.
 - **The beads task tracker works for this repository on one machine.** *(no check date)* [Details](registry/claims/local-task-tracker-pilot.md). Check: `python3 tools/check_beads_pilot.py`
 - **New / Add / Redo generation modes.** *(checked 2026-08-06)* [Details](registry/claims/new-add-redo.md).
 - **ADR-032 v1: the plugin reads and writes its own config file.** *(checked 2026-09-01)* [Details](registry/claims/plugin-config-file.md).
-- **Plugin-format contract holds.** *(no check date)* [Details](registry/claims/plugin-format-contract.md).
+- **Plugin-format contract holds.** *(checked 2026-08-28)* [Details](registry/claims/plugin-format-contract.md).
 - **NL prompt → Faust → LLVM JIT → VST3 + Standalone, generating a working effect.** *(no check date)* [Details](registry/claims/prompt-to-working-effect.md). Check: `tools/check.sh audio`
 - **Runs interactively in a real DAW, both plugin targets.** *(checked 2026-08-28)* [Details](registry/claims/runs-in-a-daw.md).
 - **Sample search via Internet Archive and Openverse, credential-free.** *(checked 2026-09-13)* [Details](registry/claims/sample-search.md).
-- **Spectral judge produces a per-prompt verdict.** *(no check date)* [Details](registry/claims/spectral-judge.md).
-- **A saved project reopens with its patch and knob values.** *(no check date)* [Details](registry/claims/state-persistence.md).
+- **Spectral judge produces a per-prompt verdict.** *(no check date)* [Details](registry/claims/spectral-judge.md). Check: `python3 -m pytest tests/test_spectral_judge.py`
+- **A saved project reopens with its patch and knob values.** *(no check date)* [Details](registry/claims/state-persistence.md). Check: `tools/check.sh full`
 
 ## Broken — ranked
 

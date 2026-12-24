@@ -24,7 +24,10 @@ fn some_claims() -> BTreeMap<String, Claim> {
             "sound",
             "claim = \"It makes sound\"\nstate = \"works\"\nchecked = 2026-08-28\ncheck = \"a b\"",
         ),
-        ("undated", "claim = \"It saves\"\nstate = \"works\""),
+        (
+            "undated",
+            "claim = \"It saves\"\nstate = \"works\"\ncheck = \"c\"",
+        ),
         (
             "second",
             "claim = \"Knobs jump.\"\nstate = \"broken\"\nrank = 5",
@@ -60,6 +63,10 @@ title = "Listen"
 text = "Only you can."
 "#;
 
+fn today() -> Date {
+    "2026-12-24".parse::<Datetime>().unwrap().date.unwrap()
+}
+
 fn next_from(text: &str) -> Next {
     toml::from_str(text).unwrap()
 }
@@ -67,18 +74,29 @@ fn next_from(text: &str) -> Next {
 fn problems_with(name: &str, facts: &str) -> String {
     let mut claims = some_claims();
     claims.insert(name.into(), claim(facts));
-    check(&claims, Some(&next_from(NEXT_FILE)), &some_bugs()).join("\n")
+    check(&claims, Some(&next_from(NEXT_FILE)), &some_bugs(), today()).join("\n")
 }
 
 fn problems_with_next(from: &str, to: &str) -> String {
     let text = NEXT_FILE.replacen(from, to, 1);
     assert_ne!(text, NEXT_FILE, "nothing to replace: {from}");
-    check(&some_claims(), Some(&next_from(&text)), &some_bugs()).join("\n")
+    check(
+        &some_claims(),
+        Some(&next_from(&text)),
+        &some_bugs(),
+        today(),
+    )
+    .join("\n")
 }
 
 #[test]
 fn good_records_have_no_problems() {
-    let problems = check(&some_claims(), Some(&next_from(NEXT_FILE)), &some_bugs());
+    let problems = check(
+        &some_claims(),
+        Some(&next_from(NEXT_FILE)),
+        &some_bugs(),
+        today(),
+    );
     assert_eq!(problems, Vec::<String>::new());
 }
 
@@ -96,6 +114,15 @@ fn every_rule_for_a_claim_is_enforced() {
         (
             "claim = \"a\"\nstate = \"works\"\nchecked = 2026-01-01T10:00:00",
             "checked must be a date",
+        ),
+        (
+            "claim = \"a\"\nstate = \"assumed\"\nchecked = 2026-12-25",
+            "checked is in the future",
+        ),
+        ("claim = \"a\"\nstate = \"works\"", "works, says who?"),
+        (
+            "claim = \"a\"\nstate = \"works\"\ncheck = \"b\"\nbugs = [\"PF-003\", \"PF-002\"]",
+            "can't work while PF-002 is open",
         ),
         (
             "claim = \"a\"\nstate = \"works\"\ncheck = \"a `b`\"",
@@ -137,7 +164,7 @@ fn every_rule_for_a_claim_is_enforced() {
 fn a_claim_is_fine_while_one_of_its_bugs_is_open_or_once_it_works() {
     for facts in [
         "claim = \"a\"\nstate = \"assumed\"\nbugs = [\"PF-003\", \"PF-002\"]",
-        "claim = \"a\"\nstate = \"works\"\nbugs = [\"PF-003\"]",
+        "claim = \"a\"\nstate = \"works\"\nbugs = [\"PF-003\"]\nchecked = 2026-12-24",
     ] {
         assert_eq!(problems_with("extra", facts), "");
     }
@@ -147,9 +174,9 @@ fn a_claim_is_fine_while_one_of_its_bugs_is_open_or_once_it_works() {
 fn a_claim_needs_its_text_and_known_facts() {
     let mut claims = some_claims();
     claims.get_mut("guess").unwrap().body = "\n ".into();
-    let problems = check(&claims, Some(&next_from(NEXT_FILE)), &some_bugs()).join("\n");
+    let problems = check(&claims, Some(&next_from(NEXT_FILE)), &some_bugs(), today()).join("\n");
     assert!(problems.contains("guess.md: has no text"), "{problems}");
-    assert!(check(&BTreeMap::new(), None, &some_bugs())[0].contains("no claims"));
+    assert!(check(&BTreeMap::new(), None, &some_bugs(), today())[0].contains("no claims"));
     for bad in [
         "claim = \"a\"\nstate = \"probably\"",
         "claim = \"a\"\nstate = \"works\"\nsure = true",
@@ -170,6 +197,11 @@ fn every_rule_for_the_next_steps_is_enforced() {
             "reviewed = 2026-11-18",
             "reviewed = 10:00:00",
             "reviewed must be a date",
+        ),
+        (
+            "reviewed = 2026-11-18",
+            "reviewed = 2026-12-25",
+            "reviewed is in the future",
         ),
         ("[[later]]", "[[next]]", "has 4 next items, not three"),
         (
@@ -225,7 +257,7 @@ How to change anything here: `registry/README.md`.
 ## Works — and how we know
 
 - **It makes sound.** *(checked 2026-08-28)* [Details](registry/claims/sound.md). Check: `a b`
-- **It saves.** *(no check date)* [Details](registry/claims/undated.md).
+- **It saves.** *(no check date)* [Details](registry/claims/undated.md). Check: `c`
 
 ## Broken — ranked
 
