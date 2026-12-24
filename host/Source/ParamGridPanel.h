@@ -237,6 +237,7 @@ public:
     // rather than anything this panel derived. Nothing lays out by it yet --
     // it is the input a sectioned surface (demo Variant C) needs.
     juce::String controlGroupForTest(int index) const;
+    juce::Rectangle<int> controlBoundsForTest(int index) const;
     // ADR-029 §2/§3: the raw [style:...] value and the innermost enclosing
     // group's hgroup/vgroup/tgroup axis, read straight off the retained
     // ParamInfo the same way controlGroupForTest reads .group. Nothing renders
@@ -507,9 +508,10 @@ private:
     // RECTANGLE is computed, never in what happens once one exists.
     void placeControlInCell(Control& c, juce::Rectangle<int> cell);
 
-    // Lookup from IR control label → the actual widget Control pointer.
+    // The widget behind each activeSections[s].controls[i], in the same order. By
+    // position, not by label: two groups may each have a "Level".
     // Built by applyUiIr(), consumed by layoutSectioned().
-    std::map<std::string, Control*> irLookup;
+    std::vector<std::vector<Control*>> sectionControls;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ParamGridPanel)
 };
