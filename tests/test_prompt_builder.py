@@ -155,3 +155,70 @@ def test_core_prefix_functions_the_prose_references_survive_every_domain(path):
             f"{path.name}, domains={domains or '(none)'}: filtering dropped "
             f"core-prefix {missing}, which the prose still references"
         )
+
+
+@pytest.mark.parametrize("path", [
+    prompt_builder.SYSTEM_PROMPT_PATH,
+    ROOT / "llm" / "prompts" / "instrument_prompt.txt",
+])
+@pytest.mark.parametrize("provider", ["gemini", "ollama", "openrouter", "anthropic"])
+def test_providers_with_room_get_the_whole_reference(provider, path):
+    """Every provider used to get the prompt trimmed to groq's 8,000-token limit."""
+    full = path.read_text()
+    built = prompt_builder.build_dynamic_prompt(
+        "a warm tape delay", base_system_prompt=full, provider=provider)
+    assert set(full.split()) == set(built.split())
+
+
+@pytest.mark.parametrize("provider", ["groq", None, "not-a-provider"])
+def test_groq_and_unknown_providers_are_still_trimmed(provider):
+    full = prompt_builder.SYSTEM_PROMPT_PATH.read_text()
+    built = prompt_builder.build_dynamic_prompt("a warm tape delay", provider=provider)
+    assert len(built) < len(full)
+    assert providers.headroom_tokens(built + "a warm tape delay", provider=provider) > 0
+
+
+def test_a_small_local_context_is_trimmed_too(monkeypatch):
+    """The limit is the provider's own number, not a list of names."""
+    import dataclasses
+    small = dataclasses.replace(providers.PROVIDERS["ollama"], request_token_budget=8000)
+    monkeypatch.setitem(providers.PROVIDERS, "ollama", small)
+    full = prompt_builder.SYSTEM_PROMPT_PATH.read_text()
+    assert len(prompt_builder.build_dynamic_prompt("a delay", provider="ollama")) < len(full)
+
+
+@pytest.mark.parametrize("provider,whole", [("gemini", True), ("groq", False)])
+def test_generate_json_sizes_the_prompt_for_the_requested_provider(monkeypatch, provider, whole):
+    """The product path, not just the builder: the bug was a missing argument here."""
+    import generate
+    seen = {}
+
+    def fake(prompt, error_context, provider, model, budget, system_prompt, *a, **kw):
+        seen["system_prompt"] = system_prompt
+        return "process = _;"
+
+    monkeypatch.setattr(generate, "generate_faust", fake)
+    monkeypatch.setattr(generate, "validate_faust", lambda *a, **kw: (True, ""))
+    out = generate.generate_json({"prompt": "a tape delay effect", "provider": provider,
+                                  "kind": "effect"})
+    assert out["success"], out
+    full = prompt_builder.SYSTEM_PROMPT_PATH.read_text()
+    assert (set(full.split()) <= set(seen["system_prompt"].split())) is whole
+
+
+@pytest.mark.parametrize("value, budget", [("4096", "4096"), ("", "16384"), ("16k", "16384")])
+def test_the_ollama_context_can_be_set_in_dotenv(tmp_path, value, budget):
+    """providers reads it when it is imported, so .env has to be loaded before that."""
+    import os
+    import shutil
+    import subprocess
+    import sys
+    shutil.copytree(ROOT / "llm", tmp_path / "llm")
+    (tmp_path / ".env").write_text(f"PLUGINFORGE_OLLAMA_NUM_CTX={value}\n")
+    env = {k: v for k, v in os.environ.items() if k != "PLUGINFORGE_OLLAMA_NUM_CTX"}
+    out = subprocess.run(
+        [sys.executable, "-c", "import generate, providers;"
+         "print(providers.PROVIDERS['ollama'].request_token_budget)"],
+        cwd=tmp_path / "llm", env=env, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == budget
+    assert ("ignoring" in out.stderr) == (value == "16k")
