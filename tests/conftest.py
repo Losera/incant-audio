@@ -15,6 +15,7 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "")
 # a hard set, so `PLUGINFORGE_PROVIDER=groq pytest ...` still works deliberately.
 os.environ.setdefault("PLUGINFORGE_PROVIDER", "anthropic")
 os.environ.setdefault("PLUGINFORGE_MODEL", "")
+os.environ.setdefault("PLUGINFORGE_OLLAMA_NUM_CTX", "")
 
 # Same reasoning as the provider pin above, made explicit rather than
 # incidental: unit tests use "anthropic" purely as a mocked stand-in and
