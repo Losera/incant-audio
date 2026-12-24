@@ -173,7 +173,7 @@ public:
         });
     }
 
-    // Routes every TextButton (codeToggle, styleToggle, and the Faust NumEntry
+    // Routes every TextButton (the shell's own, and the Faust NumEntry
     // +/- buttons createSliderButton hands back unmodified) onto Theme's type
     // scale instead of LookAndFeel_V4's un-themed default
     // (juce_LookAndFeel_V4.cpp:276-279).

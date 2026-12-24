@@ -9,6 +9,9 @@
 #include "SampleBrowserPanel.h"
 #include "ForgeLookAndFeel.h"
 #include "GeneratedFaceLookAndFeel.h"
+#include <array>
+#include <utility>
+#include <vector>
 
 // ── PluginForgeEditor ───────────────────────────────────────────────────────
 // Thin top-level shell. It owns the window, the title + output level meter, and
@@ -23,10 +26,15 @@
 // Window sizing / top-level resized() belongs to this shell, and the code panel's
 // band is part of the Chrome budget below rather than negotiated per-panel.
 class PluginForgeEditor : public juce::AudioProcessorEditor,
+                          public juce::FileDragAndDropTarget,
                           private juce::Timer
 {
 public:
     explicit PluginForgeEditor(PluginForgeProcessor&);
+
+    // An audio file dropped anywhere goes to the sample browser, shown or not.
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
     ~PluginForgeEditor() override;
 
     void paint(juce::Graphics&) override;
@@ -275,7 +283,26 @@ public:
     {
         return ParamGridPanel::controlStyleName(paramGridPanel.controlStyle());
     }
-    juce::String styleButtonTextForTest() const { return styleToggle.getButtonText(); }
+    // The highlighted style button's text, or "" unless exactly one is lit.
+    juce::String styleButtonTextForTest() const
+    {
+        juce::String lit;
+        for (const auto& b : styleButtons)
+            if (b.getToggleState())
+            {
+                if (lit.isNotEmpty()) return {};
+                lit = b.getButtonText();
+            }
+        return lit;
+    }
+    void clickStyleButtonForTest(int i) { styleButtons[static_cast<size_t>(i)].onClick(); }
+
+    // Every visible child's bounds, plus the meter's and the title text's.
+    std::vector<std::pair<juce::String, juce::Rectangle<int>>> bandsForTest() const;
+    void setOptionsOpenForTest(bool on)  { promptPanel.setOptionsOpen(on); }
+    int  gridContentHeightForTest() const { return paramGridPanel.preferredContentHeight(); }
+    int  gridColumnsForTest() const      { return paramGridPanel.columnsForTest(); }
+    bool samplesVisibleForTest() const   { return sampleBrowserPanel.isVisible(); }
 
     void         setCodeVisibleForTest(bool on) { setCodeViewVisible(on); }
     bool         codeVisibleForTest() const { return codeEditorPanel.isVisible(); }
@@ -389,128 +416,37 @@ private:
     // source in on the way up so a view revealed after a compile is not blank.
     void setCodeViewVisible(bool shouldBeVisible);
 
-    // ── Layout budget (two-panel authoring screen) ────────────────────────────
-    // Track 1.1: the window is a left preview/grid column and a right prompt column,
-    // split at kLeftFraction with a dividerW gap, under a full-width title bar and
-    // above a full-width keyboard band. The vertical bands below (promptH, meterH,
-    // rowH) now describe the RIGHT column's fixed content, not the whole window.
+    // ── Layout budget (ADR-036 2a, the command bar) ──────────────────────────
+    // Top to bottom: title bar, knobs, then any of plan / code / samples /
+    // keyboard that is showing, then the prompt bar. Every band spans the full
+    // window, so nothing competes with the knobs for width.
     //
-    // WHY A STRUCT AND NOT CONSTANTS. This used to be a list of constants plus a
-    // hand-summed kChromeHeight, with a header comment insisting the two "MUST
-    // match what resized() consumes". They were never linked by construction, and
-    // they had already drifted. Now resized() CONSUMES this struct and the
-    // rightColumnHeight()/verticalChrome() sums below READ it — one source, and a
-    // band cannot be changed in one place only. The pin moved from a single
-    // whole-window sum to those two, asserted at the top of resized().
+    // resized() and updateWindowSizeForParams() both read this struct, so the
+    // window height cannot drift from what is laid out.
     struct Chrome
     {
-        int margin      = 16;   // reduced() inset, counted every edge
-        int titleH      = 32;   // full-width title bar: title text (left) + the
-                                // disclosure row (right) since 2026-08-12
-        int dividerW    = 4;    // gap between the left and right columns
-
-        // Right column, top to bottom (fixed content; the grid column flexes).
-        // The disclosure/mode row (codeToggle, styleToggle, and the since-
-        // removed auditionSelector -- superseded by SampleBrowserPanel, see
-        // samplesH below) used to live here as its own rowH band; moved into
-        // the title bar 2026-08-12 (see rightColumnHeight()) because 65/35
-        // leaves the right column too narrow to hold both that row and
-        // PromptPanel's own button row (generateButton/historyButton/
-        // familySelector [renamed from kindSelector]/refineSelector) -- at
-        // the 900px default, refineSelector was dropping to 0px.
-        int promptH     = 254;  // PromptPanel: multi-line prompt + THREE control
-                                // rows (actions / family+refine / provider+model,
-                                // the last added by ADR-032 v1) + progress +
-                                // status + a scrollable error region. 220 -> 254
-                                // (+buttonH+gap) when the picker row landed.
-        int gapMeter    = 8;
-        int meterH      = 14;
-
-        // Full-width bottom bands.
-        int gapKeyboard = 8;    // gap above the keyboard band
-        int keyboardH   = 72;   // KeyboardPanel -- ALWAYS present (unlike codeH
-                                // below, unavailability is dimming, not removal;
-                                // see host/Source/KeyboardPanel.h). 64->72
-                                // (docs/sessions/010 §3): reserves room for the
-                                // inline octave/scale controls step 3 adds; the
-                                // 8px is unfilled until that step lands.
-        int gapSamples  = 8;    // gap above the sample-browser band
-        int samplesH    = 64;   // SampleBrowserPanel -- full-width, ALWAYS
-                                // present (main, "deterministic plugin families
-                                // and sample browser"); placed above the
-                                // keyboard band, below the (optional) code band.
-        int gapCode     = 8;    // gap above the code band
-        int codeH       = 240;  // CodeEditorPanel, a full-width band ABOVE the
-                                // keyboard and only while that panel is visible.
-                                // (Design note: the plan places this "in the left
-                                // column"; a full-width band below the split is
-                                // used instead so that revealing code always grows
-                                // the window — the grow-on-show contract scenario 11
-                                // pins — even when the right prompt column is the
-                                // taller of the two and would otherwise absorb it.)
-        int gapRecommendation = 8;
+        int titleH          = 44;
+        int padX            = 14;   // left and right inset of every band
+        int padY            = 8;    // above and below the knobs; gap under each band
         int recommendationH = 260;
+        int codeH           = 240;
+        int samplesH        = 64;
+        int keyboardH       = 72;
+
+        // A band plus the gap below it, or nothing when it is hidden.
+        constexpr int band(int height, bool shown) const { return shown ? height + padY : 0; }
     };
 
-    // The left column's share of the split region's width.
-    // 0.5f -> 0.65f (docs/sessions/010 §3): the grid column was the one that will
-    // hold the sectioned UiIr preview and was judged to deserve more than half.
-    static constexpr float kLeftFraction = 0.65f;
-
-    // The right column's fixed vertical content: prompt + meter. The disclosure
-    // row moved to the title bar 2026-08-12 (see Chrome::promptH's comment), so
-    // this dropped gapRow(10) + rowH(24) -- 276 -> 242.
-    // The split region is the taller of this and the (variable) grid column.
-    static constexpr int rightColumnHeight(const Chrome& c)
-    {
-        return c.promptH + c.gapMeter + c.meterH;
-    }
-
-    // Everything outside the split region: title bar, both margins, sample-
-    // browser band, and (when `includeKeyboard`) the keyboard band. The code
-    // band is added by the caller only when the panel is visible -- same
-    // pattern here since 2026-08-24: `includeKeyboard` defaults true so the
-    // static_assert below keeps checking the full/max chrome sum, and the two
-    // runtime call sites (resized(), updateWindowSizeForParams()) pass the
-    // live FaustEngine::isInstrument() value so an effect patch's window is
-    // shorter by gapKeyboard+keyboardH rather than reserving dead space for a
-    // band that is not laid out at all.
-    static constexpr int verticalChrome(const Chrome& c, bool includeKeyboard = true)
-    {
-        return c.margin + c.titleH + c.gapSamples + c.samplesH
-             + (includeKeyboard ? (c.gapKeyboard + c.keyboardH) : 0)
-             + c.margin;
-    }
-
-    // The two sums are pinned by a static_assert at the top of resized() — NOT here.
-    // `Chrome{}` needs its default member initializers, which are not available
-    // until the enclosing class is complete, so a class-scope assertion is
-    // ill-formed. resized() is the right home anyway: it is the reader whose
-    // agreement with these sums is the actual contract.
-
-    static constexpr int kMinWindowH   = 400;  // matches setResizeLimits minimum
-    // 800->700 (docs/sessions/010 §3): 65/35 needs less width than 50/50 did.
-    // At 700 (see resized()): splitW = 700 - margin*2(32) = 668; leftW =
-    // round((668 - dividerW(4)) * 0.65) = 432; rightW = 668 - 4 - 432 = 232.
-    // Session 010 §3 originally claimed 400/264 (a 60/40 ratio, not 65/35) --
-    // wrong arithmetic, corrected in the 2026-08-12 reconciliation note in
-    // docs/sessions/010-alpha-ui-architecture.md.
-    static constexpr int kMinWindowW   = 700;  // matches setResizeLimits minimum
-    static constexpr int kMaxGridRows  = 6;    // rows shown before the grid scrolls
+    static constexpr int kDefaultWindowW = 900;
+    static constexpr int kDefaultWindowH = 500;
+    static constexpr int kMinWindowW     = 700;  // setResizeLimits minimum
+    static constexpr int kMinWindowH     = 400;  // setResizeLimits minimum
+    static constexpr int kMaxGridRows    = 6;    // rows shown before the grid scrolls
 
     // The band budget in force. A single instance today; step 7 makes it per-mode.
     Chrome chrome;
 
-    // The x of the divider between the two columns, set in resized(), read in
-    // paint() to draw the seam. In window coordinates.
-    int dividerX = 0;
-
-    // The title band's leftover after the disclosure controls (codeToggle,
-    // styleToggle — moved here 2026-08-12 from the right column's own row,
-    // which the 65/35 split left too narrow for them; see rightColumnHeight()'s
-    // comment; auditionSelector also lived here but is superseded by
-    // SampleBrowserPanel, see samplesH above) claim their space on the right.
-    // Set in resized(), painted in paint() — same pattern as dividerX/meterBounds.
+    // What the title bar's buttons leave free. Set in resized(), painted in paint().
     juce::Rectangle<int> titleTextBounds;
 
     PluginForgeProcessor& processor;
@@ -569,16 +505,21 @@ private:
     KeyboardPanel   keyboardPanel;
     SampleBrowserPanel sampleBrowserPanel;
 
-    // Disclosure for the read-only Faust view. Off by default: the code is for
-    // the user who wants it, and a no-code tool must not open on a wall of DSL.
-    juce::TextButton codeToggle { "Show code" };
+    // The read-only Faust view. Off by default: the code is for the user who wants
+    // it, and a no-code tool must not open on a wall of DSL.
+    juce::TextButton codeToggle { "Code" };
 
-    // Control-style selector. A view control, not a parameter — it never reaches
-    // the DSP (see PluginForgeProcessor::setUiStyle). Cycles rather than opening a
-    // menu: three options is below the threshold where a popup earns its click.
-    juce::TextButton styleToggle { "Knobs: auto" };
-    void cycleControlStyle();
-    // Push a stored style name into the panel and refresh the button caption.
+    // The sample browser. Off by default, so the knobs get its space; dropping an
+    // audio file anywhere on the window opens it.
+    juce::TextButton samplesToggle { "Samples" };
+    void setSamplesVisible(bool shouldBeVisible);
+
+    // How controls are drawn, one button per style in ControlStyle order. A view
+    // choice, not a parameter: it never reaches the DSP
+    // (PluginForgeProcessor::setUiStyle).
+    std::array<juce::TextButton, 3> styleButtons;
+
+    // Push a stored style name into the panel and light up its button.
     // Called from the processor's onUiStyleChanged and on construction, so a
     // reopened project and a second editor both come up in the chosen style.
     void applyControlStyle(const juce::String& styleName);
