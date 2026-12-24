@@ -55,6 +55,11 @@ public:
 
         argv.push_back(nullptr);
 
+        // As JUCE does: a quoted program path in an environment variable still runs.
+        // argv[0] loses its quotes too: a venv's Python finds its packages from it.
+        const juce::String program = juce::String::fromUTF8(argv[0]).unquoted();
+        argv[0] = const_cast<char*>(program.toRawUTF8());
+
         // O_CLOEXEC so a child started elsewhere in the process cannot inherit
         // this pipe and hold it open. dup2 clears the flag on the child's copies.
         int fds[2];
