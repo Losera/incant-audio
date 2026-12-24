@@ -90,15 +90,16 @@ The gating question before building best-of-N candidate ranking. Archives and fu
 
 | Temperature | Effects producing >1 distinct program |
 |---|---|
-| 0.0 (the pinned confound control) | **0 of 12** |
+| 0.0 (the pinned confound control) | **1 of 12** (`generative-02`) |
 | 0.7 | **4 of 6** main subset; **2 of 3** dynamics |
 
-The 0-of-12 is the control working, measured on the committed
-`bench/results/generation_lane/rep{1,2,3}.json`. It is also why best-of-N was
+The 1-of-12 is the control mostly working, measured on the committed
+`bench/results/generation_lane/rep{1,2,3}.json`. It is also why best-of-N was all but
 *unmeasurable* until this session added `--temperature` to `run_efficacy_study.py` (default
 left at 0.0; a test now pins that).
 
-**Q2 — 0 of 9 effects produced more than one distinct render verdict.**
+**Q2 — 0 of 8 judgeable effects produced more than one distinct render verdict.** The ninth,
+`time-based-02`, produced no program to judge.
 
 **Q3 — INCONCLUSIVE, not negative.** Every judgeable effect in both probes was **already
 render-safe on draw 1** — including **15/15 in `dynamics`**. A rescue requires a broken
@@ -123,10 +124,11 @@ and it is cheap to check first.
 
 All five main-probe draws stopped at the **same** cell, deterministically.
 
-1. **Local `qwen2.5-coder:7b-16k` cannot generate `time-based-02` (ping-pong delay) within
-   the budget at all.** 5/5: `terminal_reason: timeout`, `provider_wall_s: 140.02` —
-   exactly the full budget — `BudgetExhausted: ... ReadTimeout`, and **zero bytes** of
-   output. A hardware-envelope data point of the kind ADR-040 asks for, obtained for $0.
+1. **At temperature 0.7, local `qwen2.5-coder:7b-16k` timed out on `time-based-02`
+   (ping-pong delay) in 5/5 draws**: `terminal_reason: timeout`, `provider_wall_s: 140.02`
+   (the full budget), `BudgetExhausted: ... ReadTimeout`, and **zero bytes** of output.
+   This is not a hardware limit: at temperature 0 the same model compiled the same cell in
+   all three `generation_lane` reps, in about 33-35 s. The cause is unknown.
 2. **A local timeout halts the whole grid as though it were a cloud rate limit.**
    `bench/run_efficacy_study.py:326` breaks on `{rate_limited, timeout, transport_error}`
    to avoid "spending the same exhausted quota on every remaining cell" — correct for groq,
@@ -152,6 +154,10 @@ Two flags also changed meaning in this bump, and the old spellings appear in ear
 
 ## 5. What this session did NOT establish
 
+- That "no findings" means a patch is safe. `sig_check` misses an expander written with
+  `max(0, threshold-level)`, which is the same function as one it flags. Its docstring
+  lists the known misses.
+
 - Whether best-of-N improves render-safety on the shipping provider. Unmeasured, and the
   only population where it could be.
 - `sig_check`'s real-world value beyond a `dynamics` smoke alarm plus one demonstrated
@@ -160,9 +166,8 @@ Two flags also changed meaning in this bump, and the old spellings appear in ear
   justifies the module long-term needs a wider parameter sweep, not more argument.
 - Whether `dynamics-05`/L3 should be filed as a defect in its own right. It is a *generated*
   patch from an archive, not shipping code, so there is nothing to fix in the repo — but the
-  **prompt** that produced it is shipping, and PF-079's prompt fix is already drafted and
-  unlanded (`docs/records/pf079-prompt-fix-draft-2026-10-18.md`). This is one more piece of
-  evidence for that fix, and arguably the first piece that the compile gate *and* the render
-  oracle both missed.
+  **prompt** that produced it has since changed: PF-079's prompt fix landed in `ff7ec5b`.
+  This patch predates that fix, so it is evidence for it, and arguably the first piece that
+  the compile gate *and* the render oracle both missed.
 - Anything about whether a generated plugin *sounds* like what was asked for. Untouched, and
   still has no instrument (COLLABORATION.md §1).

@@ -380,6 +380,15 @@ class TestIncrementalWrite:
         assert temperatures == [0.0, 0.0]
         assert all(r["temperature"] == 0.0 for r in records)
 
+    def test_the_command_line_temperature_default_is_the_pinned_zero(self, tmp_path):
+        with patch.object(efs, "run_study", return_value=[]) as run, \
+             patch.object(efs, "acquire_lock"), patch.object(efs, "release_lock"), \
+             patch.object(efs, "preflight_check"), \
+             patch.object(efs, "print_summary"), patch.object(efs, "print_efficiency_summary"):
+            efs.main(["--provider", "ollama", "--effects", "trivial-01", "--tiers", "L3",
+                      "--out", str(tmp_path / "x.json")])
+        assert run.call_args.kwargs["temperature"] == 0.0
+
     def test_24_hour_retry_after_checkpoints_without_sleeping_or_next_cell(self, tmp_path):
         out_file = tmp_path / "results.json"
         effect = FIXTURE_DATASET["effects"][0]

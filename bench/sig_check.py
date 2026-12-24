@@ -51,6 +51,16 @@ Note for anyone reading older notes: on Faust 2.88.0 `-sig` means "print the
 program's static signature"; the signal-graph dot flag is `-sg`.  They were
 confused in an earlier draft of this work.
 
+KNOWN MISSES
+------------
+"No findings" is not "safe".  `unbounded_db_gain` treats any literal `min`/`max` on
+the dB path as a clamp, without working out which side it bounds, so
+`max(0, threshold-level)` reads as guarded when it is not: it is the same function
+as the flagged `select2` expander and renders the same +263.5 dB on quiet input
+(tests/test_sig_check.py pins this miss).  Expanders written with `exp()` or with a
+floor other than ma.MIN are missed too.  It also flags some patches that are fine,
+such as a hand-rolled compressor or a downward gate.  Rendering is the real check.
+
 USAGE
 -----
     python bench/sig_check.py patch.dsp [more.dsp ...]
@@ -91,6 +101,8 @@ _SELECT2_RE = re.compile(r"^select2\((ID_\d+)\s*,\s*(.+?)\s*,\s*(.+?)\)$")
 _CMP_RE = re.compile(r"^(.+?)\s*(>=|<=|>|<)\s*(.+?)$")
 _POW10_RE = re.compile(rf"^pow\(\s*({_FLOAT})\s*,\s*(ID_\d+)\s*\)$")
 _ID_REF_RE = re.compile(r"ID_\d+")
+_FLOAT_ONLY_RE = re.compile(rf"^{_FLOAT}$")
+_SIG_END_RE = re.compile(r"^SIG\s*=\s*\(.*\);\s*\Z", re.MULTILINE | re.DOTALL)
 
 
 class NormalizeError(RuntimeError):
@@ -121,14 +133,16 @@ def normalize(source: str) -> str:
         raise NormalizeError(f"{FAUST} -norm1 timed out after {TIMEOUT_S}s") from exc
     # `-norm1` is documented as "print signals in normalized form AND EXIT", and it
     # exits 1 on success -- verified 2026-11-02 on Faust 2.88.0: rc=1, the form on
-    # stdout, "Dump shared normal form finished..." on stderr. So the return code
-    # carries no signal here and must not be tested; parseable output is the
-    # success condition. A program that genuinely does not compile produces
-    # neither SIG nor any ID_ on stdout.
+    # stdout, "Dump shared normal form finished..." on stderr. A program that does
+    # not compile also exits 1, so 0 and 1 say nothing. Any other code is a crash,
+    # and the form must end in its complete `SIG = (...);` line: half a form would
+    # otherwise parse as a patch with nothing wrong in it.
     out = p.stdout or ""
-    if "SIG" not in out and "ID_" not in out:
+    if p.returncode not in (0, 1) or not _SIG_END_RE.search(out):
         err = (p.stderr or out).strip()
-        raise NormalizeError(err or f"{FAUST} -norm1 produced no normalized form")
+        raise NormalizeError(
+            f"{FAUST} -norm1 gave no complete normalized form "
+            f"(exit {p.returncode}): {err[:300] or 'no output'}")
     return out
 
 
@@ -320,7 +334,8 @@ def _select2_clamp_direction(assigns: dict[str, str]) -> list[Finding]:
             reduces = "max" if arm_false == rhs else "min"
         else:
             reduces = "min" if arm_false == rhs else "max"
-        bound = rhs if arm_false == rhs else lhs
+        # max/min are symmetric, so report the constant side when there is one.
+        bound = lhs if _FLOAT_ONLY_RE.match(lhs) else rhs
         kind = "FLOOR (raises signal up to the bound)" if reduces == "max" \
             else "CEILING (clips signal down to the bound)"
         findings.append(Finding(
@@ -452,7 +467,7 @@ def main(argv=None) -> int:
     for path in args.files:
         try:
             found = check(path.read_text())
-        except NormalizeError as exc:
+        except (NormalizeError, OSError, UnicodeDecodeError) as exc:
             report[str(path)] = {"absent": str(exc)}
             absent = True
             continue

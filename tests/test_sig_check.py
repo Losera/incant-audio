@@ -99,6 +99,7 @@ def test_select2_correct_limiter_reduces_to_min_a_ceiling():
     found = sc._select2_clamp_direction(_limiter("IN[0]", "0.9885531f"))
     assert "reduces to min()" in found[0].detail
     assert "CEILING" in found[0].detail
+    assert "bound 0.9885531f" in found[0].detail
 
 
 def test_select2_direction_inverts_with_the_comparison_operator():
@@ -201,6 +202,63 @@ def test_ma_min_floor_is_never_itself_counted_as_the_guard():
 
 
 # ── toolchain-backed ─────────────────────────────────────────────────────────
+def _fake_faust(monkeypatch, tmp_path, body):
+    fake = tmp_path / "faust"
+    fake.write_text("#!/bin/sh\n" + body)
+    fake.chmod(0o755)
+    monkeypatch.setattr(sc, "FAUST", str(fake))
+    patch = tmp_path / "p.dsp"
+    patch.write_text("process = _;")
+    return str(patch)
+
+
+@pytest.mark.parametrize("body", [
+    "echo 'ID_0 = 0.5f*IN[0];'; echo 'SIG = (partial'; kill -SEGV $$",
+    "echo 'ID_0 = 0.5f*IN[0];'; echo 'SIG = (ID_0);'; kill -SEGV $$",
+    "echo 'ID_0 = 0.5f*IN[0];'; exit 1",
+    "echo 'syntax error' >&2; exit 1",
+], ids=["crash-mid-line", "crash-after-form", "form-without-end", "does-not-compile"])
+def test_a_faust_failure_is_never_reported_as_clean(monkeypatch, tmp_path, capsys, body):
+    assert sc.main([_fake_faust(monkeypatch, tmp_path, body)]) == 2
+    out = capsys.readouterr().out
+    assert "ABSENT" in out and "no findings" not in out
+
+
+def test_a_complete_form_with_exit_1_is_a_result(monkeypatch, tmp_path, capsys):
+    patch = _fake_faust(monkeypatch, tmp_path,
+                        "echo 'ID_0 = 0.5f*IN[0];'; echo 'SIG = (ID_0);'; exit 1")
+    assert sc.main([patch]) == 0
+    assert "no findings" in capsys.readouterr().out
+
+
+def test_a_missing_toolchain_is_never_reported_as_clean(monkeypatch, tmp_path, capsys):
+    patch = _fake_faust(monkeypatch, tmp_path, "")
+    monkeypatch.setattr(sc, "FAUST", str(tmp_path / "nowhere"))
+    assert sc.main([patch]) == 2
+    assert "ABSENT" in capsys.readouterr().out
+
+
+def test_an_unreadable_file_does_not_stop_the_batch(monkeypatch, tmp_path, capsys):
+    good = _fake_faust(monkeypatch, tmp_path,
+                       "echo 'ID_0 = 0.5f*IN[0];'; echo 'SIG = (ID_0);'; exit 1")
+    binary = tmp_path / "b.dsp"
+    binary.write_bytes(b"\xff\xfe\x00")
+    assert sc.main([str(tmp_path / "gone.dsp"), str(binary), good]) == 2
+    out = capsys.readouterr().out
+    assert out.count("ABSENT") == 2 and "no findings" in out
+
+
+@needs_faust
+@pytest.mark.integration
+@pytest.mark.xfail(strict=True, reason="known miss: max() counts as a clamp on either side")
+def test_max_spelled_expander_is_flagged_like_its_select2_twin():
+    assert sc.check(
+        'import("stdfaust.lib");\n'
+        'level_db = ba.linear2db(an.amp_follower(0.01));\n'
+        'gain_db = max(0, -30 - level_db);\n'
+        'process = *(ba.db2linear(gain_db));\n')
+
+
 @needs_faust
 @pytest.mark.integration
 def test_self_test_passes_end_to_end():
