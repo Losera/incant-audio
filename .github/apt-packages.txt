@@ -1,0 +1,8 @@
+# What the build-host job installs. Changing this file refreshes the package cache.
+ninja-build pkg-config
+faust faust-common libfaust2t64
+libsndfile1-dev libmp3lame-dev libmpg123-dev libvorbis-dev libflac-dev libopus-dev libogg-dev
+libasound2-dev
+libfreetype-dev
+libx11-dev libxext-dev libxrender-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev
+xvfb

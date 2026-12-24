@@ -19,7 +19,7 @@
 //       generated plugin has ever shown a rotary. docs/ui_design_plan.md §3
 //       describes rotary as the live fallback; it is dead code until a
 //       presentation deliberately selects it;
-//   • lays them on a sqrt-derived grid (cols = clamp(ceil(sqrt(N)),2,6)) inside a
+//   • lays them on a grid whose columns come from the window width, inside a
 //     vertically-scrolling Viewport, so a 40-param synth doesn't overflow.
 // Per-slot Attachment wiring is preserved (Slider→SliderAttachment,
 // Toggle→ButtonAttachment), one attachment per pool slot, rebuilt each compile.
@@ -55,7 +55,7 @@ public:
     // "two copies of one layout arithmetic" shape that produced the kChromeHeight
     // defect (see PluginEditor.h) -- discovered here because wiring applyUiIr()
     // for the first time made contentHeightForCurrentMode() reachable with
-    // activeSections non-empty for the first time. Before that, its sqrt-grid
+    // activeSections non-empty for the first time. Before that, its ungrouped-grid
     // formula was the only formula anyone had ever asked it for.
     static constexpr int kHeadingH    = 20;   // section title row
     static constexpr int kSectionGapH = 4;    // gap after a section's last row
@@ -111,7 +111,7 @@ public:
     // ── UI IR rendering (ADR-024 / Phase 1a) ─────────────────────────────────
     // Applies a renderer-agnostic layout description to the grid. When a valid IR
     // is present, controls are laid out by section (grouped, with headings) rather
-    // than the default sqrt-grid. Any compiled param not in the IR is appended to
+    // than the ungrouped grid. Any compiled param not in the IR is appended to
     // a trailing "Parameters" section — a parameter is never invisible.
     //
     // Pass an empty/default UiIr::Layout to revert to the default grid. The IR
@@ -140,6 +140,7 @@ public:
     // since the ADR-022 heuristic can land on any of four swatches and a
     // detach must restore whichever one this compile actually picked.
     void setFaceAccent(bool faceActive, juce::Colour faceAccent);
+    void paint(juce::Graphics&) override;
 
     // Heuristic IR derivation (ADR-022 Track 1.2): builds a UiIr::Layout purely
     // from Faust group nesting already present in `params` -- no prompt change,
@@ -216,6 +217,9 @@ public:
     // every frame.
     juce::String getGeneratedTitle() const { return currentTitle; }
 
+    // Distinct left edges among the placed controls.
+    int          columnsForTest() const;
+
     int          controlCountForTest() const { return static_cast<int>(controls.size()); }
     // Bumped once per refreshParamKnobs. A test cannot reliably wait for "the
     // grid caught up" by watching the control COUNT, because loading a 1-param
@@ -233,6 +237,7 @@ public:
     // rather than anything this panel derived. Nothing lays out by it yet --
     // it is the input a sectioned surface (demo Variant C) needs.
     juce::String controlGroupForTest(int index) const;
+    juce::Rectangle<int> controlBoundsForTest(int index) const;
     // ADR-029 §2/§3: the raw [style:...] value and the innermost enclosing
     // group's hgroup/vgroup/tgroup axis, read straight off the retained
     // ParamInfo the same way controlGroupForTest reads .group. Nothing renders
@@ -390,6 +395,11 @@ private:
     // shape as the old kChromeHeight (see PluginEditor.h) — do not split it.
     int contentHeightForCurrentMode() const;
 
+    // The width every layout and height calculation uses, and the narrowest cell the
+    // current control style can live with.
+    int layoutWidth() const;
+    int minCellWidth() const;
+
     // The sectioned-layout total: sum of (heading + one row per control +
     // gap) across activeSections. Pure function of activeSections, no widget
     // measurement needed -- every control is one full-width row regardless of
@@ -498,9 +508,10 @@ private:
     // RECTANGLE is computed, never in what happens once one exists.
     void placeControlInCell(Control& c, juce::Rectangle<int> cell);
 
-    // Lookup from IR control label → the actual widget Control pointer.
+    // The widget behind each activeSections[s].controls[i], in the same order. By
+    // position, not by label: two groups may each have a "Level".
     // Built by applyUiIr(), consumed by layoutSectioned().
-    std::map<std::string, Control*> irLookup;
+    std::vector<std::vector<Control*>> sectionControls;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ParamGridPanel)
 };

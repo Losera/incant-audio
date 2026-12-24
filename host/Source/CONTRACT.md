@@ -8,7 +8,7 @@ Everything the audio thread touches sits inside one bracket:
 `faustEngine.process(buffer)`(:267) ... `outputGuard.process(buffer)`(:275)
 ... `faustEngine.exitAudio()`(:277). No allocation, lock, log, or I/O
 anywhere in this closure (`check_rt_safety.py` enforces it, but only by
-NAME on 4 functions — FaustEngine.h says it cannot follow a call graph).
+NAME on 5 functions — FaustEngine.h says it cannot follow a call graph).
 `enterAudio()` false means a compile is mid-swap: input passes through
 untouched, MIDI is DROPPED (:160-165) — SPECIFIED, not an accident.
 
@@ -27,7 +27,8 @@ weaker than seq_cst lets both threads observe stale values.
 is `metaMutex`-guarded, NEVER touched by the audio thread. `ParamPool` is
 double-buffered (`remap()`/`pushToFaust()`, ParamPool.cpp) so the compile
 thread writes the INACTIVE buffer and release-publishes the index — no
-lock on the read side. `OutputGuard::reset()`/`setRunawayPolicy()` run on
+lock on the read side. `OutputGuard::reset()`/`setRunawayPolicy()`,
+`LoudnessMeter::reset()` and the write to `gainNow` run on
 the compile thread ONLY inside the audioBusy-drained window (Step 5/3),
 never elsewhere — the one place writing guard state isn't a race, and it
 is undocumented anywhere but the call sites themselves.

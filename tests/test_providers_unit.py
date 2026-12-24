@@ -118,6 +118,16 @@ class TestFreeOnlyGuard:
         monkeypatch.delenv("PLUGINFORGE_ALLOW_PAID", raising=False)
         providers.assert_free(provider)  # must not raise
 
+    def test_a_paid_model_name_is_refused_on_a_mixed_provider(self, monkeypatch):
+        """OpenRouter sells free and paid models behind one key."""
+        monkeypatch.delenv("PLUGINFORGE_ALLOW_PAID", raising=False)
+        monkeypatch.setenv("PLUGINFORGE_MODEL", "vendor/paid-model")
+        for model in (None, "vendor/other-paid-model"):
+            with pytest.raises(providers.PaidProviderError, match="paid model"):
+                providers.assert_free("openrouter", model)
+        providers.assert_free("openrouter", "vendor/model:free")
+        providers.assert_free("groq")   # no suffix rule there
+
     def test_explicit_opt_in_permits_paid(self, monkeypatch):
         monkeypatch.setenv("PLUGINFORGE_ALLOW_PAID", "1")
         providers.assert_free("anthropic")  # must not raise
@@ -688,3 +698,29 @@ class TestGenerateSubprocessModeWithFreeProvider:
         lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.strip()]
         assert len(lines) == 1
         json.loads(lines[0])
+
+
+def test_a_stalled_gemini_call_ends_with_the_budget(monkeypatch):
+    """Against a real socket that accepts the request and never answers."""
+    import socket
+    genai = pytest.importorskip("google.genai")
+    server = socket.create_server(("127.0.0.1", 0))
+    url = f"http://127.0.0.1:{server.getsockname()[1]}"
+    real_client, real_options = genai.Client, genai.types.HttpOptions
+    monkeypatch.setattr(genai, "Client", lambda **kw: real_client(
+        http_options=real_options(base_url=url), **kw))
+    seen = []
+
+    def shortened(timeout):   # the API's 10 s floor, scaled down to keep the test quick
+        seen.append(timeout)
+        return real_options(timeout=300)
+
+    monkeypatch.setattr(genai.types, "HttpOptions", shortened)
+    monkeypatch.setenv("GOOGLE_API_KEY", "k")
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    generate = providers.make_generator(
+        "gemini", model="m", system_prompt="system", budget=providers.Budget(total=0.2, min_interval=0.0))
+    with server, pytest.raises(providers.BudgetExhausted):
+        generate("x")
+    assert seen == [10_000]

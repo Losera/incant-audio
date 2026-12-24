@@ -21,12 +21,12 @@
 //   - Ember defaults pass untouched; their ratios vs `surface` #0c0c0c (NOT
 //     vs #050505 — B1, see ThemeValidate.h header)
 //   - the four bundle faces (Velvet Drift / Iron Strip / Echo Plate / Dustfield)
-//     all pass
+//     all pass, except that a see-through dim ink too faint to read is made more solid
 //   - the historical bone `#f5f0e6` accent fails and is replaced
 //   - per-token isolation: one bad field substituted, the others kept verbatim
 //   - reference substitution: an unparseable `surface` falls back and the rest
 //     is measured against Ember's surface
-//   - alpha is dropped, not composited (rgba dim ink passes)
+//   - a see-through colour is measured as drawn
 //   - separation: a non-default accentAlt equal to accent is replaced; a
 //     defaulted accentAlt next to a same-family accent is left alone
 //   - idempotence: validate(validate(x).theme) substitutes nothing
@@ -156,6 +156,7 @@ int main()
         check(! parseColour("#1234567").valid,  "#1234567 (7 hex) rejected");
         check(! parseColour("rgb(1, 2)").valid, "rgb() with 2 components rejected");
         check(! parseColour("#gggggg").valid,   "non-hex digits rejected");
+        check(! parseColour("rgba(1,2,3,nan)").valid && ! parseColour("rgb(inf,2,3)").valid, "nan and inf rejected");
     }
 
     // ── Ember defaults pass untouched ────────────────────────────────────────
@@ -179,16 +180,16 @@ int main()
 
     // ── the four bundle faces all pass ──────────────────────────────────────
     // docs/design/incant-ui/README.md §"Design tokens". textDim carries the
-    // authored rgba() where the bundle specifies one — exercises alpha-drop.
+    // authored rgba() where the bundle specifies one, and that may get more solid.
     {
         auto face = [](const char* name, UiIr::Theme t)
         {
             const auto rep = validate(t);
-            check(! rep.anySubstituted(),
-                  std::string("face passes untouched: ") + name);
-            if (rep.anySubstituted())
-                for (const auto& f : rep.substituted)
-                    std::cerr << "        substituted: " << f << "\n";
+            for (const auto& f : rep.substituted)
+                check(f == "textDim", std::string(name) + " keeps its own " + f);
+            const auto was = parseColour(t.textDim), is = parseColour(rep.theme.textDim);
+            check(is.r == was.r && is.g == was.g && is.b == was.b && is.a >= was.a && is.a <= was.a + 0.15,
+                  std::string(name) + " keeps its dim ink, a little more solid at most: " + rep.theme.textDim);
         };
 
         UiIr::Theme velvet;
@@ -266,15 +267,24 @@ int main()
         check(! rep.didSubstitute("accent"), "accent still passes against Ember surface");
     }
 
-    // ── alpha is dropped, not composited ──────────────────────────────────
+    // ── a see-through ink is measured as drawn ────────────────────────────
     {
-        // rgba(238,242,238,.45) composited over a dark surface is ~4.2:1 and
-        // would fail 4.5:1; as authored (alpha dropped) it is ~17:1.
         UiIr::Theme t = cleanTheme();
-        t.surface = "#0e0f13";
-        t.textDim = "rgba(238,242,238,0.45)";
+        t.text = "rgba(239,230,212,0.15)";
+        t.accent = "#f0a63c40";
         const auto rep = validate(t);
-        check(! rep.didSubstitute("textDim"), "low-alpha dim ink passes (not composited)");
+        const auto s = parseColour(t.surface);
+        const auto ratio = [&s](const std::string& c) { return contrastRatio(over(parseColour(c), s), s); };
+        check(ratio(t.text) < 1.5, "15% cream can't be read");
+        checkNear(ratio(rep.theme.text), kTextMinRatio, 0.1, "it gets just solid enough");
+        checkEq(rep.theme.text.substr(0, 7), "#efe6d4", "and stays cream");
+        checkNear(ratio(rep.theme.accent), kAccentMinRatio, 0.1, "so does the accent");
+
+        t.text = "rgba(26,22,17,0.5)";   // too close to the surface even when solid
+        checkEq(validate(t).theme.text, "#f5f0e6", "an ink that can't be read when solid is replaced");
+
+        t.surface = "#000000"; t.text = "rgba(255,255,255,0.8)"; t.accent = "#c8c8c8";
+        check(validate(t).didSubstitute("accent"), "80% white is drawn as the grey next to it");
     }
 
     // ── separation: a deliberate accentAlt == accent is replaced ───────────
@@ -296,6 +306,56 @@ int main()
         const auto rep = validate(t);
         check(! rep.anySubstituted(), "defaulted accentAlt near accent: nothing substituted");
         checkEq(rep.theme.accent, "#f0a63c", "same-family accent survives a defaulted alt");
+    }
+
+    // ── whatever the face, it can be read ─────────────────────────────────
+    // Every surface on a grid, light, dark and in between, with inks that can and can't
+    // be read on it. The replacements used to be made for a black surface only.
+    {
+        const auto hex = [](int r, int g, int b)
+        {
+            char s[8];
+            std::snprintf(s, sizeof s, "#%02x%02x%02x", r, g, b);
+            return std::string(s);
+        };
+        int bad = 0, kept = 0, repeated = 0;
+        std::string first;
+        for (int r = 0; r <= 255; r += 17)
+            for (int g = 0; g <= 255; g += 17)
+                for (int b = 0; b <= 255; b += 17)
+                    for (const char* ink : { "#4a4a46", "#f5f0e6", "#000000", "#ffffff", "", "#ffffff30", "#00000073" })
+                    {
+                        UiIr::Theme t;
+                        t.surface = hex(r, g, b);
+                        t.text = t.textDim = t.accent = ink;
+                        const auto rep = validate(t);
+                        const auto s = parseColour(rep.theme.surface);
+                        const auto seen = [&s](const std::string& c) { return over(parseColour(c), s); };
+                        const bool ok = contrastRatio(seen(rep.theme.text),    s) >= kTextMinRatio
+                                     && contrastRatio(seen(rep.theme.textDim), s) >= kTextDimMinRatio
+                                     && contrastRatio(seen(rep.theme.accent),  s) >= kAccentMinRatio
+                                     && colourDistance(seen(rep.theme.accent), seen(rep.theme.text)) >= kMinSeparation;
+                        if (! ok && bad++ == 0) first = t.surface + " with " + ink;
+                        kept += rep.theme.surface == t.surface;
+                        repeated += validate(rep.theme).anySubstituted();
+                    }
+        check(bad == 0, "any surface and any ink end up readable, first failure: " + first);
+        check(kept > 10000, "most surfaces are kept: " + std::to_string(kept) + " of 28672");
+        check(repeated == 0, "and validating again changes nothing");
+
+        UiIr::Theme paper;   // 6:1, a near miss
+        paper.surface = "#d7d3c9"; paper.text = "#4a4a46"; paper.accent = "#ff4b1f";
+        const auto rep = validate(paper);
+        checkEq(rep.theme.surface, "#d7d3c9", "a light surface stays light");
+        checkEq(rep.theme.text,    "#050505", "and gets dark ink, not cream");
+        checkEq(rep.theme.accent,  "#a3341c", "and a darker red");
+
+        UiIr::Theme glass;
+        glass.surface = "rgba(255,255,255,0.5)"; glass.text = "#000000";
+        checkEq(validate(glass).theme.surface, "#0c0c0c", "a see-through surface isn't the colour it says");
+        // Only pure black reaches 7:1 on this grey, not the near-black replacement.
+        glass.surface = "#969696"; glass.text = "rgba(0,0,0,0.5)";
+        checkEq(validate(glass).theme.surface, "#969696", "a surface is kept when its own ink works once it is solid");
     }
 
     // ── idempotence ───────────────────────────────────────────────────────

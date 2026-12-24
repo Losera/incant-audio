@@ -3,11 +3,14 @@
 #include "PluginProcessor.h"
 #include "GenerationProfiles.generated.h"
 #include "Subprocess.h"
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 // ── PromptTextEditor ────────────────────────────────────────────────────────
 // A multi-line prompt box with two custom key bindings:
@@ -58,9 +61,7 @@ private:
 //     shown only while the subprocess is running (overseer FLEET ruling #2a:
 //     the one-shot subprocess gives no live attempt count, so this is a pulse,
 //     not a real 1-of-3 counter)
-//   • a scrollable, read-only error region that keeps the LAST run's stderr /
-//     compile error even after a later successful compile, so the user can
-//     still read it.
+//   • the full text of the last failure, which the shell shows
 //
 // Threading contract (PF-006, fixed 2026-07-25 — was a detached thread):
 //
@@ -92,30 +93,19 @@ public:
     ~PromptPanel() override;
 
     void resized() override;
-
-    // Re-applies errorBox's font once this panel is actually attached under
-    // PluginForgeEditor. See ForgeLookAndFeel.h's resolveThemeFont() header
-    // comment: the constructor's own setFont() call runs before that
-    // attachment exists (PluginForgeEditor's member-initialiser list, before
-    // addAndMakeVisible), so it resolves against the wrong LookAndFeel. JUCE
-    // calls this automatically the moment addChildComponent() sets
-    // parentComponent (juce_Component.cpp:1166-1187).
-    void parentHierarchyChanged() override;
+    void parentHierarchyChanged() override;   // the fonts need the editor's look
 
     // Message-thread only. The shell routes compile-success / output-guard-mute
     // status text through here, since this panel owns the one status line.
     void setStatus(const juce::String& text);
 
-    // Message-thread only. Full, UNTRUNCATED error text for the scrollable error
-    // region; it persists across a later successful compile so the user can still
-    // review it. Public so the shell can route Faust-compiler stderr here instead
-    // of truncating into the status label — see FLEET req (shell-side wire, S3);
-    // the panel's own subprocess-error paths already call it.
+    // Message-thread only. The full, untruncated text of the last failure. This panel
+    // only keeps it: the shell shows it, in the sheet above the bar. Every submit
+    // clears it (PF-021), so an old failure never reads as the current result.
     void setError(const juce::String& fullText);
-
-    // Message-thread only. Hides and empties the error region. Called on every
-    // submit (PF-021) so a previous failure never reads as the current result.
     void clearError();
+    std::function<void()> onErrorChanged;
+    const juce::String& currentError() const { return errorText; }
 
     // Message-thread only. Enables/disables "Add" and "Redo" on refineSelector —
     // there is nothing to add to or redo from until a prior source exists. Two
@@ -181,7 +171,8 @@ public:
     //     overwrites the pending body (coalescing, same as pendingPrompt) and
     //     runs once the worker is next free. Compiles are seconds apart in
     //     practice, so this is not a real queueing delay.
-    void requestUiFace(const juce::var& requestBody);
+    // `key` comes back with the answer, so the shell can tell which patch it is for.
+    void requestUiFace(const juce::var& requestBody, const juce::String& key);
 
     // Delivered on the message thread with the parsed ui_face response `var`
     // on completion, or a non-object `var` on ANY failure (bad script,
@@ -189,14 +180,26 @@ public:
     // to fall back, never to distinguish failure modes — ADR-035 §5's
     // contract: "additive and non-blocking... never a broken face and never
     // bad audio."
-    std::function<void(juce::var)> onUiFaceResult;
+    std::function<void(const juce::String& key, juce::var)> onUiFaceResult;
+
+    // ── A second version of the patch (ADR-049) ──────────────────────────────
+    // The shell says which source just went live. If it is the patch the last Generate
+    // wrote, another model is asked for its own version, on the same worker and behind
+    // everything else. Any other source means that patch is gone, and the request too.
+    void patchIsLive(const juce::String& source);
+
+    // Message thread. `first` is the request, with the first patch in `faust_code` and
+    // its author in `provider` and `model`. `second` is not an object if there was no
+    // answer. Nothing is delivered once the request has been cancelled.
+    std::function<void(juce::var first, juce::var second)> onSecondVersion;
 
     // Test-only. True while the worker thread exists — lets a test assert that a
     // panel which never generated also never spawned a thread.
     bool hasWorkerForTest() const { return worker.joinable(); }
 
     // Test-only. Current error-region text, for asserting PF-021's clear-on-submit.
-    juce::String errorTextForTest() const { return errorBox.getText(); }
+    juce::String errorTextForTest() const { return errorText; }
+    juce::TextEditor& promptBoxForTest() { return promptInput; }
 
     // Test-only. The one status line. The shell routes compile-success and
     // output-guard-mute text through setStatus(), so this is where a test reads
@@ -210,6 +213,9 @@ public:
     // has Add/Redo disabled — deliberately, so a test can drive a mode no mouse
     // click could currently reach.
     int refineModeForTest() const { return refineSelector.getSelectedId(); }
+    void clickOptionsButtonForTest() { optionsButton.onClick(); }
+    juce::String optionsButtonTextForTest() const { return optionsButton.getButtonText(); }
+    bool optionsToggleableForTest() const { return optionsButton.isToggleable(); }
     void setRefineForTest(int id) { refineSelector.setSelectedId(id, juce::sendNotification); }
 
     // Test-only. Whether Add/Redo are currently selectable — i.e. whether
@@ -227,7 +233,22 @@ public:
     // these are named for what they are used for.
     juce::String currentProvider() const { return activeProvider; }
     juce::String currentModel() const { return activeModel; }
-    juce::String currentPromptText() const { return promptInput.getText(); }
+    void focusPrompt() { promptInput.grabKeyboardFocus(); }
+
+    // ── The bar's height ─────────────────────────────────────────────────────
+    // The prompt grows with its text, and the options and the error open above it.
+    // The shell lays the panel out at preferredHeight() and re-lays it out on
+    // onHeightChanged. collapsedHeight() is the bar at rest, for sizing the window.
+    int preferredHeight() const;
+    int collapsedHeight() const;
+    std::function<void()> onHeightChanged;
+    void setOptionsOpen(bool shouldBeOpen);
+
+    // Where the shell paints the level meter, in this panel's coordinates.
+    juce::Rectangle<int> meterSlot() const;
+
+    // Every visible part's bounds, for the overlap test.
+    std::vector<std::pair<juce::String, juce::Rectangle<int>>> partsForTest() const;
 
     // Test-only (ADR-032 items 2 & 7). The provider picker's current value ("" for
     // the "auto" item) and the free-text model; setting either fires the same
@@ -326,11 +347,6 @@ public:
 private:
     void timerCallback() override;
 
-    // Called from parentHierarchyChanged() above, once this panel is
-    // actually attached under PluginForgeEditor -- see that override's
-    // comment for why resolving any earlier would be both wrong and noisy.
-    void applyFonts();
-
     void submitPrompt();
     void queueRequest(const juce::String& action, const juce::var& designPlan = {},
                       const juce::String& provider = {}, const juce::String& model = {});
@@ -347,6 +363,27 @@ private:
 
     PromptTextEditor promptInput;
     juce::TextButton  generateButton { "Generate" };
+    // Opens the row of set-once choices, and shows the two that matter most.
+    struct OptionsButton : juce::TextButton
+    {
+        void paintButton(juce::Graphics&, bool highlighted, bool down) override;
+    };
+    OptionsButton     optionsButton;
+    bool              optionsOpen = false;
+
+    struct Metrics
+    {
+        static constexpr int padX = 14, padTop = 10, gap = 6;
+        static constexpr int inputMinH = 44, inputMaxH = 104;
+        static constexpr int optionsH = 28, statusH = 20;
+        static constexpr int meterW = 110, meterH = 6;
+        static constexpr int narrowW = 800;   // below this the options button is short
+    };
+    int  inputHeight() const;
+    void notifyIfHeightChanged();
+    void updateOptionsLabel();
+    std::array<juce::Component*, 6> optionWidgets();
+
     juce::TextButton  historyButton  { "History" };
     // ADR-032 item 2 / PF-065: opens a CallOutBox to set generate_script_path and
     // python_path in config.json, so a launcher-started DAW never needs a
@@ -370,7 +407,7 @@ private:
 
     juce::Label       statusLabel;
     juce::Label       progressLabel;
-    juce::TextEditor  errorBox;
+    juce::String      errorText;
 
     // ── Fresh vs Refine (PF-020's open residual) ────────────────────────────
     // LoadMode has existed in the processor since 4a84c1c and defaults correctly;
@@ -496,7 +533,13 @@ private:
     // requestUiFace()'s header comment for why sequencing alone (this worker
     // processes exactly one thing at a time) already makes a generation
     // counter unnecessary here.
-    void runUiFace(const juce::var& requestBody);
+    void runUiFace(const juce::var& requestBody, const juce::String& key);
+    void runSecondVersion(const juce::var& requestBody, juce::uint64 stamp);
+
+    // One background request: the parsed answer, or a non-object on any failure. Ends
+    // early once `unwanted` says so.
+    juce::var runQuietly(const juce::var& requestBody, int timeoutMs,
+                         const std::function<bool()>& unwanted);
     void shutdownWorker();
 
     std::thread             worker;
@@ -548,6 +591,17 @@ private:
     // pending behind it (hasn't started, nothing to invalidate yet).
     bool                    hasUiFaceJob = false;      // guarded by jobMutex
     juce::var               pendingUiFaceBody;         // guarded by jobMutex
+    juce::String            pendingUiFaceKey;          // guarded by jobMutex
+
+    // The patch the last Generate wrote, as the request a second version would need.
+    // Message thread. Not an object when there is nothing to ask for.
+    juce::var               firstPatch;
+
+    // The second version waits behind both other kinds. Every submit and
+    // teardown bumps the stamp, and a request whose stamp is old stops within a moment.
+    bool                    hasSecondJob = false;      // guarded by jobMutex
+    juce::var               pendingSecondBody;         // guarded by jobMutex
+    std::atomic<juce::uint64> secondStamp { 0 };
 
     // The subprocess currently in flight. Registered by runGeneration for exactly
     // as long as the Subprocess lives on the worker's stack, so submit and

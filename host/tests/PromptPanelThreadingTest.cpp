@@ -47,6 +47,7 @@
 #include "../Source/PromptPanel.h"
 #include "CloseProbe.h"
 
+#include <unistd.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -135,7 +136,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI juceInit;
 
     auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                       .getChildFile("pluginforge_pf006_test");
+                       .getChildFile("pluginforge_pf006_test_" + juce::String(::getpid()));
     tempDir.createDirectory();
 
     // /bin/sh stands in for the Python interpreter; the "script" is a shell fake.

@@ -4,8 +4,8 @@ Provider registry — the one place any PluginForge component gets an LLM callab
 
 Every call site (llm/generate.py, bench/run_benchmark.py, bench/run_efficacy_study.py,
 bench/score_efficacy.py) used to build its own client inline. They now all go through
-make_generator(), so adding a provider is a one-line registry entry, not a fourth
-copy of a client constructor.
+make_generator(). The registry itself is data: llm/providers.toml. Adding a provider that
+speaks the OpenAI chat API is a new table there and no code.
 
 Doctor CLI — costs nothing, model-list endpoints are not billed generations:
 
@@ -53,7 +53,10 @@ import os
 import re
 import sys
 import time
+import tomllib
 from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -130,10 +133,6 @@ MAX_OUTPUT_TOKENS = 4096
 # system_prompt.txt (this exact char count) plus a short user message.
 CALIBRATION_CHARS = 11992
 CALIBRATION_PROMPT_TOKENS = 3522
-
-# groq gpt-oss-120b, free tier "on_demand" — read from x-ratelimit-limit-tokens
-# and corroborated by the 413 body ("Limit 8000, Requested ...").
-GROQ_TPM_LIMIT = 8000
 
 # The estimate is scaled up by this much before being used for a real decision.
 # Punctuation-dense Faust with dotted identifiers (ba.linear2log) tokenizes
@@ -407,7 +406,9 @@ class ProviderSpec:
     env_var: str | None = None     # None → no credential needed (local ollama)
     base_url: str | None = None    # openai_compat only
     strip_fences: bool = True
-    free: bool = True
+    free: bool = False
+    free_model_suffix: str = ""    # set when one provider sells both free and paid models
+    prompt_use: str = "unknown"    # "local" | "may_train" | "unknown"
     signup_url: str = ""
     notes: str = ""
     # Models that reject a `temperature` parameter outright (400). Prefix match.
@@ -437,178 +438,78 @@ class ProviderSpec:
     request_token_budget: int | None = None
 
 
-# PF-060/PF-043: ollama's per-request budget depends on the SELECTED MODEL's
-# context, and unlike gemini's inputTokenLimit it cannot be read back live from
-# the OpenAI-compat chat-completions endpoint this adapter uses (no models.list
-# equivalent exposes num_ctx). `ollama show qwen2.5-coder:7b` (checked
-# 2026-08-13) prints no "Parameters / num_ctx" line — the stock 4096-token
-# runtime default plus the 4096-token min_max_tokens output floor left ~480
-# tokens of headroom against the 3,614-token system prompt (PF-043).
-# PF-043 FIX (2026-09-13): the repo's declared default model is now
-# qwen2.5-coder:7b-16k, which carries `PARAMETER num_ctx 16384` baked into its
-# own Modelfile (`ollama show qwen2.5-coder:7b-16k` prints "Parameters /
-# num_ctx 16384" — verified live, not assumed). The default below now matches
-# that model's real context instead of ollama's stock default, so a developer
-# who has not set PLUGINFORGE_OLLAMA_NUM_CTX still gets accurate preflight
-# admission math. Anyone pointing PLUGINFORGE_MODEL at a different local model
-# must still set this override themselves — PluginForge cannot read a
-# Modelfile's num_ctx back from the running server.
-_OLLAMA_NUM_CTX = _env_tokens("PLUGINFORGE_OLLAMA_NUM_CTX") or 16384
+PROVIDERS_FILE = Path(__file__).resolve().parent / "providers.toml"
 
-PROVIDERS: dict[str, ProviderSpec] = {
-    "gemini": ProviderSpec(
-        name="gemini",
-        kind="gemini",
-        # Verified live 2026-07-21. The 2.5-* family now 404s for new accounts
-        # ("no longer available to new users"), so do not pin it. `gemini-flash-latest`
-        # is an alias tracking the current flash model — handy, but pin an explicit id
-        # for benchmark reproducibility.
-        default_model="gemini-3.6-flash",
-        env_var="GOOGLE_API_KEY",
-        signup_url="https://aistudio.google.com/apikey",
-        min_max_tokens=4096,
-        # PF-060: measured live 2026-08-13, GET generativelanguage.googleapis.com/
-        # v1beta/models/gemini-3.6-flash (a model-metadata read, not a billed
-        # generation — see the module docstring's "Doctor CLI" note) ->
-        # inputTokenLimit 1048576, outputTokenLimit 65536. Recorded here at
-        # 1000000 (round number, headroom against the exact API figure) rather
-        # than the raw value, on the same "prefer conservative" principle as the
-        # openrouter/ollama entries below.
-        request_token_budget=1_000_000,
-        notes="Free tier, no credit card. Measured 2026-07-21 on this account: "
-              "5 requests/MINUTE and only 20 requests/DAY, both PER MODEL. Quotas "
-              "are per-model, so switching PLUGINFORGE_MODEL gets a fresh daily "
-              "budget. Far too small for a 125-prompt study — but do NOT read that "
-              "as 'use groq' (which this note said until 2026-07-28): groq's 200,000 "
-              "TPD affords ~57 generations/day, so it cannot run that study either. "
-              "No configured free provider currently can in a single day.",
-    ),
-    "groq": ProviderSpec(
-        name="groq",
-        kind="openai_compat",
-        default_model="openai/gpt-oss-120b",
-        env_var="GROQ_API_KEY",
-        base_url="https://api.groq.com/openai/v1",
-        signup_url="https://console.groq.com",
-        min_max_tokens=4096,
-        # PF-060: reuse GROQ_TPM_LIMIT rather than retype 8000 — this is the
-        # provider request_ceiling()/preflight_prior_source() were already
-        # unconditionally computing before PF-060; naming it here makes that the
-        # explicit per-provider case instead of the silent global default.
-        request_token_budget=GROQ_TPM_LIMIT,
-        notes="Free tier, no credit card. NOT the volume option — that claim was "
-              "wrong and is corrected here 2026-07-28.\n"
-              "WHAT BINDS IS TOKENS PER DAY, and the old note recorded only "
-              "requests. Measured live on this account (service tier 'on_demand'), "
-              "openai/gpt-oss-120b:\n"
-              "  TPD  200,000 tokens/day   <- the real ceiling; was recorded nowhere\n"
-              "  TPM    8,000 tokens/min\n"
-              "One generation costs 3,493 tokens (3,283 system prompt + ~210 "
-              "completion), so the day affords ~57 generations. The 125-prompt "
-              "efficacy study needs ~437,000 tokens: 2.2 days at one attempt each, "
-              "more once the 3-attempt retry loop runs. The provider chosen BECAUSE "
-              "it was the volume option cannot run the study it was chosen for.\n"
-              "The old '~14,400 RPD' figure is unverified, not merely superseded: "
-              "the observed header was x-ratelimit-limit-requests=1000, decrementing "
-              "only on success, but x-ratelimit-reset-requests was not captured so "
-              "the window is unknown. Requests were never the binding limit either "
-              "way — at 200,000 TPD you can afford ~57 of them.\n"
-              "SUBTLE: admission above the TPM ceiling is not deterministic. "
-              "max_tokens=5200 and 7000 (requested 8,483 and 10,283) were both "
-              "ADMITTED from the same bucket state that rejected 4718 (8,001). "
-              "Unexplained, reproduced twice. Treat prompt+max_tokens<=8000 as the "
-              "safe rule and never rely on an admission above it.\n"
-              "Model choice here is load-bearing; all four "
-              "candidates were measured against a real faust compile 2026-07-21 on "
-              "the L4 anchor prompt:\n"
-              "  gpt-oss-120b  COMPILES clean — the default.\n"
-              "  gpt-oss-20b   spends the ENTIRE output budget on hidden reasoning "
-              "and returns EMPTY content at 1024/4096/8192 alike (reasoning_tokens "
-              "tracks max_tokens-2), reaching Faust as an empty .dsp: 'syntax "
-              "error, unexpected $end'. Raising max_tokens does not fix it; "
-              "reasoning_effort='low' does. Never default to it.\n"
-              "  llama-3.3-70b-versatile  emits no reasoning tokens, but "
-              "hallucinates stdlib (ba.log2linear, ba.linear2log) and writes ': * "
-              "gain'. NOTE it is NOT deprecated — an earlier note here said so, "
-              "wrongly; it is live.\n"
-              "  qwen/qwen3.6-27b  overruns 4096 without finishing.\n"
-              "The admission rule is prompt_tokens + max_tokens <= 8000, not a fixed "
-              "max_tokens ceiling — see the MAX_OUTPUT_TOKENS comment at the top of "
-              "this module for the measurement and for why the current 7,379-of-8,000 "
-              "leaves only 621 tokens of slack.",
-    ),
-    "openrouter": ProviderSpec(
-        name="openrouter",
-        kind="openai_compat",
-        default_model="deepseek/deepseek-chat-v3-0324:free",
-        env_var="OPENROUTER_API_KEY",
-        base_url="https://openrouter.ai/api/v1",
-        signup_url="https://openrouter.ai/keys",
-        # Floored with the rest: a spec without one silently runs at whatever the
-        # caller asks for, and the bench harnesses still ask for 1024. That is
-        # exactly how the anthropic spec ran the whole efficacy study truncated.
-        min_max_tokens=4096,
-        # PF-060: openrouter's default_model resolves to a THIRD PARTY's model,
-        # not a fixed openrouter limit -- deepseek/deepseek-chat-v3-0324:free
-        # lists "Context: 131K" at https://openrouter.ai/deepseek/deepseek-chat-
-        # v3-0324:free (checked 2026-08-13). Recorded conservatively below that
-        # measured figure because a caller can override PLUGINFORGE_MODEL to a
-        # different openrouter model with a smaller window, and this spec has no
-        # way to know that at import time -- unlike gemini/anthropic, where
-        # default_model IS the vendor's own model.
-        request_token_budget=100_000,
-        notes="Many ':free' models behind one key, but only ~50 free-model requests "
-              "per day until the account has spent $10. Good for a smoke test.",
-    ),
-    "ollama": ProviderSpec(
-        name="ollama",
-        kind="openai_compat",
-        # PF-043 (fixed 2026-09-13): qwen2.5-coder:7b (stock, 4096-token
-        # context) left ~480 tokens of generation headroom against the
-        # 3,614-token system prompt — silent truncation past that. The -16k
-        # variant carries `PARAMETER num_ctx 16384` in its own Modelfile
-        # (verified via `ollama show qwen2.5-coder:7b-16k`), matching
-        # _OLLAMA_NUM_CTX's own default below.
-        default_model="qwen2.5-coder:7b-16k",
-        env_var=None,
-        base_url="http://localhost:11434/v1",
-        signup_url="https://ollama.com",
-        # Local and unmetered, so the floor costs nothing and keeps the invariant
-        # "no provider can silently generate below the shared output budget"
-        # uniform rather than a per-provider judgement call.
-        min_max_tokens=4096,
-        request_token_budget=_OLLAMA_NUM_CTX,
-        notes="Fully local: no key, no quota, works offline, can never be billing "
-              "blocked. Needs `sudo pacman -S ollama` + `ollama pull qwen2.5-coder:7b` "
-              "+ a Modelfile `FROM qwen2.5-coder:7b` / `PARAMETER num_ctx 16384` "
-              "saved as `qwen2.5-coder:7b-16k` (PF-043) — the stock 4096-context "
-              "pull alone truncates generation.",
-    ),
-    "anthropic": ProviderSpec(
-        name="anthropic",
-        kind="anthropic",
-        default_model="claude-opus-4-8",
-        env_var="ANTHROPIC_API_KEY",
-        # The tuned system prompt already forbids markdown, and every recorded
-        # benchmark number was measured without stripping. Leaving this False keeps
-        # the historical 0.88 baseline bit-comparable.
-        strip_fences=False,
-        free=False,
-        signup_url="https://console.anthropic.com",
-        # Was 0, i.e. a raw 1024-token cap on every call, while gemini and groq
-        # both floor at 4096. Every recorded benchmark and efficacy number came
-        # from this provider and therefore ran truncated -- see OutputTruncated.
-        min_max_tokens=4096,
-        # PF-060: claude-opus-4-8's context window is 1M tokens per
-        # https://platform.claude.com/docs/en/about-claude/models/overview
-        # (checked 2026-08-13, "Legacy models" table). Recorded at the same
-        # round 1,000,000 as gemini above, for the same conservative-headroom
-        # reason.
-        request_token_budget=1_000_000,
-        notes="PAID. Requires PLUGINFORGE_ALLOW_PAID=1.",
-        no_temperature_models=("claude-opus-4-7", "claude-opus-4-8"),
-    ),
-}
+_KINDS = ("anthropic", "gemini", "openai_compat")
+_PROMPT_USES = ("local", "may_train", "unknown")
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+class ProviderFileError(ValueError):
+    """providers.toml says something the loader cannot trust."""
+
+
+def _spec_from(name: str, table: dict) -> ProviderSpec:
+    def fail(why: str):
+        raise ProviderFileError(f"{PROVIDERS_FILE.name}: [{name}] {why}")
+
+    if not isinstance(table, dict):
+        fail("is not a table")
+    table = dict(table)
+    budget_env = table.pop("request_token_budget_env", None)
+    types = {"kind": str, "default_model": str, "env_var": str, "base_url": str,
+             "strip_fences": bool, "free": bool, "free_model_suffix": str,
+             "prompt_use": str, "signup_url": str, "notes": str, "no_temperature_models": list, "min_max_tokens": int,
+             "request_token_budget": int}
+    for key, value in table.items():
+        if key not in types:
+            fail(f"has an unknown key {key!r}")
+        if type(value) is not types[key]:  # exact: True must not pass as an int
+            fail(f"{key} must be {types[key].__name__}, not {value!r}")
+    # `free` and `prompt_use` have no default: a forgotten one must not read as safe.
+    for key in ("kind", "default_model", "free", "prompt_use"):
+        if key not in table:
+            fail(f"is missing {key}")
+    if not table["default_model"]:
+        fail("default_model is empty")
+    if table["kind"] not in _KINDS:
+        fail(f"kind must be one of {_KINDS}")
+    if table["prompt_use"] not in _PROMPT_USES:
+        fail(f"prompt_use must be one of {_PROMPT_USES}")
+    host = None
+    if table["kind"] == "openai_compat":
+        url = urlsplit(table.get("base_url", ""))
+        host = url.hostname
+        if not host or not (url.scheme == "https"
+                            or url.scheme == "http" and host in _LOCAL_HOSTS):
+            fail("needs a base_url that is https, or http on this machine")
+    if table["prompt_use"] == "local" and host not in _LOCAL_HOSTS:
+        fail("prompt_use is 'local' but its base_url is not on this machine")
+    if table["kind"] == "anthropic" and table["free"]:
+        fail("says it is free, but the Anthropic API is paid")
+    if table["prompt_use"] != "local" and not table.get("env_var"):
+        fail("needs env_var, the name of its API key (only a local provider has none)")
+    for key in ("min_max_tokens", "request_token_budget"):
+        if key in table and table[key] <= 0:
+            fail(f"{key} must be above 0")
+    if budget_env is not None:
+        if type(budget_env) is not str:
+            fail("request_token_budget_env must be str")
+        if limit := _env_tokens(budget_env):
+            table["request_token_budget"] = limit
+    table["no_temperature_models"] = tuple(table.get("no_temperature_models", ()))
+    return ProviderSpec(name=name, **table)
+
+
+def load_providers(path: Path = PROVIDERS_FILE) -> dict[str, ProviderSpec]:
+    with path.open("rb") as fh:
+        return {name: _spec_from(name, table) for name, table in tomllib.load(fh).items()}
+
+
+PROVIDERS: dict[str, ProviderSpec] = load_providers()
+
+# The smallest limit, and so the fallback for a provider nobody has measured.
+GROQ_TPM_LIMIT = PROVIDERS["groq"].request_token_budget
 
 
 # ── Selection ─────────────────────────────────────────────────────────────────
@@ -652,10 +553,18 @@ def check_credentials(provider: str) -> str | None:
     return None
 
 
-def assert_free(provider: str) -> None:
+def assert_free(provider: str, model: str | None = None) -> None:
     """Enforce the free-only rule. Called from runnable entry points only."""
     spec = get_spec(provider)
-    if spec.free or os.environ.get("PLUGINFORGE_ALLOW_PAID") == "1":
+    if os.environ.get("PLUGINFORGE_ALLOW_PAID") == "1":
+        return
+    model = resolve_model(provider, model)
+    if spec.free and not model.endswith(spec.free_model_suffix):
+        raise PaidProviderError(
+            f"{model!r} on {provider} is a paid model and PluginForge is configured "
+            f"free-only. Use one whose name ends in {spec.free_model_suffix!r}, or set "
+            "PLUGINFORGE_ALLOW_PAID=1 to override.")
+    if spec.free:
         return
     free_names = ", ".join(sorted(n for n, s in PROVIDERS.items() if s.free))
     raise PaidProviderError(
@@ -780,11 +689,22 @@ def _make_gemini(spec, model, system_prompt, temperature, max_tokens, budget=Non
         config_kwargs["temperature"] = temperature
 
     def generate(user_message: str) -> str:
-        response = client.models.generate_content(
-            model=model,
-            contents=user_message,
-            config=gai_types.GenerateContentConfig(**config_kwargs),
-        )
+        if budget is not None:
+            # In milliseconds. By default the SDK waits forever, so one stalled call would
+            # outlive the budget. All that is left rather than the per-attempt cap, because
+            # a thinking model can use it. The API refuses a deadline under 10 s.
+            config_kwargs["http_options"] = gai_types.HttpOptions(
+                timeout=int(max(10.0, budget.remaining() + 1.0) * 1000))
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=user_message,
+                config=gai_types.GenerateContentConfig(**config_kwargs),
+            )
+        except Exception as exc:
+            if budget is not None and budget.expired():
+                raise BudgetExhausted(f"{model} did not answer in time") from exc
+            raise
         usage = getattr(response, "usage_metadata", None)
         _record_usage(spec, model,
                       prompt=getattr(usage, "prompt_token_count", None),
@@ -1129,6 +1049,7 @@ def _check_one(provider: str) -> dict:
     report = {
         "provider": provider,
         "free": spec.free,
+        "prompt_use": spec.prompt_use,
         "credentials": check_credentials(provider) or "ok",
         "model": resolve_model(provider),
         "models_found": None,
@@ -1148,7 +1069,7 @@ def _check_one(provider: str) -> dict:
 
 
 def _print_reports(reports: list[dict]) -> None:
-    header = f"{'PROVIDER':<12} {'FREE':<5} {'KEY':<6} {'MODELS':<7} {'MODEL / STATUS'}"
+    header = f"{'PROVIDER':<12} {'FREE':<5} {'KEY':<6} {'PROMPTS':<10} {'MODELS':<7} {'MODEL / STATUS'}"
     print(header)
     print("─" * len(header))
     for r in reports:
@@ -1156,14 +1077,13 @@ def _print_reports(reports: list[dict]) -> None:
         found = str(r["models_found"]) if r["models_found"] is not None else "—"
         detail = r["model"] if r["status"] == "ok" else r["status"]
         print(f"{r['provider']:<12} {'yes' if r['free'] else 'PAID':<5} "
-              f"{key:<6} {found:<7} {detail}")
+              f"{key:<6} {r['prompt_use']:<10} {found:<7} {detail}")
     print()
     print("Set PLUGINFORGE_PROVIDER (and optionally PLUGINFORGE_MODEL) in PluginForge/.env.")
 
 
 def main(argv=None) -> int:
     import argparse
-    from pathlib import Path
     from dotenv import load_dotenv
 
     load_dotenv(Path(__file__).parent.parent / ".env")

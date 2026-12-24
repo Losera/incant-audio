@@ -51,11 +51,11 @@ KeyboardPanel::KeyboardPanel(PluginForgeProcessor& p)
     // ColourIds verified against juce_MidiKeyboardComponent.h:155-164.
     keyboardComponent.setColour(juce::MidiKeyboardComponent::whiteNoteColourId, Theme::textPrimary);
     keyboardComponent.setColour(juce::MidiKeyboardComponent::blackNoteColourId, Theme::surfaceSunken);
-    keyboardComponent.setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, Theme::accent);
+    keyboardComponent.setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, Theme::meter);
     keyboardComponent.setColour(juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId,
-                                Theme::accent.withAlpha(0.35f));
+                                Theme::meter.withAlpha(0.35f));
     keyboardComponent.setColour(juce::MidiKeyboardComponent::textLabelColourId, Theme::textSecondary);
-    keyboardComponent.setColour(juce::MidiKeyboardComponent::keySeparatorLineColourId, Theme::outline);
+    keyboardComponent.setColour(juce::MidiKeyboardComponent::keySeparatorLineColourId, Theme::hairline);
     keyboardComponent.setColour(juce::MidiKeyboardComponent::shadowColourId, Theme::surface);
 
     addAndMakeVisible(keyboardComponent);
