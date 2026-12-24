@@ -1,0 +1,115 @@
+# Every LLM provider PluginForge can use. llm/providers.py loads and checks this file.
+#
+# To add one that speaks the OpenAI chat API, copy a table and change the values. No
+# code is needed. The plugin's own provider menu is still a fixed list in
+# host/Source/PromptPanel.cpp.
+#
+# Required: kind, default_model, free, prompt_use, and base_url for openai_compat.
+#   free = false        refused unless PLUGINFORGE_ALLOW_PAID=1 (ADR-012)
+#   prompt_use          "local"      prompts never leave the machine
+#                       "may_train"  the vendor says it may use prompts
+#                       "unknown"    nobody has checked, so do not assume it is private
+#   request_token_budget  the most tokens (prompt + answer) one request may use. Leave it
+#                       out if unmeasured: groq's limit, the smallest, then applies.
+#   min_max_tokens      floor on the answer budget. Reasoning models spend it on hidden
+#                       thinking first, so a low floor returns half a program.
+#
+# Limits move. Every number here says when and how it was read.
+
+[gemini]
+kind = "gemini"
+# 2.5-* models return 404 for new accounts (2026-07-21). An explicit id is pinned
+# rather than the gemini-flash-latest alias, so benchmarks can be repeated.
+default_model = "gemini-3.6-flash"
+env_var = "GOOGLE_API_KEY"
+signup_url = "https://aistudio.google.com/apikey"
+free = true
+# The free tier's content is used to improve Google's products:
+# https://ai.google.dev/gemini-api/docs/pricing (read 2026-12-23 through a search index).
+prompt_use = "may_train"
+min_max_tokens = 4096
+# The model's metadata reports inputTokenLimit 1048576 (read 2026-08-13); rounded down.
+request_token_budget = 1_000_000
+notes = """
+Free tier, no credit card. Measured 2026-07-21: 5 requests a minute and 20 a day, both
+per model, so changing PLUGINFORGE_MODEL gets a fresh daily quota. Too small for a
+125-prompt study."""
+
+[groq]
+kind = "openai_compat"
+default_model = "openai/gpt-oss-120b"
+env_var = "GROQ_API_KEY"
+base_url = "https://api.groq.com/openai/v1"
+signup_url = "https://console.groq.com"
+free = true
+prompt_use = "unknown"
+min_max_tokens = 4096
+# A per-minute rate limit, not a context window. Measured 2026-07-28 from
+# x-ratelimit-limit-tokens and the 413 body: groq refuses a request outright when
+# prompt_tokens + max_tokens goes over it.
+request_token_budget = 8000
+notes = """
+Free tier, no credit card. Measured 2026-07-28 on openai/gpt-oss-120b: 8,000 tokens a
+minute and 200,000 a day, which is about 57 generations. The daily tokens run out
+first, so this is not the provider for a large study.
+
+Admission above 8,000 is not deterministic: 8,483 and 10,283 were once admitted and
+8,001 refused. Treat 8,000 as the rule.
+
+Other models tried on the L4 anchor prompt, 2026-07-21:
+  gpt-oss-20b               spends its whole budget on reasoning and returns nothing
+                            unless reasoning_effort is "low". Never default to it.
+  llama-3.3-70b-versatile   invents stdlib functions and writes ': * gain'.
+  qwen/qwen3.6-27b          overruns 4,096 tokens without finishing."""
+
+[openrouter]
+kind = "openai_compat"
+default_model = "deepseek/deepseek-chat-v3-0324:free"
+env_var = "OPENROUTER_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
+signup_url = "https://openrouter.ai/keys"
+free = true
+# Each request goes to whichever vendor hosts the model, under that vendor's policy.
+prompt_use = "unknown"
+min_max_tokens = 4096
+# The default model lists a 131K context (openrouter.ai, read 2026-08-13). Lower here,
+# because PLUGINFORGE_MODEL can select a model with a smaller window.
+request_token_budget = 100_000
+notes = """
+Many ':free' models behind one key, but only about 50 free requests a day until the
+account has bought $10 of credit."""
+
+[ollama]
+kind = "openai_compat"
+# The stock qwen2.5-coder:7b has a 4,096-token context and silently truncates. This
+# variant sets num_ctx 16384 in its Modelfile (PF-043, checked 2026-09-13).
+default_model = "qwen2.5-coder:7b-16k"
+base_url = "http://localhost:11434/v1"
+signup_url = "https://ollama.com"
+free = true
+prompt_use = "local"
+min_max_tokens = 4096
+# The model's num_ctx, which this API cannot report. Set the variable when using a
+# different local model: it only tells PluginForge the size, it does not change ollama.
+request_token_budget = 16384
+request_token_budget_env = "PLUGINFORGE_OLLAMA_NUM_CTX"
+notes = """
+Fully local: no key, no quota, works offline. Needs ollama, `ollama pull
+qwen2.5-coder:7b`, and a Modelfile with `FROM qwen2.5-coder:7b` and `PARAMETER num_ctx
+16384` saved as `qwen2.5-coder:7b-16k` (PF-043)."""
+
+[anthropic]
+kind = "anthropic"
+default_model = "claude-opus-4-8"
+env_var = "ANTHROPIC_API_KEY"
+signup_url = "https://console.anthropic.com"
+free = false
+prompt_use = "unknown"
+# Off so the recorded 0.88 baseline stays comparable; it was measured without stripping.
+strip_fences = false
+# These reject a `temperature` parameter with a 400. Matched by prefix.
+no_temperature_models = ["claude-opus-4-7", "claude-opus-4-8"]
+min_max_tokens = 4096
+# A 1M context per platform.claude.com's model overview (read 2026-08-13).
+request_token_budget = 1_000_000
+notes = "Paid. Requires PLUGINFORGE_ALLOW_PAID=1."
