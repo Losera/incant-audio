@@ -38,6 +38,7 @@ call. Done 2026-07-25; see docs/research/ and the git history for this commit.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -1882,6 +1883,317 @@ class TestAssumedCounterHasTeeth:
         assert out.returncode != 0
         assert "FORMAT DRIFT" in out.stdout
         assert "0 claims" not in out.stdout
+
+
+class TestToolchainDocDrift:
+    """CLAUDE.md's toolchain block must be compared to the machine, not trusted.
+
+    That block opens by promising "Every number here is read from the installed
+    tool, not recalled." It has broken that promise three times: four upgrades
+    behind on 2026-07-30, re-read by hand on 2026-09-07, and stale on SIX of
+    eight axes on 2026-11-02 (kernel, nvidia, Faust, LLVM, CMake, Python --
+    only Ninja and libsndfile survived). Rolling-release box, ~6-week rot cycle,
+    and "re-read it by hand" has now failed as a control three times over.
+
+    Report-only by design. A gate would go red on any `pacman -Syu` and would be
+    permanently red in CI's container, which is how a control gets commented out
+    (COLLABORATION.md §9). So what is under test here is that the COMPARISON is
+    correct and that the drift is SAID -- not that the numbers currently agree.
+    """
+
+    @staticmethod
+    def _mod():
+        sys.path.insert(0, str(ROOT / "tools"))
+        import check_toolchain_doc  # noqa: PLC0415
+        return check_toolchain_doc
+
+    @staticmethod
+    def _run(seam: dict | None) -> subprocess.CompletedProcess:
+        env = {**os.environ}
+        if seam is not None:
+            env["PLUGINFORGE_TOOLCHAIN_JSON"] = json.dumps(seam)
+        return subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_toolchain_doc.py")],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, env=env,
+        )
+
+    # ------------------------------------------------------------------ teeth
+
+    def test_a_drifted_axis_is_named(self):
+        mod = self._mod()
+        seam = dict(mod.declared())
+        seam["cmake"] = "0.0.0-not-the-installed-version"
+        out = self._run(seam).stdout
+        assert "drifted" in out and "cmake" in out, out
+        assert "0.0.0-not-the-installed-version" in out, (
+            "The report must name the installed version, not merely say 'drift' -- "
+            "the point is to tell the reader what to write down.\n" + out
+        )
+
+    def test_an_unreadable_tool_is_reported_not_counted_as_agreement(self):
+        """A tool we could not probe is a failure to MEASURE. Reporting it as 'ok'
+        would be the same silence tools/status_digest.sh's header forbids."""
+        mod = self._mod()
+        seam = dict(mod.declared())
+        seam["faust"] = ""
+        rows = {r["axis"]: r["verdict"] for r in mod.compare(mod.declared(), seam)}
+        assert rows["faust"] == "unreadable", rows
+        assert "could not read" in self._run(seam).stdout
+
+    def test_clean_is_silent_under_quiet_when_clean(self):
+        """Quiet when clean, loud when not. An always-on line for a usually-correct
+        block is noise that trains the reader to skip the section."""
+        mod = self._mod()
+        env = {**os.environ,
+               "PLUGINFORGE_TOOLCHAIN_JSON": json.dumps(dict(mod.declared()))}
+        out = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_toolchain_doc.py"),
+             "--quiet-when-clean"],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, env=env,
+        ).stdout
+        assert out.strip() == "", f"expected silence when every axis agrees, got: {out!r}"
+
+    def test_a_correction_parenthetical_is_not_mistaken_for_the_claim(self):
+        """THE parsing regression. The block legitimately carries HISTORICAL numbers
+        inside correction notes -- '*(Kernel and driver corrected 2026-11-02; they
+        read 7.1.8-arch1-3 and 610.57.04.)*'. A looser regex would read the note as
+        the claim and then report everything green forever, which is worse than no
+        check at all."""
+        mod = self._mod()
+        # Every historical number is placed BEFORE its real claim, and each one is
+        # spelled with the tool's own name next to it. Both are deliberate: a regex
+        # that is not anchored on the name, or that merely relies on the claim
+        # happening to come first in the block, must FAIL this fixture. An earlier
+        # version of this test put the claims first and was passing against a
+        # deliberately-loosened regex -- the fixture, not the parser, was the bug.
+        synthetic = (
+            "## The machine this is built on\n"
+            "*(Corrected 2026-11-02 — these previously read Kernel 1.1.1-arch1-1, "
+            "driver 111.11.11, LLVM 1.1.1, CMake 1.1.1, Ninja 1.1.1, Python 1.1.1, "
+            "libsndfile 1.1.1, Faust 1.1.1.)*\n"
+            "- **Arch Linux**. Kernel **9.9.9-arch1-1**. driver **999.88.77**.\n"
+            "- **LLVM 9.9.9** installed.\n"
+            "  CMake **9.9.9**, Ninja 9.9.9, Python **9.9.9**, libsndfile 9.9.9.\n"
+            "- **Faust 9.9.9**, stdlib somewhere.\n"
+            "\n## Next section\n"
+        )
+        got = mod.declared(synthetic)
+        bad = {a: v for a, v in got.items() if not v.startswith("9")}
+        assert not bad, (
+            f"parsed historical numbers instead of the block's actual claims: {bad}. "
+            f"The patterns must anchor on the tool name AND must not depend on the "
+            f"claim happening to appear before its own correction note."
+        )
+
+    def test_a_blockquote_is_not_mistaken_for_the_claim(self):
+        """Blockquotes carry a SIBLING BRANCH's numbers -- on 2026-11-02 the Faust
+        line was corrected on task/sig-check-and-diversity and CLAUDE.md carries a
+        `>` note saying so, with that branch's number in it. The blockquote names
+        the tool and comes first, so only stripping `>` lines gets this right."""
+        mod = self._mod()
+        synthetic = (
+            "## The machine this is built on\n"
+            "> `other-branch` fixes **Faust 1.1.1** → 2.2.2; until it lands, read the tool.\n"
+            "- **Faust 9.9.9**, stdlib somewhere.\n"
+            "\n## Next section\n"
+        )
+        assert mod.declared(synthetic)["faust"] == "9.9.9", (
+            "A blockquote's version was read as the block's claim. Blockquotes "
+            "describe other branches, not this tree."
+        )
+
+    # -------------------------------------------------------------- no overreach
+
+    def test_every_axis_still_parses_out_of_the_real_CLAUDE_md(self):
+        """If someone reformats the block, this fails loudly rather than the checker
+        silently reporting 'undeclared' and passing forever."""
+        mod = self._mod()
+        got = mod.declared()
+        missing = [axis for axis, value in got.items() if not value]
+        assert not missing, (
+            f"no version found in CLAUDE.md for: {missing}. The block was probably "
+            f"reformatted; update AXES[...]['pattern'] in tools/check_toolchain_doc.py."
+        )
+
+    def test_check_exits_nonzero_on_drift_and_zero_on_agreement(self, monkeypatch, capsys):
+        mod = self._mod()
+        good = dict(mod.declared())
+        monkeypatch.setenv(mod.SEAM, json.dumps(good))
+        assert mod.main(["--check"]) == 0
+        monkeypatch.setenv(mod.SEAM, json.dumps({**good, "cmake": "0.0.0"}))
+        assert mod.main(["--check"]) == 1
+
+    def test_a_number_missing_from_the_doc_is_not_agreement(self):
+        mod = self._mod()
+        real = dict(mod.declared())
+        rows = {r["axis"]: r["verdict"] for r in mod.compare({**real, "faust": ""}, real)}
+        assert rows["faust"] == "undeclared", rows
+
+    def test_a_failing_tool_that_prints_a_version_is_not_measured(self):
+        """`faust` failing with "needs libfoo 2.88.0" counted as a 2.88.0 install."""
+        mod = self._mod()
+        say = "import sys; print('needs libfoo 2.88.0'); sys.exit(%d)"
+        assert mod._run(sys.executable, "-c", say % 1) == ""
+        assert "2.88.0" in mod._run(sys.executable, "-c", say % 0)
+
+    def test_the_real_run_never_exits_nonzero_without_check(self):
+        """Report-only. Drift must not fail anyone's build by accident."""
+        assert self._run(None).returncode == 0
+
+
+class TestDigestStalenessIsMeasuredAgainstOriginMain:
+    """The staleness banner must be right, and must never be silent.
+
+    Found 2026-11-02, and it is the reason that day's truth pass was needed.
+    `tools/status_digest.sh` computed staleness with `git log -1` and NO
+    revision -- i.e. against whatever the local checkout happened to be on --
+    and only printed when HEAD was NEWER than the stamp. Two defects:
+
+      1. A staler checkout produced a SMALLER warning. Local `main` was 54
+         commits behind `origin/main`, so the digest announced "18 day(s)" for
+         what was really a 23-day, 59-commit gap. The alarm understated the
+         problem in proportion to how bad the problem was.
+      2. When HEAD was OLDER than the stamp it printed NOTHING -- the case where
+         the digest is MOST misleading, because every "current" claim in
+         STATUS.md was then written against commits the tree does not have.
+
+    Same family as TestDigestReportsCI above: not a control that was wrong, a
+    control that reported to nobody. The invariant is NOT "STATUS.md is fresh" --
+    the digest has no opinion about that. It is that **every reachable state
+    prints a line**, and that the line is measured against the branch the
+    project integrates into.
+
+    NOT COVERED: whether anyone reads the banner. That is a human habit.
+    """
+
+    @staticmethod
+    def _git(repo: Path, *args: str, day: str = "2026-06-01") -> str:
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
+               "GIT_AUTHOR_DATE": f"{day}T00:00:01", "GIT_COMMITTER_DATE": f"{day}T00:00:01"}
+        p = subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True,
+                           text=True, timeout=20)
+        assert p.returncode == 0, p.stderr
+        return p.stdout.strip()
+
+    @pytest.fixture
+    def scratch(self, tmp_path):
+        """A throwaway repo whose HEAD is older than its origin/main.
+
+        HEAD has one commit on 2026-06-01. origin/main adds two on 2026-06-10, both
+        just after midnight, so "the same day" always means "earlier in that day".
+        The real STATUS.md is copied, never edited: a killed run cannot corrupt it.
+        """
+        repo = tmp_path / "repo"
+        (repo / "tools").mkdir(parents=True)
+        for rel in ("tools/status_digest.sh", "tools/check_toolchain_doc.py",
+                    "STATUS.md", "CLAUDE.md"):
+            shutil.copy(ROOT / rel, repo / rel)
+        self._git(repo, "init", "-q", "-b", "work")
+        self._git(repo, "add", ".")
+        self._git(repo, "commit", "-qm", "base")
+        self._git(repo, "checkout", "-q", "--detach")
+        for n in (1, 2):
+            self._git(repo, "commit", "-q", "--allow-empty", "-m", f"landed {n}",
+                      day="2026-06-10")
+        self._git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self._git(repo, "checkout", "-q", "work")
+        return repo
+
+    @staticmethod
+    def _digest_in(repo: Path, stamp: str, **env) -> str:
+        """Stamp the scratch STATUS.md and run the scratch digest."""
+        status = repo / "STATUS.md"
+        swapped, n = re.subn(
+            r"^(#\s*PluginForge\s*—\s*Status\s*\()\d{4}-\d{2}-\d{2}(\))",
+            rf"\g<1>{stamp}\g<2>", status.read_text(), count=1, flags=re.M,
+        )
+        assert n == 1, "STATUS.md has no dated '# PluginForge — Status (…)' title"
+        status.write_text(swapped)
+        return subprocess.run(
+            ["bash", "tools/status_digest.sh"], cwd=repo, capture_output=True, text=True,
+            timeout=120, env={**os.environ, "PLUGINFORGE_CI_RUNS_JSON": "[]", **env},
+        ).stdout
+
+    def _staleness(self, repo: Path, stamp: str) -> str:
+        out = self._digest_in(repo, stamp)
+        m = re.search(r"^### STATUS\.md.*?$(.*?)(?=^###\s|\Z)", out, re.S | re.M)
+        assert m, f"the digest printed no '### STATUS.md' section at all:\n{out}"
+        return m.group(0)
+
+    # ------------------------------------------------------------------ teeth
+
+    def test_the_gap_is_counted_on_origin_main_not_on_the_checkout(self, scratch):
+        """The defect this class is named for. Measured on HEAD this says 1 commit."""
+        section = self._staleness(scratch, "2026-05-01")
+        assert "**3 commit(s) have landed on origin/main" in section, section
+        assert "newest is 2026-06-10" in section, section
+
+    def test_without_origin_main_the_digest_says_it_used_HEAD(self, scratch):
+        self._git(scratch, "update-ref", "-d", "refs/remotes/origin/main")
+        section = self._staleness(scratch, "2026-05-01")
+        assert "1 commit(s) have landed on HEAD (no origin/main found)" in section, section
+
+    def test_a_stamp_AHEAD_of_the_checkout_is_announced_not_silent(self, scratch):
+        """Under the old `if head > stamped` this printed nothing, which reads as
+        'no problem', when every claim below was written against missing commits."""
+        assert "BEHIND THE STATUS FILE" in self._staleness(scratch, "2099-01-01")
+
+    def test_commits_from_the_stamped_day_are_not_called_current(self, scratch):
+        """git reads a bare `--since=DATE` as DATE at the current clock time, so the
+        digest used to say "nothing has landed since" about that morning's commits."""
+        section = self._staleness(scratch, "2026-06-10")
+        assert "**2 commit(s) landed on origin/main on the same day" in section, section
+        assert "nothing has landed since" not in section, section
+
+    def test_no_readable_git_history_is_unknown_not_current(self, scratch):
+        shutil.rmtree(scratch / ".git")
+        assert "STALENESS UNKNOWN" in self._staleness(scratch, "2026-06-10")
+
+    def test_a_failed_count_is_unknown_not_current(self, scratch, tmp_path, monkeypatch):
+        real = shutil.which("git")
+        shim = tmp_path / "bin" / "git"
+        shim.parent.mkdir()
+        shim.write_text(f'#!/bin/sh\n[ "$1" = rev-list ] && exit 1\nexec {real} "$@"\n')
+        shim.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{shim.parent}{os.pathsep}{os.environ['PATH']}")
+        section = self._staleness(scratch, "2026-06-10")
+        assert "STALENESS UNKNOWN" in section and "Current" not in section, section
+
+    def test_a_shallow_clone_says_its_count_is_a_minimum(self, scratch, tmp_path):
+        assert "shallow clone" not in self._staleness(scratch, "2026-05-01")
+        self._git(tmp_path, "clone", "-q", "--depth=1", "-b", "work",
+                  scratch.as_uri(), "shallow")
+        assert "shallow clone" in self._staleness(tmp_path / "shallow", "2026-05-01")
+
+    # The same digest's toolchain section, driven in the same scratch repo.
+
+    @pytest.mark.parametrize("body", [
+        "raise SystemExit(3)", "raise RuntimeError('boom')", "import sys; print('x', file=sys.stderr)",
+    ], ids=["exits-nonzero", "crashes", "complains-on-stderr"])
+    def test_a_broken_toolchain_checker_is_announced(self, scratch, body):
+        (scratch / "tools/check_toolchain_doc.py").write_text(body + "\n")
+        assert "### Toolchain doc — UNKNOWN" in self._digest_in(scratch, "2026-06-10")
+
+    @pytest.mark.parametrize("gone", ["tools/check_toolchain_doc.py", "CLAUDE.md"])
+    def test_a_missing_toolchain_input_is_announced(self, scratch, gone):
+        (scratch / gone).unlink()
+        assert "### Toolchain doc — UNKNOWN" in self._digest_in(scratch, "2026-06-10")
+
+    def test_toolchain_drift_reaches_the_digest(self, scratch):
+        out = self._digest_in(scratch, "2026-06-10",
+                              PLUGINFORGE_TOOLCHAIN_JSON='{"cmake": "0.0.0"}')
+        assert "### Toolchain doc\n" in out and "installed is 0.0.0" in out, out
+
+    # -------------------------------------------------------------- no overreach
+
+    def test_the_real_file_still_produces_a_readable_digest(self):
+        """Whatever STATUS.md currently says, the digest must not crash or lose
+        its other sections to the staleness block."""
+        out = _digest("[]").stdout
+        assert "### STATUS.md" in out
+        assert "DIGEST INCOMPLETE" not in out, out
 
 
 # ---------------------------------------------------------------------------
