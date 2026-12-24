@@ -75,6 +75,7 @@ void CodeEditorPanel::showSource(const juce::String& faustSource)
     // leaving a selection that no longer points at the line it was drawn for.
     lastHighlightedLine = 0;
     failedSource = false;
+    editor.removeColour(juce::CodeEditorComponent::highlightColourId);   // red is for the failing line
     updateHeading();
 
     if (faustSource.isEmpty())

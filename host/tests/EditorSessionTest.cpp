@@ -5055,6 +5055,160 @@ process = _ * g, _ * g;)", 4), "a patch with a control centred on zero");
 
 } // namespace
 
+void scenario67b_marks(const juce::File& tmp)
+{
+    scenario("67b. every mark the look draws", "a review broke eight of these at once and nothing noticed");
+
+    const auto near = [](juce::Colour a, juce::Colour b) {
+        return std::abs(a.getRed() - b.getRed()) + std::abs(a.getGreen() - b.getGreen())
+             + std::abs(a.getBlue() - b.getBlue()) < 24;
+    };
+    const auto count = [&](const juce::Image& image, juce::Colour c, juce::Rectangle<int> where) {
+        int n = 0;
+        for (int y = where.getY(); y < where.getBottom(); ++y)
+            for (int x = where.getX(); x < where.getRight(); ++x) n += near(image.getPixelAt(x, y), c);
+        return n;
+    };
+
+    FakeGenerator::install(FakeGenerator::writeRecommendation(tmp, "plan67.sh"));
+    Session s;
+    check(loadAndSettle(s, R"(import("stdfaust.lib");
+g = hslider("Edge", 0, -20, 80, 1) + hslider("Low", 0, -19, 81, 1) + hslider("Top", 0, -80, 20, 1) + hslider("High", 0, -81, 19, 1) + checkbox("On") + nentry("Wave", 0, 0, 2, 1);
+process = _ * g * 0.001, _ * g * 0.001;)", 6), "a patch with zero near the ends");
+    pump(50);
+    int centred = 0;
+    forEachVisible(s.editor, [&](juce::Component& c) { centred += c.getProperties().contains("bipolarDetent"); });
+    check(centred == 2, "zero at 20% and 80% fills from zero, at 19% and 81% from the end: " + juce::String(centred));
+
+    // A vertical slider, one third of the way up, in the shell's look and in a face's.
+    UiIr::Theme mint;
+    mint.accent = "#8fe3c1"; mint.surface = "#0e0f13";
+    GeneratedFaceLookAndFeel face(mint);
+    auto& shell = s.editor.getLookAndFeel();
+    for (auto* look : { &shell, static_cast<juce::LookAndFeel*>(&face) })
+    {
+        const auto fill = look->findColour(juce::Slider::trackColourId);
+        const auto rail = look->findColour(juce::ComboBox::outlineColourId);
+        juce::Slider slider;
+        slider.setLookAndFeel(look);
+        juce::Image image(juce::Image::RGB, 80, 200, true);
+        {
+            juce::Graphics g(image);
+            look->drawLinearSlider(g, 0, 10, 80, 180, 130.0f, 0, 0, juce::Slider::LinearVertical, slider);
+        }
+        check(count(image, fill, { 0, 145, 80, 55 }) > 100 && count(image, fill, { 0, 0, 80, 115 }) == 0,
+              "a vertical slider fills from the bottom");
+        check(count(image, rail, { 0, 10, 80, 100 }) > 60, "and shows the rest of its track");
+        juce::Image knob(juce::Image::RGB, 80, 80, true);
+        {
+            juce::Graphics g(knob);
+            const auto pi = juce::MathConstants<float>::pi;
+            look->drawRotarySlider(g, 0, 0, 80, 80, 0.1f, pi * 1.2f, pi * 2.8f, slider);
+        }
+        check(count(knob, rail, { 40, 0, 40, 80 }) > 60, "so does a knob");
+        slider.setLookAndFeel(nullptr);
+    }
+
+    check(near(shell.findColour(juce::TextEditor::focusedOutlineColourId), Theme::textPrimary)
+              && near(shell.findColour(juce::ComboBox::focusedOutlineColourId), Theme::textPrimary),
+          "a field with the focus has a brighter edge");
+    // A resolved font carries its typeface, so compare faces, not names.
+    const auto ours = shell.getTypefaceForFont(Theme::Type::body());
+    check(shell.getPopupMenuFont().getTypefacePtr() == ours, "menus use the plugin's font");
+
+    // A tick box and its text are drawn by the look itself.
+    juce::ToggleButton toggle("Bypass");
+    toggle.setSize(120, 24);
+    toggle.setLookAndFeel(&shell);
+    const auto text = [&](bool byTheLook) {
+        juce::Image image(juce::Image::RGB, 120, 24, true);
+        juce::Graphics g(image);
+        if (byTheLook) toggle.paintEntireComponent(g, true);
+        else
+        {
+            g.setColour(Theme::textPrimary);
+            g.setFont(juce::Font(ours).withHeight(15.0f));
+            g.drawFittedText("Bypass", { 26, 0, 92, 24 }, juce::Justification::centredLeft, 10);
+        }
+        juce::String pixels;
+        for (int y = 0; y < 24; ++y) for (int x = 26; x < 120; ++x) pixels << image.getPixelAt(x, y).toString();
+        return pixels;
+    };
+    check(text(true) == text(false), "a tick box's text uses the plugin's font");
+    toggle.setLookAndFeel(nullptr);
+
+    // The keyboard, the meter and the marked line, as the editor shows them.
+    juce::MidiKeyboardComponent* keys = nullptr;
+    std::function<void(juce::Component&)> find = [&](juce::Component& root) {
+        for (auto* child : root.getChildren())
+        {
+            if (auto* k = dynamic_cast<juce::MidiKeyboardComponent*>(child)) keys = k;
+            find(*child);
+        }
+    };
+    find(s.editor);
+    check(keys != nullptr && keys->findColour(juce::MidiKeyboardComponent::keyDownOverlayColourId) == Theme::meter,
+          "a held key has the colour of sound");
+
+    juce::Rectangle<int> meter;
+    for (const auto& [name, r] : s.editor.bandsForTest()) if (name == "meter") meter = r;
+    const auto meterAt = [&](float level) {
+        s.editor.setMeterLevelForTest(level);
+        return s.editor.createComponentSnapshot(meter, true, 1.0f);
+    };
+    const auto whole = meter.withZeroOrigin();
+    const auto loud = meterAt(1.0f), quiet = meterAt(0.45f);   // 0 and -7 dBFS
+    check(count(loud, Theme::progress, whole) > 50 && count(loud, Theme::meter, whole) > 150, "the last 6 dB of the meter are amber");
+    check(count(quiet, Theme::progress, whole) == 0 && count(quiet, Theme::meter, whole) > 150, "and the rest is green");
+
+    s.processor.loadFaustCode("import(\"stdfaust.lib\");\nprocess = this is not faust;", "marks");
+    check(pumpUntil([&] { return s.editor.codeVisibleForTest(); }), "an error");
+    juce::CodeEditorComponent* code = nullptr;
+    forEachVisible(s.editor, [&](juce::Component& c) { if (auto* e = dynamic_cast<juce::CodeEditorComponent*>(&c)) code = e; });
+    const auto selected = [&] { return code->findColour(juce::CodeEditorComponent::highlightColourId); };
+    check(code != nullptr && near(selected().withAlpha(1.0f), Theme::danger), "the failing line is marked red");
+    check(loadAndSettle(s, kFourParamPatch, 4), "a good patch");
+    check(code != nullptr && ! near(selected().withAlpha(1.0f), Theme::danger), "and selected text isn't, afterwards");
+
+    s.editor.requestRecommendationForTest("a warm filter");
+    check(pumpUntil([&] { return s.editor.recommendationModuleCountForTest() > 0; }), "a plan");
+    pump(50);
+    checkVisibleControls(s, "a plan open");
+
+    // A light face: its ink has to land on its own paper.
+    UiIr::Theme paper;
+    paper.surface = "#e9e4d8"; paper.text = "#16130e"; paper.accent = "#a3341c";
+    s.editor.applyGeneratedFace(paper);
+    juce::Component* grid = nullptr;
+    forEachVisible(s.editor, [&](juce::Component& c) { if (dynamic_cast<ParamGridPanel*>(&c) != nullptr) grid = &c; });
+    const auto shot = grid->createComponentSnapshot(grid->getLocalBounds(), true, 1.0f);
+    const auto behind = shot.getPixelAt(shot.getWidth() / 2, shot.getHeight() - 3);
+    check(near(behind, juce::Colour(0xffe9e4d8)), "a light face brings its own background: " + behind.toString());
+    int labels = 0;
+    double worst = 21.0;
+    forEachVisible(*grid, [&](juce::Component& c) {
+        if (auto* l = dynamic_cast<juce::Label*>(&c)) { ++labels; worst = juce::jmin(worst, contrast(l->findColour(juce::Label::textColourId), behind)); }
+        if (dynamic_cast<juce::Slider*>(&c) != nullptr) worst = juce::jmin(worst, 1.5 * contrast(c.findColour(juce::Slider::textBoxOutlineColourId), behind));
+    });
+    check(labels >= 4 && worst >= 4.5, "its labels can be read, and its edges seen: " + juce::String(worst, 2));
+    snapshot(s.editor, "67b_light_face");
+
+    check(loadAndSettle(s, R"(import("stdfaust.lib");
+process = _ * hgroup("All", vgroup("Tone", hslider("Gain", 0.5, 0, 1, 0.01) * hslider("Trim", 0.5, 0, 1, 0.01))
+                    * vgroup("Space", hslider("Size", 0.5, 0, 1, 0.01) * hslider("Mix", 0.5, 0, 1, 0.01))), _;)", 4), "a patch with two named groups");
+    s.editor.applyGeneratedFace(paper);
+    pump(50);
+    // With the controls hidden, only the group's title and its line are left.
+    std::vector<juce::Component*> hidden;
+    forEachVisible(*grid, [&](juce::Component& c) {
+        if (dynamic_cast<juce::Label*>(&c) != nullptr || dynamic_cast<juce::Slider*>(&c) != nullptr) hidden.push_back(&c);
+    });
+    for (auto* c : hidden) c->setVisible(false);
+    const auto title = grid->createComponentSnapshot(grid->getLocalBounds(), true, 4.0f);
+    check(count(title, juce::Colour(0xff16130e), title.getBounds()) > 30, "a group's title has the face's ink: " + juce::String(count(title, juce::Colour(0xff16130e), title.getBounds())));
+    snapshot(s.editor, "67b_titles");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -5141,6 +5295,7 @@ int main()
     scenario64_failuresOpenTheSheet(tmp);
     scenario65_theShellsOwnButtons(tmp);
     scenario67_look(tmp);
+    scenario67b_marks(tmp);
 
     tmp.deleteRecursively();
 

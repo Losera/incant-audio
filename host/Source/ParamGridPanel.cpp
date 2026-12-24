@@ -1193,9 +1193,10 @@ void ParamGridPanel::ContentArea::paint(juce::Graphics& g)
     // has activeTheme in scope; this class does not), not re-derived here --
     // see that member's own header comment.
     g.setFont(sectionTitleFont);
+    const bool face = dynamic_cast<GeneratedFaceLookAndFeel*>(&getLookAndFeel()) != nullptr;
     for (const auto& h : headings)
     {
-        g.setColour(Theme::textSecondary);
+        g.setColour(face ? findColour(juce::Label::textColourId) : Theme::textSecondary);
         g.drawText(h.title.toUpperCase(), h.bounds, juce::Justification::centredLeft);
 
         // A hairline under the title, not a filled card behind every control:
@@ -1205,7 +1206,7 @@ void ParamGridPanel::ContentArea::paint(juce::Graphics& g)
         // visual call COLLABORATION.md §1 reserves for a human looking at a
         // gallery contact sheet, not a default reached for while wiring
         // tooltips. A hairline is additive and reversible either way.
-        g.setColour(Theme::hairline);
+        g.setColour(face ? findColour(juce::ComboBox::outlineColourId) : Theme::hairline);
         g.drawHorizontalLine(h.bounds.getBottom(),
                              static_cast<float>(h.bounds.getX()),
                              static_cast<float>(h.bounds.getRight()));
@@ -1381,6 +1382,17 @@ void ParamGridPanel::setFaceAccent(bool faceActive, juce::Colour faceAccent)
 
     for (auto& c : controls)
         applyPresentation(c);
+    repaint();
+}
+
+void ParamGridPanel::paint(juce::Graphics& g)
+{
+    // A face's colours are checked against its own surface (ThemeValidate.h), so they
+    // have to be drawn on it. A light one was dark text on a black window.
+    if (! faceAccentActive)
+        return;
+    g.setColour(findColour(juce::ResizableWindow::backgroundColourId));
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), Theme::Radius::sm);
 }
 
 const char* ParamGridPanel::widgetKindName(WidgetKind k)

@@ -1651,6 +1651,7 @@ void PromptPanel::pushHistory(const juce::String& prompt)
 void PromptPanel::showHistoryMenu()
 {
     juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());   // a menu is its own window and inherits nothing
 
     if (promptHistory.isEmpty())
     {

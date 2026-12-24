@@ -309,6 +309,20 @@ public:
         }
     }
 
+    // JUCE's own, in this plugin's font (juce_LookAndFeel_V4.cpp:328 asks for the
+    // system's).
+    void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button, bool highlighted, bool down) override
+    {
+        const float size = juce::jmin(15.0f, (float) button.getHeight() * 0.75f), tick = size * 1.1f;
+        drawTickBox(g, button, 4.0f, ((float) button.getHeight() - tick) * 0.5f, tick, tick,
+                    button.getToggleState(), button.isEnabled(), highlighted, down);
+        g.setColour(button.findColour(juce::ToggleButton::textColourId).withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.5f));
+        g.setFont(resolveFont(Theme::Type::body().withHeight(size)));
+        g.drawFittedText(button.getButtonText(),
+                         button.getLocalBounds().withTrimmedLeft(juce::roundToInt(tick) + 10).withTrimmedRight(2),
+                         juce::Justification::centredLeft, 10);
+    }
+
     // The same idea for a straight slider: an outlined groove, and a fill that starts
     // at real zero when the control has one.
     void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
