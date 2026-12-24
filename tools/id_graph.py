@@ -58,11 +58,6 @@ PATH_REF_RE = re.compile(
     r"`((?:docs|tools|llm|bench|host|tests|examples|\.claude)/[A-Za-z0-9_./*{}-]+)`"
 )
 
-# --- definition patterns (what makes an ID VALID) -----------------------------
-
-# A registry-table row in docs/BUGS.md: "| PF-041 | title | ... |"
-_PF_ROW_RE = re.compile(r"^\|\s*PF-(\d{3,})\s*\|", re.M)
-
 # Directories never walked for markdown (build output, sibling worktrees, vcs).
 _SKIP_DIR_PARTS = {"build", "worktrees", ".git", "node_modules", "JUCE"}
 
@@ -149,11 +144,8 @@ def valid_adr_ids() -> set[str]:
 
 
 def valid_pf_ids() -> set[str]:
-    """PF IDs that resolve to a row of docs/BUGS.md's registry table."""
-    bugs = ROOT / "docs" / "BUGS.md"
-    if not bugs.exists():
-        return set()
-    return {f"PF-{n}" for n in _PF_ROW_RE.findall(bugs.read_text())}
+    """PF IDs that have a record in registry/bugs/."""
+    return set(registry.load_bugs(ROOT))
 
 
 def valid_session_ids() -> set[str]:

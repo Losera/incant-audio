@@ -91,12 +91,11 @@ fixed.
 
 **Command:** `tools/check.sh assumed`
 
-**Passes when:** it exits 0 and prints a claim count with no `FORMAT DRIFT DETECTED`
-banner.
+**Passes when:** it exits 0 and prints a claim count with no `UNREADABLE` line.
 
-**A failing answer means:** `STATUS.md` was edited by hand, or `forge render` changed its
-shape. The claims are in `registry/claims/`; `forge check` says which. When the page was
-written by hand, a claim in the wrong shape went uncounted for two days (2026-10-18).
+**A failing answer means:** a record in `registry/` can't be read, so the count may be too
+low. The `UNREADABLE` line names it, and `forge check` says how to fix it. When `STATUS.md`
+was written by hand, a claim in the wrong shape went uncounted for two days (2026-10-18).
 
 ## D1 — What is blocked on a human, and for how long?
 

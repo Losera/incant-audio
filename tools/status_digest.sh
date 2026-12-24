@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 #
-# Print the session-start digest: the actionable half of STATUS.md, plus live
-# repo state, in about a fifth of the tokens of reading the file.
+# Print the session-start digest: what is open according to the records in registry/,
+# plus live repo state.
 #
 # WHY THIS EXISTS
-#   CLAUDE.md told every session to read STATUS.md in full. That file is ~3,400
-#   tokens and 57% of it is the "Works — and how we know" evidence archive, which
-#   answers questions nobody asks at session start. This prints what is open:
-#   Broken, Assumed, Next three, Waiting on you — and computes the rest instead
-#   of recalling it.
+#   What works, and how we know, answers questions nobody asks at session start. This
+#   prints what is open: Broken, Assumed, Next three, Waiting on you — and computes the
+#   rest instead of recalling it. It reads the records, not the STATUS.md made from them.
 #
 #   It replaces `attention-report`, deleted 2026-07-27. That skill read
 #   CLAUDE.md's "Current status" section (deleted 2026-07-25) and
@@ -17,9 +15,8 @@
 #   defect this project keeps rediscovering.
 #
 # SO: THIS SCRIPT FAILS LOUD
-#   Every section it cannot find is reported as a MISSING line and the script
-#   exits 1. A digest that quietly shrinks when STATUS.md is restructured would
-#   be worse than no digest, because a short report reads like good news.
+#   Every record it cannot read is named and the script exits 1. A digest that quietly
+#   shrinks would be worse than no digest, because a short report reads like good news.
 #
 # THE CI SECTION (added 2026-07-28)
 #   Every control in this project watched the code; none watched whether the
@@ -36,7 +33,7 @@
 #   why and what to run by hand.
 #
 # WHAT IT DOES NOT DO
-#   It does not verify a single claim in STATUS.md. Everything under "Broken" and
+#   It does not verify a single claim. Everything under "Broken" and
 #   "Assumed" is what the last writer asserted, not what is true today. The
 #   staleness banner is the only cross-check, and it compares dates, not facts.
 #
@@ -45,7 +42,7 @@
 #   the `commit` line, which says how far behind HEAD the tested commit is.
 #
 #   An unknown CI status does NOT exit non-zero. A non-zero exit here means
-#   "STATUS.md no longer has the shape this script reads, go read it directly",
+#   "a record can't be read, fix it first",
 #   and overloading it with "you aren't logged into gh" would make the real
 #   signal ignorable on any machine without the CLI. Unknown is loud, not fatal.
 #
@@ -76,7 +73,7 @@ echo '```'
 echo
 
 # ------------------------------------------------------------------------- CI
-# Deliberately a separate interpreter from the STATUS.md block below: a failure
+# Deliberately a separate interpreter from the records block below: a failure
 # to reach GitHub must not be able to swallow the sections that come after it,
 # and neither block's exit code should depend on the other's inputs.
 python3 - <<'PY'
@@ -271,7 +268,7 @@ PY
 
 # ------------------------------------------------------------------ INTEGRATION
 # A separate interpreter, same reasoning as the CI block above: a failure here
-# must not be able to swallow the STATUS.md-derived sections that follow.
+# must not be able to swallow the sections that follow.
 #
 # WHY THIS EXISTS (added 2026-10-20, workflow audit)
 #   Nothing used to compute branch/worktree/PR state at all -- STATUS.md's
@@ -350,23 +347,18 @@ except Exception as exc:
 PY
 
 python3 - <<'PY'
-import datetime, pathlib, re, subprocess, sys
+import datetime, pathlib, subprocess, sys
 
-status = pathlib.Path("STATUS.md")
-if not status.exists():
-    print("**MISSING: STATUS.md does not exist.** The digest has no source.")
-    sys.exit(1)
+sys.path.insert(0, "tools")
+import registry  # noqa: E402  (tools/registry.py)
 
-txt = status.read_text()
-missing = []
+root = pathlib.Path(".")
+claims, steps, bugs = registry.load_claims(root), registry.load_next(root), registry.load_bugs(root)
+missing = registry.unreadable(root)
 
-# --- staleness: STATUS.md's own date vs the newest commit it could describe ---
-m = re.search(r"^#\s*PluginForge\s*—\s*Status\s*\((\d{4}-\d{2}-\d{2})\)", txt, re.M)
-if not m:
-    missing.append("the dated `# PluginForge — Status (YYYY-MM-DD)` title")
-else:
-    stamped = datetime.date.fromisoformat(m.group(1))
-
+# --- staleness: the last review vs the newest commit it could describe ---
+stamped = steps.get("reviewed")
+if stamped is not None:   # otherwise `missing` says so
     # MEASURED AGAINST origin/main, NOT local HEAD -- corrected 2026-11-02.
     #
     # This block used to run `git log -1` with no revision, i.e. against whatever
@@ -463,71 +455,51 @@ else:
     print()
 
 
-def section(pattern: str, label: str) -> str | None:
-    """Return the body under the first heading matching `pattern`, or None."""
-    m = re.search(rf"^##+\s*{pattern}.*?$(.*?)(?=^##\s|\Z)", txt, re.S | re.M)
-    if not m:
-        missing.append(label)
-        return None
-    # Trailing `---` belongs to the *next* section's header rule, not this body.
-    return re.sub(r"\n-{3,}\s*$", "", m.group(1).strip()).strip()
+def tags(names: list[str]) -> str:
+    """" *(PF-079, high, open)*", from the bug records."""
+    known = [f"{n}, {bugs[n].get('severity', '?')}, {bugs[n].get('status', 'unreadable')}"
+             for n in names if n in bugs]
+    return f" *({'; '.join(known)})*" if known else ""
 
 
-# --- Broken: the bold headline of each numbered item, not the full prose ---
-broken = section(r"Broken", "the `## Broken` section")
-if broken is not None:
-    items = re.findall(r"^\*\*(\d+\..+?)\*\*\s*(\*\(.+?\)\*)?", broken, re.M | re.S)
-    print(f"### Broken — {len(items)} open")
-    if not items:
-        print("_(section present but no `**N. ...**` items parsed — check STATUS.md's format)_")
-    for head, tag in items:
-        head = " ".join(head.split())
-        tag = " ".join(tag.split()) if tag else ""
-        print(f"- **{head}** {tag}".rstrip())
+def sentence(text: str) -> str:
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+broken = registry.claims_in(claims, "broken")
+assumed = registry.claims_in(claims, "assumed")
+print(f"### Broken — {len(broken)} open")
+for n, (name, c) in enumerate(broken.items(), 1):
+    print(f"- **{n}. {sentence(c['claim'])}**{tags(c.get('bugs', []))} `{name}`")
+named = {bug for c in (broken | assumed).values() for bug in c.get("bugs", [])}
+others = [f"{n} ({b['severity']})" for n, b in bugs.items()
+          if n not in named and b.get("status") in registry.OPEN]
+print(f"- Other open bugs: {', '.join(others) or 'none'}")
+print()
+
+# The one number this project steers by.
+print(f"### Assumed, never checked — {len(assumed)} claims  ← the one number")
+for name, c in assumed.items():
+    print(f"- {sentence(c['claim'])}{tags(c.get('bugs', []))} `{name}`")
+print()
+print("The evidence for each is in `registry/claims/<name>.md`.")
+print()
+
+for key, title in (("next", "Next three things"), ("waiting", "Waiting on you")):
+    print(f"### {title}")
+    for n, step in enumerate(steps.get(key, []), 1):
+        evidence = "*(evidence)* " if step.get("evidence") else ""
+        names = f" *({', '.join(step['bugs'])})*" if step.get("bugs") else ""
+        print(f"{n}. {evidence}**{sentence(step.get('title', '?'))}**{names} {step.get('text', '')}")
     print()
-
-# --- Assumed: titles only. The one number this project steers by. ---
-assumed = section(r"Assumed", "the `## Assumed, never checked` section")
-if assumed is not None:
-    claims = re.findall(r"^\s*[-*]\s+\*\*(.+?)\*\*", assumed, re.M | re.S)
-    print(f"### Assumed, never checked — {len(claims)} claims  ← the one number")
-    if not claims and assumed.strip():
-        print("_(section present but no `- **...**` items parsed — check STATUS.md's "
-              "format, or run `tools/check.sh assumed`)_")
-    else:
-        try:
-            sys.path.insert(0, "tools")
-            import health_report as hr
-            drift = hr._check_assumed_drift()
-            if drift.get("status") == "ran" and drift.get("drifted"):
-                print(f"**⚠ FORMAT DRIFT.** The section also contains "
-                      f"{drift['bold_claims_in_prose']} bolded claim(s) with no "
-                      f"leading `- **` bullet — invisible to the count above. Run "
-                      f"`tools/check.sh assumed` for detail.")
-        except Exception:
-            pass
-    for c in claims:
-        print(f"- {' '.join(c.split())}")
-    print()
-
-# --- Next three + Waiting on you: verbatim. Short, and entirely actionable. ---
-for pat, label in ((r"Next three", "the `## Next three things` section"),
-                   (r"Waiting on you", "the `## Waiting on you` section")):
-    body = section(pat, label)
-    if body is not None:
-        title = re.search(rf"^(##+\s*{pat}.*?)$", txt, re.M).group(1).lstrip("# ").strip()
-        print(f"### {title}")
-        print(body)
-        print()
 
 if missing:
     print("---")
-    print("**DIGEST INCOMPLETE — STATUS.md no longer has the shape this script reads.**")
-    for label in missing:
-        print(f"- MISSING: {label}")
+    print("**DIGEST INCOMPLETE — these records can't be read, so what they say is missing above.**")
+    for what in missing:
+        print(f"- {what}")
     print()
-    print("Read STATUS.md directly this session, then fix `tools/status_digest.sh` or the")
-    print("file's headings. Do not proceed on the assumption that a short digest means")
-    print("little is open.")
+    print("Fix them first (`forge check` says how). Do not proceed on the assumption that a")
+    print("short digest means little is open.")
     sys.exit(1)
 PY

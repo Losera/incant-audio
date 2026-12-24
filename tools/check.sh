@@ -22,7 +22,7 @@
 #   generation and quota are standalone (see each level's own comment for why).
 #
 # THE ONE NUMBER
-#   tools/check.sh assumed   prints the size of STATUS.md's "Assumed, never
+#   tools/check.sh assumed   prints the size of the "Assumed, never
 #   checked" list. Every iteration of work must move at least one claim out of
 #   it. That number cannot be improved by writing documentation, which is the
 #   entire point of using it.
@@ -92,7 +92,7 @@ level_full() {
       python tools/gen_presentation_prompt.py --check
 
   # $0, no faust, no display, no build, no lock -- pure document parsing
-  # (docs/BUGS.md, registry/adr/, STATUS.md). Wired in here, not left as
+  # of registry/. Wired in here, not left as
   # a comment-only mention (see tools/health_report.py's own "LANES AND WHY
   # THEY ARE SEPARATE" docstring) -- it had run exactly once, by hand, before
   # this. See docs/HEALTH_SCHEMA.md for what this lane measures and why.
@@ -509,43 +509,22 @@ level_generation() {
 }
 
 level_assumed() {
-  # The project's tracked metric. Counts bullet items under STATUS.md's
-  # "Assumed, never checked" heading. Cross-checked against
-  # tools/health_report.py's independent bold-span heuristic
-  # (_check_assumed_drift) so a format drift -- a claim written as bare bold
-  # prose with no leading "- **" bullet -- is a loud failure here instead of
-  # a silent 0. That exact drift happened once (2026-10-18 -> found and fixed
-  # 2026-10-20): this count read 0 while PF-079's claim sat in the section as
-  # a bold paragraph. Reusing the one detector, rather than writing a second
-  # regex here, is deliberate -- see tools/gen_stdlib_block.py's
-  # verify_prompt_references for the same "one checker, not two that can
-  # diverge" pattern.
+  # The project's tracked metric: the claims in registry/claims/ whose state is `assumed`.
+  # A record that can't be read fails, because it may be one of them.
   python - <<'PY'
-import re, pathlib, sys
+import pathlib, sys
 sys.path.insert(0, "tools")
-import health_report as hr
+import registry
 
-txt = pathlib.Path("STATUS.md").read_text()
-m = re.search(r"^##+\s*Assumed.*?$(.*?)(?=^##\s|\Z)", txt, re.S | re.M)
-if not m:
-    print("Assumed-claims section not found in STATUS.md")
-    raise SystemExit(1)
-
-body = m.group(1)
-claims = re.findall(r"^\s*[-*]\s+\*\*(.+?)\*\*", body, re.M | re.S)
-drift = hr._check_assumed_drift()
-
-if drift.get("status") == "ran" and drift.get("drifted"):
-    print(f"Assumed, never checked: {len(claims)} claims  -- FORMAT DRIFT DETECTED")
-    print(f"  counter sees {drift['counter_value']}, but the section also contains "
-          f"{drift['bold_claims_in_prose']} bolded claim(s) with no leading '- **' "
-          f"bullet, so they are invisible to this count.")
-    print("  Fix STATUS.md's formatting (bullet every claim); do not silence this check.")
-    raise SystemExit(1)
-
+root = pathlib.Path(".")
+claims = registry.claims_in(registry.load_claims(root), "assumed")
 print(f"Assumed, never checked: {len(claims)} claims")
-for line in claims:
-    print(f"  - {' '.join(line.split())}")
+for c in claims.values():
+    print(f"  - {c['claim']}")
+unreadable = registry.unreadable(root)
+for what in unreadable:
+    print(f"  UNREADABLE  {what}")
+raise SystemExit(1 if unreadable else 0)
 PY
 }
 

@@ -1,6 +1,6 @@
 """A bug's record and its long story must agree on whether it is fixed.
 
-The record is registry/bugs/PF-NNN.toml, shown as a row of the generated docs/BUGS.md.
+The record is registry/bugs/PF-NNN.toml.
 The story is a .md file beside it, whose headings often state a status of their own, such
 as "*(open, found 2026-07-28)*". They have disagreed before: PF-029 and PF-031 were fixed
 while their headings said open.
@@ -10,15 +10,16 @@ than records. A heading that states no status is skipped. `forge check` covers e
 about the records themselves.
 """
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
-BUGS_MD = REPO / "docs" / "BUGS.md"
 STORIES = REPO / "registry" / "bugs"
 
-REGISTRY_STATUSES = {"open", "in-progress", "fixed", "wontfix", "closed"}
+sys.path.insert(0, str(REPO / "tools"))
+import registry as records  # noqa: E402  (tools/registry.py)
 
 RESOLVED = "resolved"
 UNRESOLVED = "unresolved"
@@ -30,11 +31,6 @@ _BUCKET_OF_STATUS = {
     "open": UNRESOLVED,
     "in-progress": UNRESOLVED,
 }
-
-# Registry table rows: "| PF-041 | title text | high | open | S4 Testing | ... |"
-_REGISTRY_ROW_RE = re.compile(
-    r"^\|\s*(PF-\d{3,})\s*\|(?P<rest>.*)\|\s*$"
-)
 
 # Detail-section headers: "### PF-029 -- the local ladder ... *(open, found 2026-07-28)*"
 # May cite more than one ID ("### PF-037 / PF-038 / PF-039 -- ...").
@@ -50,32 +46,6 @@ _TRAILING_PAREN_RE = re.compile(r"\*\(([^()]*)\)\*\s*$")
 _INLINE_STATUS_RE = re.compile(
     r"[—–-]\s*(CLOSED|FIXED|OPEN)\b", re.IGNORECASE
 )
-
-
-def parse_registry(text: str) -> dict[str, str]:
-    """Return {PF-ID: status} for every row of the registry table.
-
-    Tolerant of extra whitespace and markdown emphasis around the status token, but
-    only accepts one of the five documented registry statuses -- a row this loose
-    match cannot classify is skipped rather than guessed at.
-    """
-    statuses: dict[str, str] = {}
-    for line in text.splitlines():
-        m = _REGISTRY_ROW_RE.match(line.strip())
-        if not m:
-            continue
-        pf_id = m.group(1)
-        cols = [c.strip() for c in m.group("rest").split("|")]
-        # cols after split of "rest": [Title, Sev, Status, Lane, File:line,
-        # Discovered, Closed] -- Status is index 2, not 1 (ID's own pipes are
-        # already consumed by the regex, so cols[0] is Title, not ID).
-        if len(cols) < 3:
-            continue
-        status_raw = cols[2].strip().strip("*`").lower()
-        if status_raw not in REGISTRY_STATUSES:
-            continue
-        statuses[pf_id] = status_raw
-    return statuses
 
 
 def classify_detail_status(header_text: str) -> str | None:
@@ -134,22 +104,10 @@ def parse_detail_sections(text: str) -> list[tuple[str, str, str | None]]:
 
 
 @pytest.fixture(scope="module")
-def bugs_text() -> str:
-    assert BUGS_MD.exists(), f"expected {BUGS_MD} to exist"
-    return BUGS_MD.read_text(encoding="utf-8")
-
-
-@pytest.fixture(scope="module")
-def registry(bugs_text: str) -> dict[str, str]:
-    reg = parse_registry(bugs_text)
-    # Sanity: the registry table is the whole point of the file. If parsing finds
-    # implausibly few rows, the regex has drifted from the table's real shape and a
-    # silently-empty registry would make every assertion below vacuously pass.
-    assert len(reg) > 40, (
-        f"only parsed {len(reg)} registry rows -- the table format probably changed; "
-        "re-check _REGISTRY_ROW_RE against docs/BUGS.md's current table"
-    )
-    return reg
+def registry() -> dict[str, str]:
+    found = {pf_id: bug["status"] for pf_id, bug in records.load_bugs(REPO).items()}
+    assert len(found) > 40, "registry/bugs/ lost records, so the checks below compare nothing"
+    return found
 
 
 @pytest.fixture(scope="module")
@@ -161,26 +119,6 @@ def details() -> list[tuple[str, str, str | None]]:
         "no longer matches the '### PF-NNN' headings in registry/bugs/*.md"
     )
     return d
-
-
-class TestRegistryTableIsParseable:
-    def test_known_ids_present(self, registry):
-        for pf_id in ("PF-001", "PF-029", "PF-031", "PF-032", "PF-041"):
-            assert pf_id in registry, f"{pf_id} missing from parsed registry"
-
-    def test_known_statuses(self, registry):
-        assert registry["PF-029"] == "fixed"
-        assert registry["PF-031"] == "fixed"
-        assert registry["PF-032"] == "fixed"
-
-    def test_closed_rows_are_not_silently_dropped(self, registry):
-        """Regression: `closed` was not in REGISTRY_STATUSES until 2026-10-20
-        (workflow audit), so parse_registry() silently skipped PF-011 and
-        PF-076 entirely -- both rows, and both the open-count and
-        tools/health_report.py's bug-bucketing that reuses this parser, were
-        two rows short of docs/BUGS.md's real total with no error raised."""
-        assert registry.get("PF-011") == "closed"
-        assert registry.get("PF-076") == "closed"
 
 
 class TestDetailHeaderClassifier:

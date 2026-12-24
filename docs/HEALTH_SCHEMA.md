@@ -3,7 +3,7 @@
 **What this file is:** the rubric — dimensions, what counts as evidence for each,
 and the GREEN/AMBER/RED rule. It is deliberately the only hand-written document in
 this system. Everything it scores is computed by `tools/health_report.py` from
-existing artifacts (test output, `docs/BUGS.md`, `docs/decisions.md`, STATUS.md) —
+existing artifacts (test output and the records in `registry/`) —
 not retyped here, not re-asserted here. A rubric cannot drift from the state it
 describes; a second scoreboard can, and `docs/BUGS.md`'s old preamble already
 records this project's two worst instances of exactly that drift.
@@ -35,7 +35,7 @@ lanes, separated by cost and contention:
 | `ai` | spends provider quota | the PF-025 lock, `--i-authorize-spend` |
 
 What was missing was the **document layer**: defect burden, planned-but-undecided
-work, and the two recurring drifts this project's own files admit to. That is
+work, and the claims nobody has checked. That is
 `product` — a fourth lane, $0, no network, no display, no build, no lock, so it
 can run inside `level_full` unconditionally. It was wired in because it had run
 exactly **once**, by hand, on 2026-07-30, and `tools/check.sh` carried only a
@@ -51,8 +51,8 @@ it with a human's judgment call re-made every session.
 | Dimension | Derived from | Lane |
 |---|---|---|
 | Generation efficacy | **render-safety**, not compile rate (see below) — `bench/results/efficacy/*.json`, `bench/classify_failures.py`'s 13-class taxonomy, PF-031's noise floor | `ai` |
-| Audible correctness | `bench/render_oracle.py` verdicts over `bench/ladder_corpus.json`; open `critical`/`high` rows tagged audio in `docs/BUGS.md` | `dsp` |
-| Host behaviour | `pluginval`/Carla evidence (from STATUS.md "Works"); count of open rows tagged in-host in `docs/BUGS.md` (PF-072..075 at this writing — the count is read from the registry at report time, not hardcoded, so later in-host findings are picked up automatically) | `product` (counts) + human (the behaviour itself — see "What this cannot score," below) |
+| Audible correctness | `bench/render_oracle.py` verdicts over `bench/ladder_corpus.json`; open `critical`/`high` bugs tagged audio in `registry/bugs/` | `dsp` |
+| Host behaviour | `pluginval`/Carla evidence (from STATUS.md "Works"); count of open bugs tagged in-host in `registry/bugs/` (PF-072..075 at this writing — the count is read from the registry at report time, not hardcoded, so later in-host findings are picked up automatically) | `product` (counts) + human (the behaviour itself — see "What this cannot score," below) |
 | State & session | `StatePersistenceTest` + `EditorSessionTest` check/failure counts | `dsp` / `ui` |
 | Distribution | clean-checkout rehearsal evidence; `docs/distribution.md` | `product` (presence of evidence, not the rehearsal itself) |
 | GUI / face | ADR-038 E/F step completion + ADR-041 ladder position, read from `registry/adr/` | `product` |
@@ -125,54 +125,30 @@ One `planned` view, assembled from the four places plans actually live today, ea
 tagged with its source so a stale entry is attributable to the document that owns
 it rather than to the health tool:
 
-1. **`STATUS.md` "Next three things"** — the live priority. One slot is reserved
-   for an `*(evidence)*`-tagged item (enforced by `tests/test_control_wiring.py`).
+1. **`[[next]]` in `registry/next.toml`** — the live priority. One of the three is
+   reserved for an item with `evidence = true` (enforced by `forge check`).
 2. **Decisions in `registry/adr/` with `status = "proposed"`** — a Proposed ADR *is*
    planned-but-undecided work (COLLABORATION.md §2 trigger 2: the decision needs a
    human). Nothing aggregated these before this schema.
-3. **`docs/BUGS.md` rows with status `open` / `in-progress`** — the durable defect
+3. **Bugs in `registry/bugs/` with status `open` / `in-progress`** — the durable defect
    backlog, ranked by severity.
 4. **`PLUGIN_HEALTH_PLAN.md` unticked boxes** — flagged `stale` in the output,
    since that file disclaims its own freshness ("treat STATUS.md as authoritative
    for current state; the checkboxes below have not all been re-ticked").
 
-## Known drifts this schema surfaces, not fixes
-
-Two drifts are already on record in this project's own files. The health tool
-**reports** them; it must never silently correct the document to make its own
-counter agree, because the drift *is* the finding.
-
-1. **The `assumed` metric undercounts its own section.** `tools/check.sh`'s
-   `level_assumed()` counts `- **bolded**` list bullets under STATUS.md's
-   "Assumed, never checked" heading. That section has at least once been rewritten
-   to lead with a bolded *sentence* in plain prose rather than a bulleted one — the
-   counter read 0 against a section that, read by a human, named a live claim
-   (PF-079's render-safety finding). `lane_product()`'s `_check_assumed_drift()`
-   re-runs the counter's exact regex and separately counts bolded prose in the same
-   section; a mismatch is reported, not patched.
-2. **`docs/BUGS.md` and `STATUS.md` have drifted on a row's status before** (PF-011,
-   resolved 2026-09-24 after 16 days of disagreement). `lane_product()` reports
-   `docs/BUGS.md`, which is generated from `registry/bugs/`, and does not attempt a
-   second cross-file reconciliation pass. `tools/forge` checks the records, and
-   `tests/test_bugs_registry_integrity.py` checks them against the detail files.
-
 ## Reuse, don't reimplement
 
-Every parser in `lane_product()` reuses an existing source of truth rather than
+Every reader in `lane_product()` reuses an existing source of truth rather than
 adding a second implementation of the same rule:
 
-- `tests/test_bugs_registry_integrity.py`'s `parse_registry()` and
-  `_REGISTRY_ROW_RE` — the exact function `test_bugs_registry_integrity.py` already
-  enforces BUGS.md against, imported directly so the two can never disagree about
-  what a row says.
+- `tools/registry.py` — the one Python loader for `registry/`, shared with
+  `tools/status_digest.sh`, `tools/check.sh assumed` and `tools/id_graph.py`. A record
+  it can't read is reported, never left out. `tools/forge` is what validates them.
 - `bench/classify_failures.py`'s `summarise()` — the 13-class failure taxonomy,
   shared with the production retry loop via `llm/error_classes.py`.
 - `tools/health_report.py`'s own `score_runs()` — already emits `noise_floor` and
   `stability`; `stability` is "the number that matters more" (a prompt failing
   *every* run with the *same* class is a defect; anything else is sampling noise).
-- `tools/check.sh`'s `level_assumed()` section-extraction shape (find the `##`
-  heading, stop at the next one) — mirrored, not re-derived, for
-  `_scan_status_next_three()` and `_check_assumed_drift()`.
 
 `tools/kg.py` / `tools/id_graph.py` (ADR-031's ID-resolution graph over
 PF-/ADR-/session references) is the right tool for validating that a reference
