@@ -5102,8 +5102,8 @@ void checkLook(juce::Component& c, const juce::String& name)
         check(false, name + ".png is " + approved.getBounds().toString() + ", the window is " + now.getBounds().toString());
         return;
     }
-    // Averages over small tiles, because another version of FreeType shades the edges of
-    // letters a little differently.
+    // Averages over small tiles, so another compiler's rounding at an edge is no failure.
+    // FreeType 2.13 and 2.15 draw all of them the same.
     constexpr int tile = 6;
     const juce::Image::BitmapData a(approved, juce::Image::BitmapData::readOnly), b(now, juce::Image::BitmapData::readOnly);
     int worst = 0;

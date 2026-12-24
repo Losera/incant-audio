@@ -14,8 +14,10 @@
 // 018 §A1). A UiIr::Theme may be hand-authored, produced by the post-compile
 // `ui_face` LLM call, or restored from a stale cached state blob. Before a
 // LookAndFeel is built from it (Step 3, GeneratedFaceLookAndFeel.h) its colours
-// must be checked for legibility, and any field that fails is replaced with the
-// Ember Console token for THAT ONE FIELD — never the whole Theme.
+// must be checked for legibility, and any field that fails is replaced for THAT ONE
+// FIELD — never the whole Theme. The replacement is the Ember Console token if it can
+// be read on the face's own surface, and a darker one if it can't. A surface that no
+// ink can be read on, or that lets the window show through, is replaced itself.
 //
 // Rejecting the whole face on one bad token is the mistake the GeneratedAccent
 // bone `#f5f0e6` swatch already taught this codebase once (Theme.h's "RESOLVED
@@ -350,7 +352,7 @@ inline Report validate(const UiIr::Theme& in)
     }
 
     // ── on-surface legibility ────────────────────────────────────────────────
-    // The first of `from` that can be read, and that isn't the ink over again.
+    // The first of `from` that can be read here.
     const auto pick = [&](const std::vector<std::string>& from, double minRatio, const std::string& fallback)
     {
         const auto it = std::find_if(from.begin(), from.end(), [&](const std::string& c) { return passes(c, minRatio); });
