@@ -313,6 +313,7 @@ public:
     // Every visible child's bounds, plus the meter's and the title text's.
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> bandsForTest() const;
     void setOptionsOpenForTest(bool on)  { promptPanel.setOptionsOpen(on); }
+    void setMeterLevelForTest(float level) { displayLevel = level; }
     int  gridContentHeightForTest() const { return paramGridPanel.preferredContentHeight(); }
     int  gridColumnsForTest() const      { return paramGridPanel.columnsForTest(); }
     bool samplesVisibleForTest() const   { return sampleBrowserPanel.isVisible(); }

@@ -1,4 +1,5 @@
 #include "SampleBrowserPanel.h"
+#include "ForgeLookAndFeel.h"   // applyThemeFont
 
 SampleBrowserPanel::SampleBrowserPanel(std::function<void(const juce::File&)> callback,
                                        std::function<void(int)> modeCallback)
@@ -17,6 +18,7 @@ SampleBrowserPanel::SampleBrowserPanel(std::function<void(const juce::File&)> ca
     provider.setSelectedId(3);
     query.setTextToShowWhenEmpty("Search free sounds...", Theme::textSecondary);
     query.setReturnKeyStartsNewLine(false);
+    query.setJustification(juce::Justification::centredLeft);
     results.setTextWhenNothingSelected("Search results");
     results.setEnabled(false);
     downloadButton.setEnabled(false);
@@ -44,6 +46,11 @@ SampleBrowserPanel::~SampleBrowserPanel()
     closing.store(true);
     client.cancel();
     if (worker.joinable()) worker.join();
+}
+
+void SampleBrowserPanel::parentHierarchyChanged()
+{
+    applyThemeFont(query, Theme::Type::body());
 }
 
 void SampleBrowserPanel::resized()

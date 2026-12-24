@@ -946,7 +946,7 @@ void PluginForgeEditor::paint(juce::Graphics& g)
     // why a name-based Font never reaches the embedded faces on its own.
     const auto hairline = [&g, w = getWidth()](int y)
     {
-        g.setColour(Theme::outline);
+        g.setColour(Theme::hairline);
         g.fillRect(0, y, w, 1);
     };
     hairline(chrome.titleH - 1);
@@ -962,7 +962,7 @@ void PluginForgeEditor::paint(juce::Graphics& g)
     const bool havePatch = processor.currentSource().isNotEmpty();
     if (havePatch)
     {
-        g.setColour(Theme::outline);
+        g.setColour(Theme::hairline);
         g.fillRect(title.getX(), title.getY() + 4, 1, title.getHeight() - 8);
         title.removeFromLeft(12);
         g.setColour(Theme::textPrimary);
@@ -986,20 +986,24 @@ void PluginForgeEditor::paint(juce::Graphics& g)
     hairline(bar.getY());
 
     // Output level (post-DSP peak). A square-root curve keeps quiet material
-    // visible; anything above 0 dBFS pins the meter.
+    // visible; anything above 0 dBFS pins the meter. The last 6 dB are amber.
     const auto track = meterBounds.toFloat();
     const float corner = track.getHeight() * 0.5f;
-    g.setColour(Theme::outline);
+    g.setColour(Theme::hairline);
     g.fillRoundedRectangle(track, corner);
 
     const auto frac = juce::jlimit(0.0f, 1.0f, std::pow(displayLevel, 0.5f));
     if (frac > 0.001f)
     {
-        g.setGradientFill(juce::ColourGradient(
-            Theme::accent, track.getX(), 0.0f,
-            Theme::meterHot, track.getRight(), 0.0f,
-            false));
-        g.fillRoundedRectangle(track.withWidth(track.getWidth() * frac), corner);
+        const auto filled = track.withWidth(track.getWidth() * frac);
+        g.setColour(Theme::meter);
+        g.fillRoundedRectangle(filled, corner);
+        juce::Graphics::ScopedSaveState clip(g);
+        if (g.reduceClipRegion(track.withTrimmedLeft(track.getWidth() * 0.708f).toNearestInt()))
+        {
+            g.setColour(Theme::progress);
+            g.fillRoundedRectangle(filled, corner);
+        }
     }
 }
 

@@ -5004,7 +5004,579 @@ process = _ * (g + o), _ * (g + o);)", 4), "four controls, two names");
        "Filter Osc", "a control's own group counts, not the title above it");
 }
 
+// 67 — the look: edges you can see, orange only for values and Generate.
+double contrast(juce::Colour a, juce::Colour b)
+{
+    const auto rgb = [](juce::Colour c) {
+        return ThemeValidate::parseColour("#" + c.toDisplayString(false).toStdString());
+    };
+    return ThemeValidate::contrastRatio(rgb(b.overlaidWith(a)), rgb(b));
+}
+
+bool isOrange(juce::Colour c)
+{
+    const float degrees = c.getHue() * 360.0f;
+    return degrees > 5.0f && degrees < 30.0f && c.getSaturation() > 0.6f && c.getBrightness() > 0.4f;
+}
+
+int orangePixels(const juce::Image& image, juce::Rectangle<int> where)
+{
+    int n = 0;
+    where = where.getIntersection(image.getBounds());
+    for (int y = where.getY(); y < where.getBottom(); ++y)
+        for (int x = where.getX(); x < where.getRight(); ++x)
+            n += isOrange(image.getPixelAt(x, y));
+    return n;
+}
+
+template <typename Fn>
+void forEachVisible(juce::Component& c, const Fn& fn)
+{
+    for (auto* child : c.getChildren())
+        if (child->isVisible())
+        {
+            fn(*child);
+            forEachVisible(*child, fn);
+        }
+}
+
+// Every edge, groove and font the visible controls really use.
+void checkVisibleControls(Session& s, const juce::String& when)
+{
+    juce::StringArray faint, wrongFont;
+    int looked = 0;
+    forEachVisible(s.editor, [&](juce::Component& c)
+    {
+        const auto name = juce::String(typeid(c).name()) + " \"" + c.getName() + "\"";
+        const auto edge = [&](int id) {
+            ++looked;
+            const auto ratio = contrast(c.findColour(id), Theme::surface);
+            if (ratio < 3.0) faint.add(name + " " + juce::String(ratio, 2));
+        };
+        const auto font = [&](const juce::Font& f) {
+            if (f.getTypefaceName() == juce::Font::getDefaultSansSerifFontName()) wrongFont.add(name);
+        };
+        if (dynamic_cast<juce::TextButton*>(&c) != nullptr) edge(juce::ComboBox::outlineColourId);   // JUCE draws a button's edge with it
+        if (auto* box = dynamic_cast<juce::ComboBox*>(&c)) { edge(juce::ComboBox::outlineColourId); font(c.getLookAndFeel().getComboBoxFont(*box)); }
+        if (auto* text = dynamic_cast<juce::TextEditor*>(&c)) { edge(juce::TextEditor::outlineColourId); font(text->getFont()); }
+        if (dynamic_cast<juce::Slider*>(&c) != nullptr) edge(juce::Slider::textBoxOutlineColourId);
+        if (auto* label = dynamic_cast<juce::Label*>(&c)) font(c.getLookAndFeel().getLabelFont(*label));
+    });
+    check(looked > 5 && faint.isEmpty(), when + ": every control's edge is at least 3:1 (" + juce::String(looked)
+              + " looked at)" + (faint.isEmpty() ? "" : ", too faint: " + faint.joinIntoString(", ")));
+    check(wrongFont.isEmpty(), when + ": no text falls back to a system font " + wrongFont.joinIntoString(", "));
+}
+
+void scenario67_look(const juce::File& tmp)
+{
+    scenario("67. edges can be seen, and orange means a value",
+             "outlines were 1.7:1 against the window, a knob's track had the panel's own colour, "
+             "and scrollbars, menus and the level meter were as orange as a value");
+
+    for (const auto ground : { Theme::background, Theme::surface, Theme::surfaceRaised })
+    {
+        check(contrast(Theme::outline, ground) >= 3.0, "outlines are at least 3:1: " + juce::String(contrast(Theme::outline, ground), 2));
+        check(contrast(Theme::textSecondary, ground) >= 4.5, "small text is at least 4.5:1: " + juce::String(contrast(Theme::textSecondary, ground), 2));
+    }
+    check(contrast(Theme::meter, Theme::hairline) >= 3.0 && contrast(Theme::progress, Theme::hairline) >= 3.0,
+          "the level can be told from the meter's groove");
+    check(contrast(Theme::background, Theme::accent) >= 4.5, "Generate can be read on orange");
+
+    FakeGenerator::install(FakeGenerator::writeFailure(tmp, "no_face67.sh", "no face", "error"));
+    Session s;
+    s.processor.setUiStyle("rotary");
+    check(loadAndSettle(s, R"(import("stdfaust.lib");
+g = hgroup("Main", hslider("Pan", 0, -1, 1, 0.01) + hslider("Gain", 0.5, 0, 1, 0.01) + hslider("Mix", 0.5, 0, 1, 0.01) + hslider("Level", -6, -60, 6, 0.1));
+process = _ * g, _ * g;)", 4), "a patch with a control centred on zero");
+    pump(50);
+    checkVisibleControls(s, "knobs");
+
+    UiIr::Theme blue;
+    blue.accent = "#4aa8ff";
+    GeneratedFaceLookAndFeel face(blue);
+    for (auto* look : { &s.editor.getLookAndFeel(), static_cast<juce::LookAndFeel*>(&face) })
+        for (const int id : { (int) juce::ScrollBar::thumbColourId, (int) juce::TextEditor::highlightColourId,
+                              (int) juce::CaretComponent::caretColourId })
+        {
+            const auto c = look->findColour(id);
+            check(! isOrange(c) && c.withAlpha(1.0f) != juce::Colour(0xff4aa8ff),
+                  "scrollbar, selected text and caret don't look like a value: " + c.toString());
+        }
+    check(! isOrange(s.editor.getLookAndFeel().findColour(juce::PopupMenu::highlightedBackgroundColourId)),
+          "nor does the menu item under the mouse");
+    check(contrast(face.findColour(juce::Slider::textBoxOutlineColourId), juce::Colour(0xff0c0c0c)) >= 3.0,
+          "a generated face gets edges you can see too");
+
+    // The knob and the slider, drawn by the real look.
+    juce::Slider* pan = nullptr;
+    int centred = 0;
+    forEachVisible(s.editor, [&](juce::Component& c) {
+        if (auto* sl = dynamic_cast<juce::Slider*>(&c))
+            if (sl->getProperties().contains("bipolarDetent")) { pan = sl; ++centred; }
+    });
+    check(centred == 1, "Pan fills from its centre, and a level from -60 to 6 dB does not: " + juce::String(centred));
+    if (pan == nullptr) return;
+    const auto sides = [&](double value, bool rotary)
+    {
+        pan->setValue(value, juce::dontSendNotification);
+        juce::Image image(juce::Image::ARGB, 200, 80, true);
+        juce::Graphics g(image);
+        g.fillAll(Theme::surface);
+        auto& look = pan->getLookAndFeel();
+        const auto pi = juce::MathConstants<float>::pi;
+        if (rotary) look.drawRotarySlider(g, 60, 0, 80, 80, (float) value, pi * 1.2f, pi * 2.8f, *pan);
+        else        look.drawLinearSlider(g, 10, 0, 180, 80, 10.0f + 180.0f * (float) value, 0, 0, juce::Slider::LinearHorizontal, *pan);
+        return std::pair<int, int> { orangePixels(image, { 0, 0, 90, 80 }), orangePixels(image, { 110, 0, 90, 80 }) };
+    };
+    for (const bool rotary : { true, false })
+    {
+        const juce::String what = rotary ? "a knob" : "a slider";
+        const auto [l1, r1] = sides(0.9, rotary);
+        const auto [l2, r2] = sides(0.1, rotary);
+        check(l1 == 0 && r1 > 20, what + " above zero fills to the right only: " + juce::String(l1) + ", " + juce::String(r1));
+        check(r2 == 0 && l2 > 20, what + " below zero fills to the left only: " + juce::String(l2) + ", " + juce::String(r2));
+    }
+
+    // Everything open that can be, sound playing, and an error with its line marked.
+    s.editor.setSize(900, 900);
+    s.editor.setOptionsOpenForTest(true);
+    s.processor.loadFaustCode("import(\"stdfaust.lib\");\nprocess = this is not faust;\n", "look");
+    check(pumpUntil([&] { return s.editor.codeVisibleForTest(); }), "the error sheet is open");
+    pump(200);
+    s.editor.setMeterLevelForTest(0.9f);
+    checkVisibleControls(s, "options and error open");
+    auto shot = s.editor.createComponentSnapshot(s.editor.getLocalBounds(), true, 1.0f);
+    int generate = 0;
+    forEachVisible(s.editor, [&](juce::Component& c) {
+        auto* b = dynamic_cast<juce::TextButton*>(&c);
+        auto* sl = dynamic_cast<juce::Slider*>(&c);
+        if ((b == nullptr || b->getButtonText() != "Generate") && sl == nullptr) return;
+        const auto r = s.editor.getLocalArea(&c, c.getLocalBounds());
+        if (b != nullptr) generate = orangePixels(shot, r);
+        shot.clear(r, juce::Colours::black);
+    });
+    check(generate > 1000, "Generate is orange: " + juce::String(generate));
+    check(orangePixels(shot, shot.getBounds()) == 0,
+          "nothing else is: " + juce::String(orangePixels(shot, shot.getBounds())) + " orange pixels");
+}
+
 } // namespace
+
+constexpr int kLookTolerance = 6;   // of 255
+
+// Compares a picture of `c` with the approved one in tests/look/. The tests around it ask
+// about one mark at a time, and a mark nobody thought of can vanish. This one sees all of
+// them. To approve a new look, run with PLUGINFORGE_UPDATE_LOOK=1 and read the pictures in
+// the diff.
+void checkLook(juce::Component& c, const juce::String& name)
+{
+    const auto now  = c.createComponentSnapshot(c.getLocalBounds(), true, 1.0f).convertedToFormat(juce::Image::RGB);
+    const auto file = juce::File(PF_LOOK_DIR).getChildFile(name + ".png");
+    if (juce::SystemStats::getEnvironmentVariable("PLUGINFORGE_UPDATE_LOOK", {}).isNotEmpty())
+    {
+        file.getParentDirectory().createDirectory();
+        file.deleteFile();
+        juce::FileOutputStream out(file);
+        check(juce::PNGImageFormat().writeImageToStream(now, out), "approved a new picture: " + name);
+        return;
+    }
+    const auto approved = juce::PNGImageFormat::loadFrom(file).convertedToFormat(juce::Image::RGB);
+    if (approved.getBounds() != now.getBounds())
+    {
+        check(false, name + ".png is " + approved.getBounds().toString() + ", the window is " + now.getBounds().toString());
+        return;
+    }
+    // Averages over small tiles, so another compiler's rounding at an edge is no failure.
+    // FreeType 2.13 and 2.15 draw all of them the same.
+    constexpr int tile = 6;
+    const juce::Image::BitmapData a(approved, juce::Image::BitmapData::readOnly), b(now, juce::Image::BitmapData::readOnly);
+    int worst = 0;
+    juce::Point<int> where;
+    juce::Rectangle<int> changed;
+    for (int y = 0; y + tile <= now.getHeight(); y += tile)
+        for (int x = 0; x + tile <= now.getWidth(); x += tile)
+        {
+            int sum[3] = {};
+            for (int dy = 0; dy < tile; ++dy)
+                for (int dx = 0; dx < tile; ++dx)
+                    for (int ch = 0; ch < 3; ++ch)
+                        sum[ch] += a.getPixelPointer(x + dx, y + dy)[ch] - b.getPixelPointer(x + dx, y + dy)[ch];
+            for (const int s : sum)
+            {
+                const int off = std::abs(s) / (tile * tile);
+                if (off > worst) { worst = off; where = { x, y }; }
+                if (off > kLookTolerance) changed = changed.isEmpty() ? juce::Rectangle<int>(x, y, tile, tile)
+                                                                      : changed.getUnion({ x, y, tile, tile });
+            }
+        }
+    snapshot(c, "look_" + name);
+    check(worst <= kLookTolerance, name + " looks like the approved picture (worst tile off by " + juce::String(worst) + " at "
+              + where.toString() + (changed.isEmpty() ? juce::String() : ", changed area " + changed.toString()) + ")");
+}
+
+ParamGridPanel& gridOf(Session& s)
+{
+    for (auto* child : s.editor.getChildren())
+        if (auto* grid = dynamic_cast<ParamGridPanel*>(child)) return *grid;
+    jassertfalse;
+    std::abort();
+}
+
+void scenario67c_approvedPictures(const juce::File& tmp)
+{
+    scenario("67c. the window looks like the approved pictures",
+             "14 wrong drawings at once, from a missing knob pointer to invisible error text, passed every other check");
+
+    // Values off the middle and a zero off the middle, so nothing mirrored looks the same.
+    const char* everything = R"(import("stdfaust.lib");
+tone  = vgroup("Tone",  hslider("Shift", 40, -30, 70, 1) + hslider("Cut", -20, -30, 70, 1) + hslider("Drive", 0.2, 0, 1, 0.01) + nentry("Wave[style:menu{'Sine':0;'Saw':1;'Square':2}]", 1, 0, 2, 1));
+space = vgroup("Space", vslider("Size", 0.7, 0, 1, 0.01) + checkbox("Freeze") + button("Hit") + nentry("Voices", 3, 1, 8, 1));
+process = _ * hgroup("All", tone + space) * 0.001, _ * hgroup("All", tone + space) * 0.001;)";
+
+    FakeGenerator::install(FakeGenerator::writeRecommendation(tmp, "plan67c.sh"));
+    Session s;
+    s.editor.setSize(900, 700);
+    check(loadAndSettle(s, everything, 8), "one of each control");
+    auto& grid = gridOf(s);
+    for (int i = 0; i < s.editor.gridControlCountForTest(); ++i)
+        if (s.editor.gridControlLabelForTest(i) == "Freeze")
+            s.processor.apvts.getParameter(ParamPool::slotId(i))->setValueNotifyingHost(1.0f);
+    pump(50);
+    s.editor.setSize(900, 700);
+    s.editor.setMeterLevelForTest(1.0f);
+    checkLook(s.editor, "auto");
+    for (const int style : { 1, 2 })
+    {
+        s.editor.clickStyleButtonForTest(style);
+        pump(20);
+        checkLook(grid, style == 1 ? "knobs" : "sliders");
+    }
+    s.editor.clickStyleButtonForTest(0);
+
+    UiIr::Theme dark, light;
+    dark.surface  = "#0e0f13"; dark.text  = "#eef2ee"; dark.textDim = "#8fa39a"; dark.accent = "#8fe3c1";
+    light.surface = "#d7d3c9"; light.text = "#1b1a17"; light.textDim = "#55524a"; light.accent = "#b3401f";
+    for (const auto& [name, theme] : { std::pair<const char*, UiIr::Theme> { "face_dark", dark }, { "face_light", light } })
+    {
+        s.editor.applyGeneratedFace(theme);
+        pump(20);
+        checkLook(grid, name);
+    }
+    // A picture is always drawn afresh, so it can't tell whether the window would be.
+    struct Repaints : juce::CachedComponentImage
+    {
+        explicit Repaints(int& n) : count(n) {}
+        void paint(juce::Graphics&) override {}
+        bool invalidateAll() override { ++count; return true; }
+        bool invalidate(const juce::Rectangle<int>&) override { return true; }   // a control in it
+        void releaseResources() override {}
+        int& count;
+    };
+    int repaints = 0;
+    grid.setCachedComponentImage(new Repaints(repaints));
+    repaints = 0;   // installing it repaints once
+    grid.setFaceAccent(true, juce::Colours::blue);
+    check(repaints > 0, "a new face is drawn at once, background and titles too");
+    grid.setCachedComponentImage(nullptr);
+
+    s.editor.applyGeneratedFace({});
+
+    // The Paths window. It used to open outside the plugin, in JUCE's own look.
+    s.editor.setOptionsOpenForTest(true);
+    juce::TextButton* paths = nullptr;
+    forEachVisible(s.editor, [&](juce::Component& c) {
+        if (auto* b = dynamic_cast<juce::TextButton*>(&c); b != nullptr && b->getButtonText().startsWith("Paths")) paths = b;
+    });
+    check(paths != nullptr, "a Paths button");
+    if (paths != nullptr)
+    {
+        paths->onClick();
+        juce::CallOutBox* box = nullptr;
+        for (auto* child : s.editor.getChildren())
+            if (auto* b = dynamic_cast<juce::CallOutBox*>(child)) box = b;
+        check(box != nullptr && s.editor.getLocalBounds().contains(box->getBounds()), "it opens a window inside the plugin's");
+        if (box != nullptr)
+        {
+            int boxes = 0;
+            forEachVisible(*box, [&](juce::Component& c) {
+                auto* e = dynamic_cast<juce::TextEditor*>(&c);
+                if (e == nullptr) return;
+                ++boxes;
+                check(e->getFont().getTypefaceName() == s.editor.promptBoxForTest().getFont().getTypefaceName(), "its text boxes use the plugin's font");
+            });
+            check(boxes == 2 && &box->getLookAndFeel() == &s.editor.promptBoxForTest().getLookAndFeel(), "and the plugin's look");
+            snapshot(s.editor, "67c_paths");
+            forEachVisible(*box, [&](juce::Component& c) {
+                if (auto* l = dynamic_cast<juce::Label*>(&c); l != nullptr && l->getText().contains("interpreter:"))
+                    check(l->getHeight() >= 5.0f * l->getFont().getHeight(), "room for its three lines when two of them wrap");
+            });
+            // What a text box holds when its window goes is what gets saved.
+            struct Opened : juce::ComponentListener
+            {
+                explicit Opened(juce::Component& b) : box(&b)
+                {
+                    forEachVisible(b, [&](juce::Component& c) {
+                        if (auto* e = dynamic_cast<juce::TextEditor*>(&c)) fields.push_back(e);
+                    });
+                    b.addComponentListener(this);
+                }
+                ~Opened() override { if (box != nullptr) box->removeComponentListener(this); }
+                void componentVisibilityChanged(juce::Component&) override
+                {
+                    atClose.clear();
+                    for (auto* e : fields) atClose.add(e->getText());
+                }
+                void type(const juce::String& text) { for (auto* e : fields) e->setText(text); }
+                bool closed() const { return box == nullptr || ! box->isVisible(); }
+
+                juce::Component::SafePointer<juce::Component> box;
+                std::vector<juce::TextEditor*> fields;
+                juce::StringArray atClose;
+            };
+            const auto open = [&]() -> std::unique_ptr<Opened> {
+                pump(250);   // the last one has to be gone
+                paths->onClick();
+                for (auto* child : s.editor.getChildren())
+                    if (auto* b = dynamic_cast<juce::CallOutBox*>(child)) return std::make_unique<Opened>(*b);
+                return nullptr;
+            };
+            box->dismiss();
+
+            // Asked soon each time, because JUCE closes it by itself after 200 ms in a
+            // program without focus.
+            if (auto w = open(); w != nullptr && w->fields.size() == 2)
+            {
+                w->type("/saved");
+                w->fields[0]->onReturnKey();
+                w->type("/half/typ");
+                w->fields[0]->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+                pump(20);
+                check(w->closed(), "Escape in a text box closes the window");
+                check(w->atClose.joinIntoString(" ") == "/saved /saved", "and both go back to what was saved last: " + w->atClose.joinIntoString(" "));
+            }
+            else check(false, "it opens again");
+
+            if (auto w = open(); w != nullptr && w->fields.size() == 2)
+            {
+                w->type("/half/typ");
+                s.editor.resized();   // a finished compile lays the window out again
+                check(! w->closed() && w->fields[0]->getText() == "/half/typ", "laying out at the same size leaves it alone");
+                s.editor.setSize(700, 500);
+                check(w->closed(), "a smaller editor closes it instead of cutting it off");
+                check(w->atClose.joinIntoString(" ") == "/saved /saved", "and drops what was typed: " + w->atClose.joinIntoString(" "));
+                w->fields[0]->onReturnKey = nullptr;
+            }
+            else check(false, "it opens a third time");
+            s.editor.setRuntimePathsForTest("", "");
+        }
+        pump(50);
+        auto closing = std::make_unique<Session>();
+        closing->editor.setOptionsOpenForTest(true);
+        forEachVisible(closing->editor, [&](juce::Component& c) {
+            if (auto* b = dynamic_cast<juce::TextButton*>(&c); b != nullptr && b->getButtonText().startsWith("Paths")) paths = b;
+        });
+        paths->onClick();
+        closing.reset();
+        pump(300);
+        check(true, "closing the plugin with it open is safe");
+    }
+
+    // The prompt with a word selected, the options, a plan, and an error over the knobs.
+    s.editor.setSize(900, 900);
+    s.editor.requestRecommendationForTest("a warm filter");
+    check(pumpUntil([&] { return s.editor.recommendationModuleCountForTest() > 0; }), "a plan");
+    s.processor.loadFaustCode("import(\"stdfaust.lib\");\ngain = 0.5;\nprocess = this is not faust;\n", "look");
+    check(pumpUntil([&] { return s.editor.codeVisibleForTest(); }), "an error");
+    pump(50);
+    s.editor.setSize(900, 900);
+    s.editor.promptBoxForTest().setHighlightedRegion({ 2, 6 });
+    s.editor.setMeterLevelForTest(0.45f);
+    checkLook(s.editor, "error_and_plan");
+}
+
+void scenario67b_marks(const juce::File& tmp)
+{
+    scenario("67b. every mark the look draws", "a review broke eight of these at once and nothing noticed");
+
+    const auto near = [](juce::Colour a, juce::Colour b) {
+        return std::abs(a.getRed() - b.getRed()) + std::abs(a.getGreen() - b.getGreen())
+             + std::abs(a.getBlue() - b.getBlue()) < 24;
+    };
+    const auto count = [&](const juce::Image& image, juce::Colour c, juce::Rectangle<int> where) {
+        int n = 0;
+        for (int y = where.getY(); y < where.getBottom(); ++y)
+            for (int x = where.getX(); x < where.getRight(); ++x) n += near(image.getPixelAt(x, y), c);
+        return n;
+    };
+
+    FakeGenerator::install(FakeGenerator::writeRecommendation(tmp, "plan67.sh"));
+    Session s;
+    check(loadAndSettle(s, R"(import("stdfaust.lib");
+g = hslider("Edge", 0, -20, 80, 1) + hslider("Low", 0, -19, 81, 1) + hslider("Top", 0, -80, 20, 1) + hslider("High", 0, -81, 19, 1) + checkbox("On") + nentry("Wave", 0, 0, 2, 1);
+process = _ * g * 0.001, _ * g * 0.001;)", 6), "a patch with zero near the ends");
+    pump(50);
+    int centred = 0;
+    forEachVisible(s.editor, [&](juce::Component& c) { centred += c.getProperties().contains("bipolarDetent"); });
+    check(centred == 2, "zero at 20% and 80% fills from zero, at 19% and 81% from the end: " + juce::String(centred));
+
+    // A vertical slider, one third of the way up, in the shell's look and in a face's.
+    UiIr::Theme mint;
+    mint.accent = "#8fe3c1"; mint.surface = "#0e0f13";
+    GeneratedFaceLookAndFeel face(mint);
+    // Inks that are hard to read where a face puts them: all of them, on one it can choose.
+    for (const auto& [name, bad] : std::map<juce::String, UiIr::Theme> {
+             { "mid accent",      [] { UiIr::Theme t; t.surface = "#0c0c0c"; t.text = "#c8c8c8"; t.accent = "#b06a9c"; return t; }() },
+             { "both ends light", [] { UiIr::Theme t; t.surface = "#3a3a3a"; t.text = "#ffffff"; t.accent = "#b0b0b0"; return t; }() },
+             { "light face",      [] { UiIr::Theme t; t.surface = "#d7d3c9"; t.text = "#1b1a17"; t.accent = "#b3401f"; return t; }() },
+             { "glassy ink",      [] { UiIr::Theme t; t.surface = "#0c0c0c"; t.text = "rgba(255,255,255,0.65)"; t.line = "#111111"; return t; }() } })
+    {
+        GeneratedFaceLookAndFeel f(bad);
+        const auto checked = ThemeValidate::validate(bad).theme;
+        const auto ground = juce::Colour(f.findColour(juce::ResizableWindow::backgroundColourId));
+        const auto accent = GeneratedFaceLookAndFeel::resolvedAccent(bad);
+        const auto onAccent = contrast(f.findColour(juce::TextButton::textColourOnId), accent);
+        const auto edge = contrast(f.findColour(juce::ComboBox::outlineColourId), ground);
+        check(onAccent >= 4.5, name + ", text on the accent colour: " + juce::String(onAccent, 2));
+        check(edge >= 3.0, name + ", outlines: " + juce::String(edge, 2));
+
+        // The words of a choice that is not selected.
+        juce::ToggleButton chip("MMMM");
+        chip.setSize(80, 24);
+        juce::Image image(juce::Image::RGB, 320, 96, true);
+        juce::Graphics g(image);
+        g.fillAll(ground);
+        g.addTransform(juce::AffineTransform::scale(4.0f));   // small letters are all blur
+        f.drawToggleButton(g, chip, false, false);
+        double best = 1.0;
+        for (int y = 24; y < 72; ++y)
+            for (int x = 40; x < 280; ++x) best = juce::jmax(best, contrast(image.getPixelAt(x, y), ground));
+        check(best >= 4.5, name + ", an unselected choice: " + juce::String(best, 2));
+    }
+
+    auto& shell = s.editor.getLookAndFeel();
+    for (auto* look : { &shell, static_cast<juce::LookAndFeel*>(&face) })
+    {
+        const auto fill = look->findColour(juce::Slider::trackColourId);
+        const auto rail = look->findColour(juce::ComboBox::outlineColourId);
+        juce::Slider slider;
+        slider.setLookAndFeel(look);
+        juce::Image image(juce::Image::RGB, 80, 200, true);
+        {
+            juce::Graphics g(image);
+            look->drawLinearSlider(g, 0, 10, 80, 180, 130.0f, 0, 0, juce::Slider::LinearVertical, slider);
+        }
+        check(count(image, fill, { 0, 145, 80, 55 }) > 100 && count(image, fill, { 0, 0, 80, 115 }) == 0,
+              "a vertical slider fills from the bottom");
+        check(count(image, rail, { 0, 10, 80, 100 }) > 60, "and shows the rest of its track");
+        juce::Image knob(juce::Image::RGB, 80, 80, true);
+        {
+            juce::Graphics g(knob);
+            const auto pi = juce::MathConstants<float>::pi;
+            look->drawRotarySlider(g, 0, 0, 80, 80, 0.1f, pi * 1.2f, pi * 2.8f, slider);
+        }
+        check(count(knob, rail, { 40, 0, 40, 80 }) > 60, "so does a knob");
+        slider.setLookAndFeel(nullptr);
+    }
+
+    check(near(shell.findColour(juce::TextEditor::focusedOutlineColourId), Theme::textPrimary)
+              && near(shell.findColour(juce::ComboBox::focusedOutlineColourId), Theme::textPrimary),
+          "a field with the focus has a brighter edge");
+    // A resolved font carries its typeface, so compare faces, not names.
+    const auto ours = shell.getTypefaceForFont(Theme::Type::body());
+    check(shell.getPopupMenuFont().getTypefacePtr() == ours, "menus use the plugin's font");
+
+    // A tick box and its text are drawn by the look itself.
+    juce::ToggleButton toggle("Bypass");
+    toggle.setSize(120, 24);
+    toggle.setLookAndFeel(&shell);
+    const auto text = [&](bool byTheLook) {
+        juce::Image image(juce::Image::RGB, 120, 24, true);
+        juce::Graphics g(image);
+        if (byTheLook) toggle.paintEntireComponent(g, true);
+        else
+        {
+            g.setColour(Theme::textPrimary);
+            g.setFont(juce::Font(ours).withHeight(15.0f));
+            g.drawFittedText("Bypass", { 26, 0, 92, 24 }, juce::Justification::centredLeft, 10);
+        }
+        juce::String pixels;
+        for (int y = 0; y < 24; ++y) for (int x = 26; x < 120; ++x) pixels << image.getPixelAt(x, y).toString();
+        return pixels;
+    };
+    check(text(true) == text(false), "a tick box's text uses the plugin's font");
+    toggle.setLookAndFeel(nullptr);
+
+    // The keyboard, the meter and the marked line, as the editor shows them.
+    juce::MidiKeyboardComponent* keys = nullptr;
+    std::function<void(juce::Component&)> find = [&](juce::Component& root) {
+        for (auto* child : root.getChildren())
+        {
+            if (auto* k = dynamic_cast<juce::MidiKeyboardComponent*>(child)) keys = k;
+            find(*child);
+        }
+    };
+    find(s.editor);
+    check(keys != nullptr && keys->findColour(juce::MidiKeyboardComponent::keyDownOverlayColourId) == Theme::meter,
+          "a held key has the colour of sound");
+
+    juce::Rectangle<int> meter;
+    for (const auto& [name, r] : s.editor.bandsForTest()) if (name == "meter") meter = r;
+    const auto meterAt = [&](float level) {
+        s.editor.setMeterLevelForTest(level);
+        return s.editor.createComponentSnapshot(meter, true, 1.0f);
+    };
+    const auto whole = meter.withZeroOrigin();
+    const auto loud = meterAt(1.0f), quiet = meterAt(0.45f);   // 0 and -7 dBFS
+    check(count(loud, Theme::progress, whole) > 50 && count(loud, Theme::meter, whole) > 150, "the last 6 dB of the meter are amber");
+    check(count(quiet, Theme::progress, whole) == 0 && count(quiet, Theme::meter, whole) > 150, "and the rest is green");
+
+    s.processor.loadFaustCode("import(\"stdfaust.lib\");\nprocess = this is not faust;", "marks");
+    check(pumpUntil([&] { return s.editor.codeVisibleForTest(); }), "an error");
+    juce::CodeEditorComponent* code = nullptr;
+    forEachVisible(s.editor, [&](juce::Component& c) { if (auto* e = dynamic_cast<juce::CodeEditorComponent*>(&c)) code = e; });
+    const auto selected = [&] { return code->findColour(juce::CodeEditorComponent::highlightColourId); };
+    check(code != nullptr && near(selected().withAlpha(1.0f), Theme::danger), "the failing line is marked red");
+    check(loadAndSettle(s, kFourParamPatch, 4), "a good patch");
+    check(code != nullptr && ! near(selected().withAlpha(1.0f), Theme::danger), "and selected text isn't, afterwards");
+
+    s.editor.requestRecommendationForTest("a warm filter");
+    check(pumpUntil([&] { return s.editor.recommendationModuleCountForTest() > 0; }), "a plan");
+    pump(50);
+    checkVisibleControls(s, "a plan open");
+
+    // A light face: its ink has to land on its own paper.
+    UiIr::Theme paper;
+    paper.surface = "#e9e4d8"; paper.text = "#16130e"; paper.textDim = "#5a3d8c"; paper.accent = "#a3341c";
+    s.editor.applyGeneratedFace(paper);
+    juce::Component* grid = nullptr;
+    forEachVisible(s.editor, [&](juce::Component& c) { if (dynamic_cast<ParamGridPanel*>(&c) != nullptr) grid = &c; });
+    const auto shot = grid->createComponentSnapshot(grid->getLocalBounds(), true, 1.0f);
+    const auto behind = shot.getPixelAt(shot.getWidth() / 2, shot.getHeight() - 3);
+    check(near(behind, juce::Colour(0xffe9e4d8)), "a light face brings its own background: " + behind.toString());
+    int labels = 0;
+    double worst = 21.0;
+    forEachVisible(*grid, [&](juce::Component& c) {
+        if (auto* l = dynamic_cast<juce::Label*>(&c)) { ++labels; worst = juce::jmin(worst, contrast(l->findColour(juce::Label::textColourId), behind)); }
+        if (dynamic_cast<juce::Slider*>(&c) != nullptr) worst = juce::jmin(worst, 1.5 * contrast(c.findColour(juce::Slider::textBoxOutlineColourId), behind));
+    });
+    check(labels >= 4 && worst >= 4.5, "its labels can be read, and its edges seen: " + juce::String(worst, 2));
+    snapshot(s.editor, "67b_light_face");
+
+    check(loadAndSettle(s, R"(import("stdfaust.lib");
+process = _ * hgroup("All", vgroup("Tone", hslider("Gain", 0.5, 0, 1, 0.01) * hslider("Trim", 0.5, 0, 1, 0.01))
+                    * vgroup("Space", hslider("Size", 0.5, 0, 1, 0.01) * hslider("Mix", 0.5, 0, 1, 0.01))), _;)", 4), "a patch with two named groups");
+    s.editor.applyGeneratedFace(paper);
+    pump(50);
+    // With the controls hidden, only the group's title and its line are left.
+    std::vector<juce::Component*> hidden;
+    forEachVisible(*grid, [&](juce::Component& c) {
+        if (dynamic_cast<juce::Label*>(&c) != nullptr || dynamic_cast<juce::Slider*>(&c) != nullptr) hidden.push_back(&c);
+    });
+    for (auto* c : hidden) c->setVisible(false);
+    const auto title = grid->createComponentSnapshot(grid->getLocalBounds(), true, 4.0f);
+    check(count(title, juce::Colour(0xff5a3d8c), title.getBounds()) > 30, "a group's title has the face's dim ink: " + juce::String(count(title, juce::Colour(0xff5a3d8c), title.getBounds())));
+    snapshot(s.editor, "67b_titles");
+}
 
 int main()
 {
@@ -5092,6 +5664,9 @@ int main()
     scenario64_failuresOpenTheSheet(tmp);
     scenario65_theShellsOwnButtons(tmp);
     scenario66_sameNameInTwoSections(tmp);
+    scenario67_look(tmp);
+    scenario67b_marks(tmp);
+    scenario67c_approvedPictures(tmp);
 
     tmp.deleteRecursively();
 

@@ -2,6 +2,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Theme.h"
 #include "BinaryData.h"
+#include "GKnobGeometry.h"
+#include <cmath>
 
 // ── ForgeLookAndFeel ─────────────────────────────────────────────────────────
 // LookAndFeel_V4 subclass giving generated plugins a styled, non-default look
@@ -136,25 +138,9 @@ public:
         // variadic pack with only a static_assert on the count
         // (juce_LookAndFeel_V4.h:58-65).
         //
-        // ONE ACCENT. Both fill slots are Theme::accent (the blue), and that
-        // is a design decision rather than an oversight.
-        //
-        // These two slots used to be accent -> meterHot, echoing the level
-        // meter's gradient. Under Catppuccin that read as teal thumb + pink
-        // track and merely looked busy; under Tokyo Night it was actively wrong,
-        // and rendering the palette change is what exposed it. V4 wires
-        // Slider::thumbColourId from defaultFill and BOTH
-        // Slider::trackColourId and Slider::rotarySliderFillColourId from
-        // highlightedFill (juce_LookAndFeel_V4.cpp:1399-1401), so every slider
-        // in the product was drawing its VALUE in the same orange the meter uses
-        // to mean "you are about to clip". A colour that means "hot" everywhere
-        // means nothing anywhere.
-        //
-        // So: the accent marks value and focus, and nothing else. The level
-        // meter keeps its cool->hot gradient because PluginEditor::paint()
-        // draws it from the Theme tokens directly rather than through the
-        // scheme (PluginEditor.cpp:290-295) -- which leaves meterHot's orange
-        // the ONLY orange in the UI, and therefore still a signal.
+        // ORANGE MEANS A VALUE. JUCE also uses the two fill slots for scrollbars,
+        // selected text, the caret and the menu highlight, so those get the text
+        // colours, and the slider colours are set by name below.
         //
         // highlightedText stays Theme::background (dark) wherever text
         // sits on top of highlightedFill (TextButton::textColourOnId, PopupMenu
@@ -166,11 +152,20 @@ public:
             Theme::surface,     // menuBackground
             Theme::outline,     // outline
             Theme::textPrimary, // defaultText
-            Theme::accent,      // defaultFill      -- slider thumb
+            Theme::textSecondary, // defaultFill   -- scrollbar, caret, selected text
             Theme::background,  // highlightedText
-            Theme::accent,      // highlightedFill  -- slider track + rotary fill
+            Theme::textPrimary, // highlightedFill -- the menu item under the mouse
             Theme::textPrimary  // menuText
         });
+
+        setColour (juce::Slider::thumbColourId,            Theme::accent);
+        setColour (juce::Slider::trackColourId,            Theme::accent);
+        setColour (juce::Slider::rotarySliderFillColourId, Theme::accent);
+        // Selected text sits on a see-through grey, not on the menus' solid cream.
+        setColour (juce::TextEditor::highlightedTextColourId, Theme::textPrimary);
+        // JUCE gives a focused field the same outline as any other.
+        setColour (juce::TextEditor::focusedOutlineColourId, Theme::textPrimary);
+        setColour (juce::ComboBox::focusedOutlineColourId,   Theme::textPrimary);
     }
 
     // Routes every TextButton (the shell's own, and the Faust NumEntry
@@ -180,6 +175,18 @@ public:
     juce::Font getTextButtonFont (juce::TextButton&, int) override
     {
         return resolveFont (Theme::Type::label());
+    }
+
+    juce::Font getComboBoxFont (juce::ComboBox&) override  { return resolveFont (Theme::Type::body()); }
+    juce::Font getPopupMenuFont() override                 { return resolveFont (Theme::Type::body()); }
+
+    // A label that never chose a font would draw in whatever sans the system has.
+    // Every other label keeps its own.
+    juce::Font getLabelFont (juce::Label& label) override
+    {
+        const auto f = label.getFont();
+        return f.getTypefaceName() == juce::Font::getDefaultSansSerifFontName()
+             ? resolveFont (Theme::Type::body()) : f;
     }
 
     // Base implementation (LookAndFeel_V2::createSliderTextBox,
@@ -212,6 +219,148 @@ public:
 
         return LookAndFeel_V4::getTypefaceForFont (font);
     }
+
+    // A3d (ADR-035 Step 3 cont'd): the arc-knob GEOMETRY, per
+    // docs/design/incant-ui/GKnob.dc.html.
+    // Ported formula-for-formula from that file's renderVals(): angle 0 is
+    // top-centre, increasing clockwise (GKnob's own
+    // `pt(a,r) = (cx + r*sin(a), cy - r*cos(a))`), which is the SAME
+    // convention juce::Path::addCentredArc documents (JUCE 7.0.9,
+    // juce_Path.h:462-464: "0 is the top-centre of the ellipse... clockwise"),
+    // so `rotaryStartAngle`/`rotaryEndAngle` need no rotation offset to reuse
+    // directly -- they already arrive in this convention from
+    // ParamGridPanel.cpp's `setRotaryParameters(pi*1.2f, pi*2.8f)` call,
+    // confirmed by reading that call site rather than assumed.
+    //
+    // It lived in GeneratedFaceLookAndFeel until 2026-12-24, so a patch without a
+    // generated face got JUCE's knob: no centre fill, and a track painted in the
+    // panel's own colour (juce_LookAndFeel_V4.cpp:1402), which is invisible.
+    //
+    // The default implementation also draws the thumb as a filled ELLIPSE at
+    // the value angle (`g.fillEllipse`, juce_LookAndFeel_V4.cpp:1110-1111);
+    // GKnob draws a 2px LINE from 34% radius to just inside the arc instead.
+    // That geometry difference, not only the missing track colour, is why
+    // this overrides the whole method rather than layering a recolour on top
+    // of the inherited one.
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
+                          juce::Slider& slider) override
+    {
+        // Same 10px inset the default implementation uses
+        // (juce_LookAndFeel_V4.cpp:1070) -- kept so a face knob occupies the
+        // same footprint inside its cell as an un-faced one did.
+        const auto bounds = juce::Rectangle<int>(x, y, width, height).toFloat().reduced(10.0f);
+        const float diameter = juce::jmin(bounds.getWidth(), bounds.getHeight());
+        const float cx = bounds.getCentreX();
+        const float cy = bounds.getCentreY();
+
+        // GKnob.dc.html's own words: "stroke 4px at 52px diameter, scale with
+        // size" -- thickness is a proportion of diameter (4/52), not a fixed
+        // 4px regardless of the control's own sm/md/lg size, clamped to a
+        // sane range so a very small or very large knob never gets a
+        // hairline-thin or track-swallowing stroke.
+        const float strokeW = juce::jlimit(2.0f, 6.0f, diameter * (4.0f / 52.0f));
+        const float r = diameter / 2.0f - strokeW / 2.0f - 1.0f;
+
+        const float toAngle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
+
+        juce::Path track;
+        track.addCentredArc(cx, cy, r, r, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
+        g.setColour(trackColour);
+        g.strokePath(track, juce::PathStrokeType(strokeW, juce::PathStrokeType::curved,
+                                                  juce::PathStrokeType::rounded));
+
+        if (slider.isEnabled())
+        {
+            const auto fill = slider.findColour(juce::Slider::rotarySliderFillColourId);
+
+            // ADR-038 F1: ParamGridPanel::applyPresentation() tags a bipolar
+            // control (its REAL Faust range straddles zero -- Detune, Pan)
+            // with a "bipolarDetent" Component property: the NORMALISED
+            // position of real zero on that control's own range
+            // (-min/(max-min) -- never assumed to be 0.5, a symmetric range
+            // is not guaranteed). See that call site's own comment for why
+            // the tag exists at all rather than reading
+            // slider.getMinimum()/getMaximum() here directly. Absent for a
+            // unipolar control (NamedValueSet::operator[] on a missing key
+            // returns a void var). The angle arithmetic itself lives in
+            // GKnobGeometry.h, tested there without a JUCE dependency.
+            const bool  hasDetent = slider.getProperties().contains("bipolarDetent");
+            const float detent    = hasDetent ? (float) slider.getProperties()["bipolarDetent"] : 0.0f;
+            const float arcStart =
+                GKnobGeometry::arcStartAngle(hasDetent, detent, rotaryStartAngle, rotaryEndAngle);
+
+            if (GKnobGeometry::arcHasFill(hasDetent, detent, sliderPos))
+            {
+                juce::Path value;
+                value.addCentredArc(cx, cy, r, r, 0.0f, arcStart, toAngle, true);
+                g.setColour(fill);
+                g.strokePath(value, juce::PathStrokeType(strokeW, juce::PathStrokeType::curved,
+                                                          juce::PathStrokeType::rounded));
+            }
+
+            // Pointer: a 2px line from 34% radius to just inside the arc
+            // (GKnob.dc.html: `pt(a, r*0.34)` to `pt(a, r - w - 1)`).
+            const auto atRadius = [&](float radius)
+            {
+                return juce::Point<float>(cx + radius * std::sin(toAngle),
+                                          cy - radius * std::cos(toAngle));
+            };
+            g.setColour(fill);
+            g.drawLine(juce::Line<float>(atRadius(r * 0.34f), atRadius(r - strokeW - 1.0f)), 2.0f);
+        }
+    }
+
+    // JUCE's own, in this plugin's font (juce_LookAndFeel_V4.cpp:328 asks for the
+    // system's).
+    void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button, bool highlighted, bool down) override
+    {
+        const float size = juce::jmin(15.0f, (float) button.getHeight() * 0.75f), tick = size * 1.1f;
+        drawTickBox(g, button, 4.0f, ((float) button.getHeight() - tick) * 0.5f, tick, tick,
+                    button.getToggleState(), button.isEnabled(), highlighted, down);
+        g.setColour(button.findColour(juce::ToggleButton::textColourId).withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.5f));
+        g.setFont(resolveFont(Theme::Type::body().withHeight(size)));
+        g.drawFittedText(button.getButtonText(),
+                         button.getLocalBounds().withTrimmedLeft(juce::roundToInt(tick) + 10).withTrimmedRight(2),
+                         juce::Justification::centredLeft, 10);
+    }
+
+    // The same idea for a straight slider: an outlined groove, and a fill that starts
+    // at real zero when the control has one.
+    void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
+                           float sliderPos, float minSliderPos, float maxSliderPos,
+                           const juce::Slider::SliderStyle style, juce::Slider& slider) override
+    {
+        if (style != juce::Slider::LinearHorizontal && style != juce::Slider::LinearVertical)
+            return LookAndFeel_V4::drawLinearSlider (g, x, y, width, height, sliderPos,
+                                                     minSliderPos, maxSliderPos, style, slider);
+
+        const auto  area  = juce::Rectangle<int> (x, y, width, height).toFloat();
+        const bool  flat  = style == juce::Slider::LinearHorizontal;
+        const float zero  = slider.getProperties()["bipolarDetent"];   // 0 when absent
+        const auto  point = [&] (float along) {
+            return flat ? juce::Point<float> (along, area.getCentreY()) : juce::Point<float> (area.getCentreX(), along);
+        };
+        const auto line = [&] (float from, float to, juce::Colour colour, float thickness) {
+            juce::Path p;
+            p.startNewSubPath (point (from));
+            p.lineTo (point (to));
+            g.setColour (colour);
+            g.strokePath (p, { thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
+        };
+
+        const float start = flat ? area.getX() : area.getBottom();
+        const float end   = flat ? area.getRight() : area.getY();
+        line (start, end, trackColour, 2.0f);
+        line (start + zero * (end - start), sliderPos, slider.findColour (juce::Slider::trackColourId), 5.0f);
+
+        const float thumb = (float) getSliderThumbRadius (slider);
+        g.setColour (slider.findColour (juce::Slider::thumbColourId));
+        g.fillEllipse (juce::Rectangle<float> (thumb, thumb).withCentre (point (sliderPos)));
+    }
+
+protected:
+    juce::Colour trackColour = Theme::outline;   // the part of a range the value hasn't reached
 
 private:
     juce::Typeface::Ptr pirataOne, bigShouldersSemi, workSans, workSansSemi, jetBrainsMono;
@@ -270,4 +419,10 @@ private:
 inline juce::Font resolveThemeFont (const juce::Component& c, const juce::Font& f)
 {
     return juce::Font (c.getLookAndFeel().getTypefaceForFont (f)).withHeight (f.getHeight());
+}
+
+// The same, for a text box. It covers the hint shown while the box is empty too.
+inline void applyThemeFont (juce::TextEditor& e, const juce::Font& f)
+{
+    e.applyFontToAllText (resolveThemeFont (e, f));
 }

@@ -2328,10 +2328,16 @@ The user confirmed 2a. What the build settled:
   scrolls. The sheet takes at most three quarters of its space, or 180px if that is more. It does
   not slide.
 
-**§3 ("Ember tokens are unchanged") is replaced.** These changes are allowed, in their own pull
-request: outlines at 3:1 contrast or better, a green level meter, orange only for values and
-Generate, knobs with a centre value filling from the centre, and one font family in menus and
-text boxes.
+**§3 ("Ember tokens are unchanged") is replaced.** What changed:
+
+- **Outlines** are at least 3:1 against every background. Generated faces get the same floor.
+  Dividers keep the old faint grey, because they carry no information.
+- **Orange** marks a value, and Generate. Scrollbars, menus, selected text and the caret use the
+  text colours. A patch's own accent (amber, rust, coral) still colours its values.
+- **The level meter** is green, and amber for the last 6 dB. A held key is green too.
+- **A control fills from its zero** when zero lies between 20% and 80% of its range, as a knob
+  and as a slider.
+- **Menus, text boxes and labels** use Work Sans. Before, they got whatever the system had.
 
 ---
 

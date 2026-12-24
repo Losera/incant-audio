@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -14,8 +15,10 @@
 // 018 §A1). A UiIr::Theme may be hand-authored, produced by the post-compile
 // `ui_face` LLM call, or restored from a stale cached state blob. Before a
 // LookAndFeel is built from it (Step 3, GeneratedFaceLookAndFeel.h) its colours
-// must be checked for legibility, and any field that fails is replaced with the
-// Ember Console token for THAT ONE FIELD — never the whole Theme.
+// must be checked for legibility, and any field that fails is replaced for THAT ONE
+// FIELD — never the whole Theme. The replacement is the Ember Console token if it can
+// be read on the face's own surface, and a darker one if it can't. A surface that no
+// ink can be read on, or that lets the window show through, is replaced itself.
 //
 // Rejecting the whole face on one bad token is the mistake the GeneratedAccent
 // bone `#f5f0e6` swatch already taught this codebase once (Theme.h's "RESOLVED
@@ -65,13 +68,10 @@
 // spec lists none and a dim second signal is allowed.
 //
 // ── Alpha ───────────────────────────────────────────────────────────────────
-// rgba() colours are measured on their RGB channels; alpha is dropped, not
-// composited over `surface`. LIMITATION, deliberate: compositing would fail
-// Velvet Drift's `rgba(238,242,238,.45)` dim ink (~4.2:1 composited vs ~17:1
-// as authored), and session 018 §A1's "Done when" requires all four bundle
-// faces to pass. A face that sets a low alpha is trusted the way the design
-// deck's own authored values are. A follow-up may revisit this if a producer
-// abuses it (e.g. `text: "rgba(255,255,255,0.05)"` reads as pure white here).
+// Contrast is measured on the colour as drawn: a see-through one is laid over `surface`
+// first. One that is too faint only because it is see-through keeps its hue and is made as
+// solid as it needs to be. Three of the design deck's four faces need that for their dim
+// ink: at most 0.1 more alpha.
 //
 // Header-only, matching Theme.h / ParamGridLayout.h / UiIr.h in this directory.
 // No `juce::Component`, no `juce::Colour` — pure arithmetic on parsed RGB, so
@@ -153,7 +153,7 @@ namespace detail
         {
             std::size_t used = 0;
             out = std::stod(tok, &used);
-            return used == tok.size();
+            return used == tok.size() && std::isfinite(out);   // stod reads "nan" and "inf"
         }
         catch (...) { return false; }
     }
@@ -239,8 +239,23 @@ inline Rgb parseColour(const std::string& raw)
     return out;
 }
 
+// What the eye gets when `c` is drawn on an opaque `under`.
+inline Rgb over(const Rgb& c, const Rgb& under)
+{
+    const auto mix = [&c](double top, double below) { return top * c.a + below * (1.0 - c.a); };
+    return { mix(c.r, under.r), mix(c.g, under.g), mix(c.b, under.b), 1.0, c.valid };
+}
+
+inline std::string toHex(const Rgb& c)
+{
+    const auto byte = [](double v) { return static_cast<unsigned>(std::lround(v * 255.0)); };
+    char out[10];
+    std::snprintf(out, sizeof out, "#%02x%02x%02x%02x", byte(c.r), byte(c.g), byte(c.b), byte(c.a));
+    return out;
+}
+
 // WCAG 2.x relative luminance — https://www.w3.org/TR/WCAG21/#dfn-relative-luminance
-// Alpha is ignored (see the header note); the caller passes an opaque colour.
+// Alpha is ignored; the caller passes an opaque colour, or what over() makes of it.
 inline double relativeLuminance(const Rgb& c)
 {
     const auto lin = [](double v)
@@ -307,10 +322,15 @@ namespace detail
     }
 }
 
+// Replacements, tried in order. The first is the Ember Console default, chosen for a
+// near-black surface. The rest are for the surfaces it can't be read on.
+inline const std::vector<std::string>& inks()    { static const std::vector<std::string> v { "#f5f0e6", "#050505" }; return v; }
+inline const std::vector<std::string>& dimInks() { static const std::vector<std::string> v { "#8a8378", "#45413b" }; return v; }
+inline const std::vector<std::string>& accents() { static const std::vector<std::string> v { "#ff4b1f", "#ff9a75", "#a3341c", "#6b1d0c" }; return v; }
+
 // Validate `in` against the thresholds above. Returns a Report whose `.theme`
 // is safe to build a LookAndFeel from: every failing colour field has been
-// replaced by its Ember Console default (the member initialisers of a
-// default-constructed UiIr::Theme), and `.substituted` names those fields.
+// replaced by the first colour above that passes, and `.substituted` names those fields.
 inline Report validate(const UiIr::Theme& in)
 {
     const UiIr::Theme ember {};   // member initialisers == the Ember Console tokens
@@ -326,21 +346,57 @@ inline Report validate(const UiIr::Theme& in)
         surface = parseColour(ember.surface);
     }
 
-    // ── on-surface legibility ────────────────────────────────────────────────
-    const auto enforceRatio = [&](std::string& field, const std::string& name,
-                                  const std::string& emberValue, double minRatio)
+    const auto drawn = [&surface](const std::string& colour) { return over(parseColour(colour), surface); };
+    const auto passes = [&drawn, &surface](const std::string& colour, double minRatio)
     {
-        const Rgb c = parseColour(field);
-        if (! c.valid || contrastRatio(c, surface) < minRatio)
+        const Rgb c = drawn(colour);
+        return c.valid && contrastRatio(c, surface) >= minRatio;
+    };
+    // `colour` with just enough alpha to be read here, or "" if it can't be even when solid.
+    const auto solidEnough = [&passes](const std::string& colour, double minRatio)
+    {
+        Rgb c = parseColour(colour);
+        for (int a = static_cast<int>(std::lround(c.a * 255.0)); c.valid && a <= 255; ++a)
         {
-            field = emberValue;
-            detail::record(r, name);
+            c.a = a / 255.0;
+            if (passes(toHex(c), minRatio))
+                return toHex(c);
         }
+        return std::string {};
+    };
+    const auto anyPasses = [&passes](const std::vector<std::string>& from, double minRatio)
+    {
+        return std::any_of(from.begin(), from.end(), [&](const std::string& c) { return passes(c, minRatio); });
+    };
+    // The panel is painted with the surface, so one you can see through isn't the colour
+    // it says. And on a mid-grey no ink reaches 7:1, not even black or white.
+    if (surface.a < 1.0 || (solidEnough(r.theme.text, kTextMinRatio).empty() && ! anyPasses(inks(), kTextMinRatio)))
+    {
+        r.theme.surface = ember.surface;
+        detail::record(r, "surface");
+        surface = parseColour(ember.surface);
+    }
+
+    // ── on-surface legibility ────────────────────────────────────────────────
+    // The first of `from` that can be read here.
+    const auto pick = [&](const std::vector<std::string>& from, double minRatio, const std::string& fallback)
+    {
+        const auto it = std::find_if(from.begin(), from.end(), [&](const std::string& c) { return passes(c, minRatio); });
+        return it != from.end() ? *it : fallback;
+    };
+    const auto enforceRatio = [&](std::string& field, const std::string& name,
+                                  const std::vector<std::string>& from, double minRatio)
+    {
+        if (passes(field, minRatio))
+            return;
+        const auto solid = solidEnough(field, minRatio);
+        field = solid.empty() ? pick(from, minRatio, r.theme.text) : solid;
+        detail::record(r, name);
     };
 
-    enforceRatio(r.theme.text,    "text",    ember.text,    kTextMinRatio);
-    enforceRatio(r.theme.textDim, "textDim", ember.textDim, kTextDimMinRatio);
-    enforceRatio(r.theme.accent,  "accent",  ember.accent,  kAccentMinRatio);
+    enforceRatio(r.theme.text,    "text",    inks(),    kTextMinRatio);
+    enforceRatio(r.theme.textDim, "textDim", dimInks(), kTextDimMinRatio);
+    enforceRatio(r.theme.accent,  "accent",  accents(), kAccentMinRatio);
 
     // ── mutual separation ───────────────────────────────────────────────────
     // accent must always be distinct from text (the bone-swatch guard).
@@ -353,18 +409,16 @@ inline Report validate(const UiIr::Theme& in)
     }
     const bool policeAlt = (r.theme.accentAlt != ember.accentAlt);
 
-    // Two one-shot checks, each substituting toward the Ember token. Neither can
-    // reopen the other: the accent guard only ever moves `accent` to
-    // `ember.accent`, and the alt guard reads the post-guard `accent`. Once a
-    // field is at its Ember default the result is accepted as-is — `ember.accent`
-    // vs `ember.accentAlt` is 0.41 apart, and a `text` legible on `surface` is
-    // far from the reddish `ember.accent` in every non-pathological case.
+    // Two one-shot checks. Neither can reopen the other: the accent guard only ever moves
+    // `accent` to one of accents(), and the alt guard reads the post-guard `accent`. One of
+    // those is accepted as-is: it is the red that reads best here, and only on a few garish
+    // surfaces is it still close to `text`.
 
     // 1. accent must be distinct from text — the bone `#f5f0e6` guard.
-    if (r.theme.accent != ember.accent
-        && colourDistance(parseColour(r.theme.accent), parseColour(r.theme.text)) < kMinSeparation)
+    if (std::find(accents().begin(), accents().end(), r.theme.accent) == accents().end()
+        && colourDistance(drawn(r.theme.accent), drawn(r.theme.text)) < kMinSeparation)
     {
-        r.theme.accent = ember.accent;
+        r.theme.accent = pick(accents(), kAccentMinRatio, ember.accent);
         detail::record(r, "accent");
     }
 
@@ -373,9 +427,9 @@ inline Report validate(const UiIr::Theme& in)
     //    sits 0.07 from the default `#ffb03d` and must not be disturbed by it.
     if (policeAlt && r.theme.accentAlt != ember.accentAlt)
     {
-        const Rgb alt = parseColour(r.theme.accentAlt);
-        if (colourDistance(alt, parseColour(r.theme.accent)) < kMinSeparation
-            || colourDistance(alt, parseColour(r.theme.text)) < kMinSeparation)
+        const Rgb alt = drawn(r.theme.accentAlt);
+        if (colourDistance(alt, drawn(r.theme.accent)) < kMinSeparation
+            || colourDistance(alt, drawn(r.theme.text)) < kMinSeparation)
         {
             r.theme.accentAlt = ember.accentAlt;
             detail::record(r, "accentAlt");

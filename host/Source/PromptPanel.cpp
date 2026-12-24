@@ -232,7 +232,12 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     promptInput.setScrollbarsShown(true);
     promptInput.setTextToShowWhenEmpty(
         juce::String(juce::CharPointer_UTF8(
-            "Describe your plugin\xe2\x80\xa6  (\xe2\x8c\x98/Ctrl+Enter to generate)")),
+           #if JUCE_MAC
+            "Describe your plugin\xe2\x80\xa6  (Cmd+Enter to generate)"
+           #else
+            "Describe your plugin\xe2\x80\xa6  (Ctrl+Enter to generate)"
+           #endif
+            )),
         Theme::textSecondary);
     promptInput.onSubmit        = [this] { submitPrompt(); };
     promptInput.onRecallHistory = [this]
@@ -301,6 +306,8 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
 
     addAndMakeVisible(generateButton);
     generateButton.onClick = [this] { submitPrompt(); };
+    generateButton.setColour(juce::TextButton::buttonColourId,  Theme::accent);
+    generateButton.setColour(juce::TextButton::textColourOffId, Theme::background);
 
     addAndMakeVisible(historyButton);
     historyButton.onClick = [this] { showHistoryMenu(); };
@@ -399,6 +406,7 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     addAndMakeVisible(providerSelector);
 
     modelField.setMultiLine(false);
+    modelField.setJustification(juce::Justification::centredLeft);
     modelField.setTextToShowWhenEmpty("model (blank = provider default)", Theme::textSecondary);
     modelField.setText(activeModel, juce::dontSendNotification);
     modelField.setTooltip(
@@ -503,7 +511,7 @@ void PromptPanel::openPathsCallout()
 {
     const PluginConfig cfg = PluginConfig::load();
 
-    struct PathsContent : juce::Component
+    struct PathsContent : juce::Component, juce::ComponentListener
     {
         juce::Label   scriptLabel { {}, "llm/generate.py" };
         juce::TextEditor scriptField;
@@ -511,6 +519,21 @@ void PromptPanel::openPathsCallout()
         juce::TextEditor pyField;
         juce::Label   resolvedLine;
         juce::TextButton saveButton { "Save" };
+        juce::String savedScript, savedPy;
+        juce::Component::SafePointer<juce::Component> editor;
+
+        // Escape: leave without saving what was typed. Leaving a field saves it, so put the
+        // old text back first.
+        void cancel()
+        {
+            scriptField.setText(savedScript, juce::dontSendNotification);
+            pyField.setText(savedPy, juce::dontSendNotification);
+            if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+            {
+                box->setVisible(false);
+                box->dismiss();
+            }
+        }
 
         PathsContent()
         {
@@ -520,6 +543,7 @@ void PromptPanel::openPathsCallout()
             {
                 addAndMakeVisible(e);
                 e->setMultiLine(false);
+                e->onEscapeKey = [this] { cancel(); };
             }
             addAndMakeVisible(saveButton);
             scriptField.setTextToShowWhenEmpty("blank = auto (dev walk / XDG install)",
@@ -528,7 +552,37 @@ void PromptPanel::openPathsCallout()
                                            Theme::textSecondary);
             resolvedLine.setColour(juce::Label::textColourId, Theme::textSecondary);
             resolvedLine.setJustificationType(juce::Justification::topLeft);
-            setSize(460, 176);
+            setSize(460, 226);   // five lines: a long path can take two
+        }
+
+        ~PathsContent() override
+        {
+            if (editor != nullptr)
+                editor->removeComponentListener(this);
+        }
+
+        // This window keeps its place, which a smaller editor would cut off.
+        void componentMovedOrResized(juce::Component&, bool, bool wasResized) override
+        {
+            if (wasResized)
+                cancel();
+        }
+
+        void parentHierarchyChanged() override
+        {
+            auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>();
+            if (e == nullptr)
+                return;   // no look to take them from yet
+            if (editor == nullptr)
+            {
+                editor = e;
+                e->addComponentListener(this);
+            }
+            for (auto* field : { &scriptField, &pyField })
+            {
+                applyThemeFont(*field, Theme::Type::body());
+                field->applyColourToAllText(field->findColour(juce::TextEditor::textColourId));
+            }
         }
 
         void resized() override
@@ -548,6 +602,8 @@ void PromptPanel::openPathsCallout()
     auto content = std::make_unique<PathsContent>();
     content->scriptField.setText(cfg.generateScriptPath, juce::dontSendNotification);
     content->pyField.setText(cfg.pythonPath, juce::dontSendNotification);
+    content->savedScript = cfg.generateScriptPath;
+    content->savedPy     = cfg.pythonPath;
     content->resolvedLine.setText(runtimeTooltip(), juce::dontSendNotification);
 
     auto* raw = content.get();
@@ -556,7 +612,9 @@ void PromptPanel::openPathsCallout()
     {
         if (safeThis != nullptr)
         {
-            safeThis->applyRuntimePaths(raw->scriptField.getText(), raw->pyField.getText());
+            raw->savedScript = raw->scriptField.getText();
+            raw->savedPy     = raw->pyField.getText();
+            safeThis->applyRuntimePaths(raw->savedScript, raw->savedPy);
             raw->resolvedLine.setText(safeThis->runtimeTooltip(), juce::dontSendNotification);
         }
     };
@@ -567,10 +625,13 @@ void PromptPanel::openPathsCallout()
     raw->scriptField.onFocusLost = commit;
     raw->pyField.onFocusLost = commit;
 
+    // Inside the plugin's window, so it has the plugin's look and closes with it.
+    auto* window = findParentComponentOfClass<juce::AudioProcessorEditor>();
     juce::CallOutBox::launchAsynchronously(
         std::move(content),
-        pathsButton.getScreenBounds(),
-        nullptr);
+        window != nullptr ? window->getLocalArea(&pathsButton, pathsButton.getLocalBounds())
+                          : pathsButton.getScreenBounds(),
+        window);
 }
 
 juce::String PromptPanel::runtimeTooltip() const
@@ -1643,6 +1704,7 @@ void PromptPanel::pushHistory(const juce::String& prompt)
 void PromptPanel::showHistoryMenu()
 {
     juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());   // a menu is its own window and inherits nothing
 
     if (promptHistory.isEmpty())
     {
@@ -1712,6 +1774,12 @@ void PromptPanel::OptionsButton::paintButton(juce::Graphics& g, bool highlighted
     p.lineTo(arrow.getCentreX(), up ? arrow.getY() : arrow.getBottom());
     p.lineTo(arrow.getRight(), up ? arrow.getBottom() : arrow.getY());
     g.strokePath(p, juce::PathStrokeType(1.5f));
+}
+
+void PromptPanel::parentHierarchyChanged()
+{
+    applyThemeFont(promptInput, Theme::Type::body().withHeight(14.0f));
+    applyThemeFont(modelField, Theme::Type::body());
 }
 
 int PromptPanel::inputHeight() const

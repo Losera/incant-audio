@@ -34,7 +34,7 @@ CodeEditorPanel::CodeEditorPanel(PluginForgeProcessor& p)
     editor.setColour(juce::CodeEditorComponent::backgroundColourId, Theme::surface);
     editor.setColour(juce::CodeEditorComponent::defaultTextColourId, Theme::textPrimary);
     editor.setColour(juce::CodeEditorComponent::lineNumberBackgroundId, Theme::surfaceSunken);
-    editor.setColour(juce::CodeEditorComponent::lineNumberTextId, Theme::outline);
+    editor.setColour(juce::CodeEditorComponent::lineNumberTextId, Theme::textSecondary);
 
     // No resolveThemeFont() call here -- this panel isn't attached under
     // PluginForgeEditor yet (constructed from its member-initialiser list),
@@ -75,6 +75,7 @@ void CodeEditorPanel::showSource(const juce::String& faustSource)
     // leaving a selection that no longer points at the line it was drawn for.
     lastHighlightedLine = 0;
     failedSource = false;
+    editor.removeColour(juce::CodeEditorComponent::highlightColourId);   // red is for the failing line
     updateHeading();
 
     if (faustSource.isEmpty())
@@ -180,6 +181,7 @@ void CodeEditorPanel::highlightErrorLine(int faustLineNumber)
     const juce::CodeDocument::Position start(document, zeroIndexed, 0);
     const juce::CodeDocument::Position end(document, zeroIndexed,
                                             document.getLine(zeroIndexed).length());
+    editor.setColour(juce::CodeEditorComponent::highlightColourId, Theme::danger.withAlpha(0.4f));
     editor.selectRegion(start, end);
     lastHighlightedLine = faustLineNumber;
     errorLineSeen = false;

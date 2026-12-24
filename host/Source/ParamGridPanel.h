@@ -140,6 +140,7 @@ public:
     // since the ADR-022 heuristic can land on any of four swatches and a
     // detach must restore whichever one this compile actually picked.
     void setFaceAccent(bool faceActive, juce::Colour faceAccent);
+    void paint(juce::Graphics&) override;
 
     // Heuristic IR derivation (ADR-022 Track 1.2): builds a UiIr::Layout purely
     // from Faust group nesting already present in `params` -- no prompt change,
