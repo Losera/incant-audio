@@ -1,0 +1,70 @@
+# What comes next, and what only the owner can do. STATUS.md prints it.
+# Rewrite the items instead of adding to them. Finished ones go; git keeps them.
+
+# The last day someone read every claim and corrected what was wrong.
+reviewed = 2026-11-18
+
+# Exactly three. One must have `evidence = true`: it moves a claim out of "assumed".
+
+[[next]]
+title = "Measure the gap between compiling and rendering safely again, on today's prompt"
+evidence = true
+bugs = ["PF-079"]
+text = "The 11–14pp figure predates two prompt changes. `bench/render_oracle.py` replays a saved archive with no model calls and no quota (method: `docs/records/efficacy-adversarial-review-2026-09-23.md` §B1). Then run `bench/sig_check.py`, which reads the program instead of one render. It is a measurement, not a gate."
+
+[[next]]
+title = "Measure whether showing the failed program rescues more patches"
+bugs = ["PF-081"]
+text = "The fix landed 2026-12-23 (#131); its effect is unmeasured. Compare retries with and without the program on local `ollama`, so no quota is spent, and score on render-safety. This is step 1 of ADR-043."
+
+[[next]]
+title = "Capture repros for the one-knob refine and the NaN patch"
+bugs = ["PF-072", "PF-074"]
+text = "Nobody can act on either without the patch source and the action just before it. `PLUGINFORGE_CAPTURE=1` records both (`bench/capture.py`). What is missing is a person using a DAW, not more code."
+
+# Worth keeping in sight, but not next.
+
+[[later]]
+title = "Prove that an exported plugin makes sound (E3 of ADR-038)"
+bugs = ["PF-053"]
+text = "E1 and E2 landed. `/export` stays closed until this is done. Order and pitfalls: `docs/sessions/020-generated-faces-v2.md`."
+
+[[later]]
+title = "Drawing layer for generated faces, step 2 (ADR-041)"
+text = "Step 1 landed in #90. Step 2 is `FaceContext` and `TypefaceRegistry`. Pause it if it crowds out the generation defects."
+
+[[later]]
+title = "Teach the prompt to write makeup gain"
+bugs = ["PF-024"]
+text = "The compressor example stops at the call, and the model then writes `: *makeup`. Showing `: par(i, 2, *(makeup))` needs about 120 characters of prompt headroom."
+
+[[later]]
+title = "Turn the five window-design recommendations from the ADR-044 research into a decision"
+text = "They are in https://claude.ai/code/artifact/b20c80d3-4762-4fb5-b9b0-4ca129f994fa."
+
+[[later]]
+title = "Piano roll"
+text = "Requested, not planned. It needs a note grid and a clock, and the Standalone has no host transport."
+
+# Only what is truly blocked on the owner.
+
+[[waiting]]
+title = "Post the correction on issue #26"
+text = "The reply posted there on 2026-09-08 explains the result with something that is false: neither side of the experiment showed the model its program. Review and post `docs/records/issue26-correction-draft-2026-10-11.md`, which replaces the draft of 2026-09-24. Three smaller issues for the Faust project are drafted too (#95). Don't move the `issue-26-repro` tag (`f50daa8`)."
+
+[[waiting]]
+title = "Listen to the patches from the REAPER session"
+text = "The render check shows they aren't broken. Only a person can say whether they sound like what was asked for (COLLABORATION.md §1)."
+
+[[waiting]]
+title = "Get a new Freesound API key"
+bugs = ["PF-056"]
+text = "The current one is rejected (HTTP 403). Openverse works without a key."
+
+[[waiting]]
+title = "Decide what to do with `bench/results/.prompt_baseline.json`"
+text = "It still records `0.88` for a prompt file that was deleted. Overwriting it needs your word (COLLABORATION.md §2)."
+
+[[waiting]]
+title = "Restore `llm/` in your own checkout"
+text = "Seen 2026-11-18: its 21 files read as deleted there, with an untracked copy in host/llm/. You said the move was unintentional. The plugin looks for `llm/generate.py` in parent folders, so it could silently run the wrong copy."

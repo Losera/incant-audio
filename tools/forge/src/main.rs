@@ -3,6 +3,7 @@
 
 mod adr;
 mod bugs;
+mod claims;
 mod records;
 
 use clap::{Parser, Subcommand};
@@ -40,7 +41,7 @@ fn main() -> ExitCode {
         eprintln!("forge: no registry/ folder here or in any parent folder");
         return ExitCode::from(2);
     };
-    let ((bugs, adrs), problems) = run(&root, &cli.command);
+    let ((bugs, adrs, claims), problems) = run(&root, &cli.command);
     for problem in &problems {
         eprintln!("{problem}");
     }
@@ -48,13 +49,13 @@ fn main() -> ExitCode {
         eprintln!("forge: {} problem(s)", problems.len());
         return ExitCode::FAILURE;
     }
-    println!("forge: {bugs} bugs and {adrs} decisions, no problems");
+    println!("forge: {bugs} bugs, {adrs} decisions and {claims} claims, no problems");
     ExitCode::SUCCESS
 }
 
-/// How many bugs and decisions there are, and everything wrong with them. Anything wrong
-/// fails the command.
-fn run(root: &Path, command: &Command) -> ((usize, usize), Vec<String>) {
+/// How many bugs, decisions and claims there are, and everything wrong with them. Anything
+/// wrong fails the command.
+fn run(root: &Path, command: &Command) -> ((usize, usize, usize), Vec<String>) {
     let bugs::Loaded { bugs, mut problems } = bugs::load(root);
     problems.extend(bugs::check(root, &bugs));
     let bugs_page = read(root, bugs::PAGE);
@@ -67,9 +68,20 @@ fn run(root: &Path, command: &Command) -> ((usize, usize), Vec<String>) {
     let adr_page = read(root, adr::PAGE);
     problems.extend(adr::check_none_lost(&adr_page, &adrs));
 
+    let status = claims::load(root);
+    problems.extend(status.problems);
+    let (claims, next) = (status.claims, status.next.as_ref());
+    problems.extend(claims::check(&claims, next, &bugs));
+
     let pages = [
         (bugs::PAGE, bugs::DIR, bugs_page, bugs::render(&bugs)),
         (adr::PAGE, adr::DIR, adr_page, adr::render(&adrs)),
+        (
+            claims::PAGE,
+            "registry",
+            read(root, claims::PAGE),
+            claims::render(&claims, next, &bugs),
+        ),
     ];
     match command {
         Command::Check => {
@@ -91,7 +103,7 @@ fn run(root: &Path, command: &Command) -> ((usize, usize), Vec<String>) {
         }
         Command::Render => {}
     }
-    ((bugs.len(), adrs.len()), problems)
+    ((bugs.len(), adrs.len(), claims.len()), problems)
 }
 
 fn read(root: &Path, page: &str) -> String {

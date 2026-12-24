@@ -105,10 +105,10 @@ would be permanently red in CI's container, which is how a control gets commente
 of the current branch** (added 2026-07-28 — red, green-on-an-older-commit and unreachable
 all print a banner; silence is the one forbidden output), plus the open half of STATUS.md —
 Broken, Assumed, Next three, Waiting on you — at about a fifth of the tokens, and computes
-the rest rather than recalling it. `STATUS.md` is still the only
-status record and is still rewritten each session; the digest just stops you paying for
-its "Works — and how we know" evidence archive (57% of the file) on every read. Read the
-file directly when you need that evidence, or whenever the digest prints
+the rest rather than recalling it. `STATUS.md` is
+generated from `registry/claims/` and `registry/next.toml`: change those, then run
+`forge render` (`registry/README.md`). The evidence behind a claim is in its record. Read it
+before repeating the claim, and read `STATUS.md` directly whenever the digest prints
 **DIGEST INCOMPLETE**.
 
 The per-file narrative that used to live here was deleted on 2026-07-25, completing a
@@ -166,7 +166,7 @@ CI runs. `/orient` now opens with the CI line so the gap is visible at session s
 STATUS.md's "Assumed, never checked" list. It cannot be improved by writing documentation,
 which is the entire reason it is the metric. Since 2026-07-28 one of STATUS.md's three
 "Next three things" is **reserved** for an item that moves this number
-(tagged `*(evidence)*`, enforced by `tests/test_control_wiring.py`) — all 18 closed defects
+(`evidence = true` in `registry/next.toml`, enforced by `forge check`) — all 18 closed defects
 were code defects, while all six evidence defects sat open, because a list ranked by urgency
 never schedules work whose defining property is that it is not urgent.
 

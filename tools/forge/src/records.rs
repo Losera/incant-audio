@@ -1,4 +1,4 @@
-//! What bugs and decisions have in common.
+//! What bugs, decisions and claims have in common.
 
 use std::path::Path;
 use toml::value::Datetime;
@@ -20,6 +20,13 @@ pub fn mentions<'a>(prefix: &'a str, text: &'a str) -> impl Iterator<Item = u32>
             .collect();
         (digits.len() >= 3).then(|| digits.parse().ok())?
     })
+}
+
+/// Splits TOML between two +++ lines from the text under it.
+pub fn facts_and_body(text: &str) -> Result<(&str, &str), String> {
+    text.strip_prefix("+++\n")
+        .and_then(|rest| rest.split_once("\n+++\n"))
+        .ok_or_else(|| "must start with TOML between two +++ lines".to_string())
 }
 
 pub fn is_date(d: &Datetime) -> bool {

@@ -6,7 +6,7 @@ use std::process::Command;
 fn a_problem_fails_the_command() {
     let root = std::env::temp_dir().join(format!("forge-exit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    for dir in ["registry/bugs", "registry/adr", "docs"] {
+    for dir in ["registry/bugs", "registry/adr", "registry/claims", "docs"] {
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
     let bug = root.join("registry/bugs/PF-001.toml");
@@ -16,6 +16,17 @@ fn a_problem_fails_the_command() {
     std::fs::write(
         root.join("registry/adr/ADR-001.md"),
         "+++\ntitle = \"Use Faust\"\nstatus = \"accepted\"\ndate = 2026-04-28\n+++\n\nWhy.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("registry/claims/sound.md"),
+        "+++\nclaim = \"It makes sound\"\nstate = \"works\"\n+++\n\nHeard it.\n",
+    )
+    .unwrap();
+    let step = "[[next]]\ntitle = \"One\"\ntext = \"Do it.\"\nevidence = true\n";
+    std::fs::write(
+        root.join("registry/next.toml"),
+        format!("reviewed = 2026-11-18\n{}", step.repeat(3)),
     )
     .unwrap();
     let code = |command: &str| {

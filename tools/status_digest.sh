@@ -422,10 +422,10 @@ else:
     elif newest > stamped:
         landed = f"{n_since} commit(s)" if n_since else "Commits"
         print(
-            f"> **{landed} have landed on {ref_label} since this file was rewritten** "
+            f"> **{landed} have landed on {ref_label} since every claim was last reviewed** "
             f"({(newest - stamped).days} day(s); newest is {newest}, today is {today}). "
-            f"COLLABORATION.md §5 says it is rewritten at the end of any session that "
-            f"changed something. Treat every claim below as that stale."
+            f"Records may have changed since, one at a time. Before you rely on a "
+            f"claim below, check it."
         )
         subjects = _git(
             "log", "--no-merges", "--format=%h %s", f"--since={since}", ref,

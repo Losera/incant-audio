@@ -44,7 +44,7 @@ pub enum Status {
 }
 
 impl Status {
-    fn is_open(self) -> bool {
+    pub fn is_open(self) -> bool {
         matches!(self, Status::Open | Status::InProgress)
     }
 }
@@ -309,7 +309,7 @@ fn closed_cell(bug: &Bug) -> String {
 }
 
 /// The enum's name in the file, so the page and the records always use the same words.
-fn severity(s: Severity) -> &'static str {
+pub fn severity(s: Severity) -> &'static str {
     match s {
         Severity::Critical => "critical",
         Severity::High => "high",
@@ -319,7 +319,7 @@ fn severity(s: Severity) -> &'static str {
     }
 }
 
-fn status(s: Status) -> &'static str {
+pub fn status(s: Status) -> &'static str {
     match s {
         Status::Open => "open",
         Status::InProgress => "in-progress",

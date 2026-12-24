@@ -190,46 +190,30 @@ the human's attention, which is the scarcest resource in this project.
 
 ## 5. STATUS.md
 
-One file at the repo root, **rewritten** at the end of any session that changed something —
-not appended to. It answers "where is this project" in under two minutes, for a reader who
-has been away a week.
+It answers "where is this project" in under two minutes, for a reader who has been away a
+week. It is **generated**: `forge render` writes it from `registry/claims/` and
+`registry/next.toml`, and `forge check` fails if someone edits it by hand
+(ADR-047; format in `registry/README.md`).
 
-```markdown
-# PluginForge — Status  (YYYY-MM-DD)
+At the end of any session that changed something, change the records it touched:
 
-## Works — and how we know
-One line per capability, each naming the evidence. "Builds clean" is not a
-capability; "generates and JIT-compiles a working filter, verified by ear
-2026-07-22" is.
+- **Works:** name the evidence. "Builds clean" is not a capability; "generates and
+  JIT-compiles a working filter, verified by ear 2026-07-22" is.
+- **Broken:** ranked, worst first. What breaks, where, and whether a fix is in flight.
+- **Assumed, never checked:** the most important section. Things believed true that nobody
+  has verified: stale baselines, untested paths, numbers measured under conditions that have
+  since changed. A claim leaves only when someone produces evidence. `tools/check.sh assumed`
+  counts them, and that count is "the one number" (CLAUDE.md).
+- **Next three:** exactly three, not a backlog. One is `evidence = true`: it moves a claim out
+  of `assumed`. Two slots compete on urgency; the third cannot.
+- **Waiting on you:** only what is genuinely blocked on the human. Empty is a good answer.
 
-## Broken — ranked
-Defects, worst first. Each: what breaks, where, and whether a fix is in flight.
-
-## Assumed, never checked
-The most important section. Things believed true that nobody has verified —
-stale baselines, untested paths, numbers measured under conditions that have
-since changed. Items move out of here only when someone produces evidence.
-**Format contract (added 2026-10-20, after a real drift):** every claim is a
-top-level bullet, bolded headline first — `- **<claim>.**` — because that is
-what `tools/check.sh assumed` and `tools/status_digest.sh` parse to produce
-"the one number" (CLAUDE.md). A claim written as a bare bold paragraph with
-no leading `- ` is invisible to the count even though a human reading the
-section sees it immediately; this happened for real (PF-079 sat unparsed for
-two days) and both parsers now cross-check against
-`tools/health_report.py`'s `_check_assumed_drift` and fail loud, not
-silently, if they disagree with the prose again.
-
-## Next three things
-Exactly three. Not a backlog. **One of the three is reserved for evidence** and
-carries the literal tag `*(evidence)*` — an item that moves a claim out of
-"Assumed, never checked". Two slots compete on urgency; the third cannot.
-
-## Waiting on you
-Only items genuinely blocked on the human. Empty is a good answer.
-```
+The date in the title is `reviewed` in `registry/next.toml`: the last day someone read every
+claim and corrected what was wrong. Move it only after doing that. Changing one record is not
+a review.
 
 **The reserved evidence slot** *(added 2026-07-28, enforced by
-`tests/test_control_wiring.py`)*. Every one of this project's 18 closed defects is a code
+`forge check`)*. Every one of this project's 18 closed defects is a code
 defect, most closed within one to three days of being filed. Every one of its six
 *evidence* defects — PF-009 through PF-014, all filed 2026-07-23 — was still open five days
 later, and those six are precisely the "Assumed, never checked" list. The project's one
@@ -238,8 +222,8 @@ urgency will never schedule work whose defining property is that it is not urgen
 
 Two slots for what broke. One slot only a measurement can fill.
 
-Rewriting rather than appending is deliberate: an append-only log accumulates until nobody
-reads it, and stale entries are indistinguishable from current ones. Narrative history
+Change or delete a record rather than adding to it: an append-only log accumulates until
+nobody reads it, and stale entries are indistinguishable from current ones. Narrative history
 lives in git.
 
 **`docs/collaboration_log.md` is retired and, as of 2026-07-27, deleted.** It recorded
@@ -418,7 +402,7 @@ does not cover machine loss. ADR-046 records the commands and limitations.
 | Location | Belongs there | Does not |
 |---|---|---|
 | **CLAUDE.md** | Stack, architecture, the "Do not" list, file map, pointers to ADRs. Durable facts. | Current status (→ `STATUS.md`), decision rationale (→ `registry/adr/`), process (→ here). |
-| **STATUS.md** | Current state: what works, what's broken, what's assumed, next three, blocked-on-human. Rewritten, never appended. | Durable architecture (→ CLAUDE.md), rationale (→ ADRs). |
+| **STATUS.md** | Current state: what works, what's broken, what's assumed, next three, blocked-on-human. Generated from `registry/claims/` and `registry/next.toml` (§5). | Durable architecture (→ CLAUDE.md), rationale (→ ADRs). |
 | **COLLABORATION.md** | The gate, the evidence bar, report formats, this table. | Project facts, ADR content, status. |
 | **`registry/adr/`** | One file per decision, listed in `docs/decisions.md`. Superseded, never deleted. | Status (→ `STATUS.md`), process (→ here). |
 | **`docs/` reviews & studies** | Point-in-time analysis with a date in the filename. Read-only after the fact; supersede with a new dated file rather than editing. | Anything expected to stay current. |

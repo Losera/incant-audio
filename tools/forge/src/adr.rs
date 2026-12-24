@@ -1,6 +1,6 @@
 //! Decision records: registry/adr/ADR-NNN.md, TOML between two +++ lines, then the reasoning.
 
-use crate::records::{is_date, mentions, names, parse_id};
+use crate::records::{facts_and_body, is_date, mentions, names, parse_id};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -74,10 +74,7 @@ fn id(n: u32) -> String {
 }
 
 fn parse(text: &str) -> Result<Adr, String> {
-    let (facts, body) = text
-        .strip_prefix("+++\n")
-        .and_then(|rest| rest.split_once("\n+++\n"))
-        .ok_or("must start with TOML between two +++ lines")?;
+    let (facts, body) = facts_and_body(text)?;
     let mut adr: Adr = toml::from_str(facts).map_err(|e| e.to_string())?;
     adr.body = body.to_string();
     Ok(adr)

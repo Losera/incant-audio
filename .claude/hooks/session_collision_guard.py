@@ -94,7 +94,7 @@ def _check_foreign_handoff(branch):
         f"you are on '{branch}'.\n"
         "  It is almost certainly another effort's handoff. /handoff REPLACES that\n"
         "  one file -- writing yours drops whatever it still owes. Before running\n"
-        "  /handoff: copy it aside, or move its owed items into STATUS.md's\n"
+        "  /handoff: copy it aside, or move its owed items into registry/next.toml's\n"
         "  'Waiting on you' / 'Next three'."
     )
 
