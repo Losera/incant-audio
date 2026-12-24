@@ -934,13 +934,12 @@ def _run_subprocess_mode(build_request):
     """
     try:
         request = build_request()
+        action = request.get("action", "generate")
     except Exception as exc:  # noqa: BLE001 - a malformed request fails the same
                               # ADR-011-JSON way a malformed generation would
         traceback.print_exc(file=sys.stderr)
         print(json.dumps(_exception_response(exc)))
         return
-
-    action = request.get("action", "generate")
 
     def reply(response: dict) -> None:
         if action != "generate":
@@ -993,23 +992,8 @@ def _run_subprocess_mode(build_request):
 
 
 if __name__ == "__main__":
-    # Free-only guard. Lives here rather than in the library functions so that
-    # every path that can actually spend money is covered (the plugin invokes this
-    # script as a subprocess) without blocking unit tests that drive the functions
-    # directly with a mocked transport. See llm/providers.py.
-    _subprocess_mode = ("--json" in sys.argv or "--prompt" in sys.argv
-                        or "--request-file" in sys.argv)
-    try:
-        providers.assert_free(DEFAULT_PROVIDER)
-    except providers.PaidProviderError as exc:
-        if _subprocess_mode:
-            # ADR-011: exactly one JSON line on stdout, exit 0 — the host reads the
-            # structured error and shows it as a status label.
-            print(json.dumps(_exception_response(exc)))
-            sys.exit(0)
-        print(f"[!] {exc}", file=sys.stderr)
-        sys.exit(1)
-
+    # The free-only rule is checked where the provider is known: per request in
+    # _run_subprocess_mode, and below for the command line.
     if "--json" in sys.argv:
         _run_subprocess_mode(lambda: json.loads(sys.stdin.read()))
     elif "--prompt" in sys.argv:
@@ -1021,6 +1005,11 @@ if __name__ == "__main__":
         path_arg = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else ""
         _run_subprocess_mode(lambda: _read_request_file(path_arg))
     else:
+        try:
+            providers.assert_free(DEFAULT_PROVIDER)
+        except providers.PaidProviderError as exc:
+            print(f"[!] {exc}", file=sys.stderr)
+            sys.exit(1)
         prompt = " ".join(a for a in sys.argv[1:] if not a.startswith("-")) \
                  or "a warm analog chorus with rate and depth controls"
         print(f"Prompt: {prompt}\n")
