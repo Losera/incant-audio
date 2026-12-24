@@ -16,8 +16,9 @@ set -euo pipefail
 
 # 3.11 for tomllib. Checked before anything is copied: with an older one the install
 # would look fine and every generation would fail.
+candidates=(python3 python3.14 python3.13 python3.12 python3.11)
 python=""
-for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+for candidate in "${candidates[@]}"; do
   if "$candidate" -c 'import tomllib' >/dev/null 2>&1; then
     python="$candidate"
     break
@@ -51,35 +52,66 @@ generate_script="$data_dir/llm/generate.py"
 # not on whatever python3 (if any) a launcher-started DAW inherits.
 venv_dir="$data_dir/venv"
 python_bin=""
-venv_works() { "$venv_dir/bin/python3" -c 'import tomllib, pip' >/dev/null 2>&1; }
+# Without the first set generation can't start. The rest are for single providers.
+can_generate() { "$1" -c 'import tomllib, httpx, dotenv' >/dev/null 2>&1; }
+has_every_package() {
+  can_generate "$1" && "$1" -c 'import anthropic; from google import genai' >/dev/null 2>&1
+}
+venv_has_pip() {
+  local py="$venv_dir/bin/python3"
+  { "$py" -c 'import tomllib' && { "$py" -c 'import pip' || "$py" -m ensurepip; }; } >/dev/null 2>&1
+}
+install_packages() {
+  "$venv_dir/bin/python3" -m pip install --quiet -r "$data_dir/requirements.txt"
+}
 
-if ! venv_works; then
+if ! venv_has_pip; then
   # Whatever is there keeps an old Python through an upgrade, or was left half built.
   # Move it aside instead of clearing it: it can be a link, or hold the user's files.
   old_venv=""
+  old_can_generate=false
   if [[ -e "$venv_dir" || -L "$venv_dir" ]]; then
+    can_generate "$venv_dir/bin/python3" && old_can_generate=true
     old_venv="$(mktemp -u "$venv_dir.old-XXXXXX")"
     mv -T "$venv_dir" "$old_venv"
   fi
-  if "$python" -m venv "$venv_dir" && venv_works; then
-    [[ -z "$old_venv" ]] || printf 'Moved the old Python venv to %s. You can delete it.\n' "$old_venv"
+  # Offline the new one stays empty, so one that can generate is only given up once the new
+  # one has the packages.
+  if "$python" -m venv "$venv_dir" && venv_has_pip \
+     && { [[ "$old_can_generate" == false ]] || install_packages; }; then
+    [[ -z "$old_venv" ]] || \
+      printf 'Moved the old Python venv to %s. Nothing uses it now. Look for files of yours before you delete it.\n' "$old_venv"
   else
     rm -rf "$venv_dir"   # only what the line above made
     [[ -z "$old_venv" ]] || mv -T "$old_venv" "$venv_dir"
   fi
 fi
 
-if venv_works; then
+if venv_has_pip; then
   python_bin="$venv_dir/bin/python3"
-  if "$python_bin" -m pip install --quiet -r "$data_dir/requirements.txt"; then
+  if install_packages; then
     printf 'The generation dependencies are in the Python venv at %s\n' "$venv_dir"
   else
     printf 'WARNING: pip install failed (offline?). The venv interpreter is recorded;\n'
     printf '         finish it later:  %q -m pip install -r %q\n' \
            "$python_bin" "$data_dir/requirements.txt"
   fi
+elif can_generate "$venv_dir/bin/python3"; then
+  python_bin="$venv_dir/bin/python3"
+  printf 'WARNING: the Python venv at %s has no pip, and a new one could not be filled (offline?).\n' "$venv_dir"
+  printf '         It has the packages, so it is still used, but they were not updated. Run this again when online.\n'
 else
-  python_bin="$(command -v "$python")"
+  # Any of them can already have the packages, not only the first one that is new enough.
+  system="$python"
+  for good in has_every_package can_generate; do
+    for candidate in "${candidates[@]}"; do
+      if "$good" "$candidate"; then
+        system="$candidate"
+        break 2
+      fi
+    done
+  done
+  python_bin="$(command -v "$system")"
   printf 'WARNING: "%s -m venv" does not work; recording the system Python (%s).\n' "$python" "$python_bin"
   printf '         On Debian or Ubuntu, install python3-venv and run this again. Or install the deps yourself:\n'
   printf '         %q -m pip install -r %q\n' "$python_bin" "$data_dir/requirements.txt"
