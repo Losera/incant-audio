@@ -3995,4 +3995,9 @@ counts, so a result can be repeated.
 - Groq's prompt is byte-for-byte what it was.
 - ollama's limit is still what `PLUGINFORGE_OLLAMA_NUM_CTX` claims. A model with a smaller
   context than that is not detected.
-- Step 3 changes the host's response format, so it needs its own review of the ADR-011 contract.
+- Step 3 adds an `alternate` request and leaves the existing messages alone. The first patch
+  is not delayed: the host asks for the second one after the first is playing.
+- A prompt written for the local model is never sent to a cloud vendor unless
+  `PLUGINFORGE_SECOND_PROVIDER` names one.
+- The render oracle needs `bench/`, numpy, scipy and `faust2sndfile`. A release archive has
+  none of these, so both patches come back unchecked there. Instruments are always unchecked.

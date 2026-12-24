@@ -29,6 +29,7 @@ import router  # noqa: E402
 import generation_profiles  # noqa: E402
 import recommendation  # noqa: E402
 import ui_face  # noqa: E402
+import alternate  # noqa: E402
 import error_classes  # noqa: E402
 import voice_contract  # noqa: E402
 
@@ -638,7 +639,9 @@ def generate_json(request: dict) -> dict:
             # request is currently indistinguishable from a failed effect one.
             response = {"success": True, "faust_code": code, "attempts": attempt,
                        "error": None, "reason": "ok", "kind": kind,
-                       "family": profile.id, "family_source": family_source}
+                       "family": profile.id, "family_source": family_source,
+                       "provider": provider,
+                       "model": providers.resolve_model(provider, model)}
             if prior_source_dropped:
                 # Additive, same treatment as `kind` above: every existing
                 # consumer reads success/faust_code/error and is unaffected by
@@ -659,12 +662,14 @@ def generate_json(request: dict) -> dict:
 
 
 def process_json_request(request: dict) -> dict:
-    """Dispatch the additive recommend / ui_face actions; absent action stays generation."""
+    """Dispatch the additive recommend / ui_face / alternate actions; absent action stays generation."""
     action = request.get("action", "generate")
     if action == "generate":
         return generate_json(request)
     if action == "ui_face":
         return _process_ui_face_request(request)
+    if action == "alternate":
+        return _process_alternate_request(request)
     if action != "recommend":
         return _failure(0, "error", f"unknown action: {action}")
 
@@ -695,6 +700,21 @@ def process_json_request(request: dict) -> dict:
         response = _failure(0, "error", str(exc))
         response["action"] = "recommend"
         return response
+
+
+def _process_alternate_request(request: dict) -> dict:
+    """ADR-049 step 3. The first patch in, a second model's patch and both render checks
+    out. Additive like `ui_face`: the host already has a patch playing, so no failure
+    here is worth more than a status line.
+    """
+    try:
+        return alternate.generate_alternate(request, generate_json)
+    except alternate.NoSecondModel as exc:
+        response = _failure(0, "no_second_model", str(exc))
+    except (ValueError, providers.PaidProviderError) as exc:
+        response = _failure(0, "error", str(exc))
+    response["action"] = "alternate"
+    return response
 
 
 def _process_ui_face_request(request: dict) -> dict:
