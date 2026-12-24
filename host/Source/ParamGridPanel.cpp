@@ -150,10 +150,10 @@ void ParamGridPanel::refreshParamKnobs(const FaustEngine::ParamList& params)
     // guarantees, on every load, with or without an editor.
 
     // ── Drop the previous IR before the controls it points into ─────────────
-    // activeSections/irLookup are NOT cleared by controls.clear() below -- they
+    // activeSections/sectionControls are NOT cleared by controls.clear() below -- they
     // are separate members, deliberately (the header comment on activeSections
     // says so: "so a presentation change doesn't destroy the IR"). But
-    // irLookup's values are raw Control* into `controls`, and layoutControls()
+    // sectionControls holds raw Control* into `controls`, and layoutControls()
     // branches on `! activeSections.empty()` BEFORE applyUiIr() gets a chance
     // to rebuild either of them for the new patch. Left uncleared, a compile
     // whose control count SHRINKS relative to the previous one is a real
@@ -170,14 +170,14 @@ void ParamGridPanel::refreshParamKnobs(const FaustEngine::ParamList& params)
     // SHRINKING recompile leaves the indices past the new, smaller size
     // destructed by clear() and never reconstructed: each abandoned Control's
     // widget unique_ptrs already deleted their Label/Slider before this
-    // function returns, so the stale pointer irLookup still hands out for
+    // function returns, so the stale pointer sectionControls still hands out for
     // that slot dereferences an object that is actually gone. Clearing here
     // makes refreshParamKnobs' own trailing layoutControls() call take the
     // safe flat-grid branch; the shell's follow-up applyUiIr() call
     // (PluginEditor.cpp) then rebuilds both against the new controls and
     // re-lays-out, this time correctly.
     activeSections.clear();
-    irLookup.clear();
+    sectionControls.clear();
 
     // ADR-022 §3 / T7: recompute this compile's accent before the per-control
     // loop below, so applyPresentation() (called once per control from inside
@@ -753,7 +753,7 @@ UiIr::Layout ParamGridPanel::deriveLayoutFromGroups(const FaustEngine::ParamList
     {
         juce::String group;
         int firstIndex = 0;
-        std::vector<std::string> labels;
+        std::vector<UiIr::ControlRef> refs;
     };
     std::vector<GroupEntry> groups;
     int occupiedSlots = 0;
@@ -773,7 +773,7 @@ UiIr::Layout ParamGridPanel::deriveLayoutFromGroups(const FaustEngine::ParamList
             groups.push_back({ group, i, {} });
             it = std::prev(groups.end());
         }
-        it->labels.push_back(p.label);
+        it->refs.push_back({ p.label, "", "", p.group });
     }
 
     const int nonEmptyGroups = static_cast<int>(
@@ -839,7 +839,7 @@ UiIr::Layout ParamGridPanel::deriveLayoutFromGroups(const FaustEngine::ParamList
     //     grouping the generation *did* get right survives.
     // `occupiedSlots < 4` is already returned empty above, so the smallest
     // input that reaches here is 4 controls in >= 2 groups.
-    const auto isReal = [](const GroupEntry& g) { return g.labels.size() >= 2; };
+    const auto isReal = [](const GroupEntry& g) { return g.refs.size() >= 2; };
     const int realGroups = static_cast<int>(std::count_if(groups.begin(), groups.end(), isReal));
 
     if (static_cast<int>(groups.size()) > 1 && realGroups < static_cast<int>(groups.size()))
@@ -848,27 +848,27 @@ UiIr::Layout ParamGridPanel::deriveLayoutFromGroups(const FaustEngine::ParamList
         {
             GroupEntry merged { "Controls", groups.front().firstIndex, {} };
             for (const auto& g : groups)
-                merged.labels.insert(merged.labels.end(), g.labels.begin(), g.labels.end());
+                merged.refs.insert(merged.refs.end(), g.refs.begin(), g.refs.end());
             groups.clear();
             groups.push_back(std::move(merged));
         }
         else
         {
             std::vector<GroupEntry> folded;
-            std::vector<std::string> pending;   // leading singletons, no real group kept yet
+            std::vector<UiIr::ControlRef> pending;   // leading singletons, no real group kept yet
             for (auto& g : groups)
             {
                 if (isReal(g))
                 {
-                    g.labels.insert(g.labels.begin(), pending.begin(), pending.end());
+                    g.refs.insert(g.refs.begin(), pending.begin(), pending.end());
                     pending.clear();
                     folded.push_back(std::move(g));
                 }
                 else if (! folded.empty())
-                    folded.back().labels.insert(folded.back().labels.end(),
-                                                g.labels.begin(), g.labels.end());
+                    folded.back().refs.insert(folded.back().refs.end(),
+                                              g.refs.begin(), g.refs.end());
                 else
-                    pending.insert(pending.end(), g.labels.begin(), g.labels.end());
+                    pending.insert(pending.end(), g.refs.begin(), g.refs.end());
             }
             groups = std::move(folded);   // realGroups >= 1, so pending is always drained
         }
@@ -882,12 +882,7 @@ UiIr::Layout ParamGridPanel::deriveLayoutFromGroups(const FaustEngine::ParamList
                        : g.group.toLowerCase().replaceCharacter(' ', '-').toStdString();
         section.title = g.group.isEmpty() ? "Parameters" : g.group.toStdString();
         section.span = 1;
-        for (const auto& label : g.labels)
-        {
-            UiIr::ControlRef ref;
-            ref.paramLabel = label;
-            section.controls.push_back(std::move(ref));
-        }
+        section.controls = g.refs;
         layout.sections.push_back(std::move(section));
     }
     return layout;
@@ -1004,6 +999,7 @@ juce::String ParamGridPanel::deriveTitle(const FaustEngine::ParamList& params,
 void ParamGridPanel::applyUiIr(const UiIr::Layout& ir)
 {
     activeSections.clear();
+    sectionControls.clear();
     activeArchetype = juce::String(ir.archetype);
     activeTokens = juce::String(ir.tokens);
     activeComponents = ir.components;
@@ -1027,9 +1023,9 @@ void ParamGridPanel::applyUiIr(const UiIr::Layout& ir)
     }
 
     // The IR addresses params by their FaustEngine label (the same key
-    // ParamPool::slotId uses for the identity scheme). Duplicate labels within
-    // a section are not allowed; the first match wins and the rest fall through
-    // to the trailing section.
+    // ParamPool::slotId uses for the identity scheme). Two groups may each have a
+    // "Level", so among controls with one label the ref's group decides, then the
+    // section's title, then the first one not placed yet.
     std::vector<Control*> unplaced;
     for (auto& c : controls)
         unplaced.push_back(&c);
@@ -1041,19 +1037,27 @@ void ParamGridPanel::applyUiIr(const UiIr::Layout& ir)
         s.id = section.id;
         s.title = section.title;
         s.span = section.span;
+        std::vector<Control*> placed;
         for (const auto& ref : section.controls)
         {
-            auto it = std::find_if(unplaced.begin(), unplaced.end(),
-                                   [&ref](const Control* c) {
-                                       return c->meta.label == ref.paramLabel;
-                                   });
+            const auto group = juce::String(ref.group.empty() ? section.title : ref.group);
+            const auto named = [&ref](const Control* c) { return c->meta.label == ref.paramLabel; };
+            auto it = std::find_if(unplaced.begin(), unplaced.end(), [&](const Control* c) {
+                return named(c) && group.equalsIgnoreCase(juce::String(c->meta.group));
+            });
+            if (it == unplaced.end())
+                it = std::find_if(unplaced.begin(), unplaced.end(), named);
             if (it == unplaced.end())
                 continue;      // unknown label — silently ignored, never a crash
+            placed.push_back(*it);
             unplaced.erase(it);
             s.controls.push_back(ref);
         }
         if (! s.controls.empty())
+        {
             activeSections.push_back(std::move(s));
+            sectionControls.push_back(std::move(placed));
+        }
     }
 
     // Any control the IR did not mention goes in a trailing section.
@@ -1071,22 +1075,8 @@ void ParamGridPanel::applyUiIr(const UiIr::Layout& ir)
             trailing.controls.push_back(ref);
         }
         activeSections.push_back(std::move(trailing));
+        sectionControls.push_back(unplaced);
     }
-
-    // A Section stores ControlRef values; layoutControls() needs the actual
-    // widget pointers. Rather than re-search per layout pass, map ref → control
-    // now so the geometry pass below can consult it.
-    irLookup.clear();
-    for (const auto& section : activeSections)
-        for (const auto& ref : section.controls)
-        {
-            auto it = std::find_if(controls.begin(), controls.end(),
-                                   [&ref](const Control& c) {
-                                       return c.meta.label == ref.paramLabel;
-                                   });
-            if (it != controls.end())
-                irLookup[ref.paramLabel] = &*it;
-        }
 
     layoutControls();
 }
@@ -1169,12 +1159,7 @@ void ParamGridPanel::layoutSectioned()
 
     for (const auto& pc : result.controls)
     {
-        const auto& ref = activeSections[static_cast<size_t>(pc.section)]
-                               .controls[static_cast<size_t>(pc.index)];
-        auto it = irLookup.find(ref.paramLabel);
-        if (it == irLookup.end())
-            continue;
-        placeControlInCell(*it->second,
+        placeControlInCell(*sectionControls[static_cast<size_t>(pc.section)][static_cast<size_t>(pc.index)],
                             juce::Rectangle<int>(pc.bounds.x, pc.bounds.y, pc.bounds.w, pc.bounds.h));
     }
 
@@ -1383,4 +1368,9 @@ const char* ParamGridPanel::widgetKindName(WidgetKind k)
         case WidgetKind::Unknown:
         default:                           return "Unknown";
     }
+}
+
+juce::Rectangle<int> ParamGridPanel::controlBoundsForTest(int index) const
+{
+    return controls[static_cast<size_t>(index)].widget->getBounds();
 }

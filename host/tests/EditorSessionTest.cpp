@@ -2750,7 +2750,7 @@ process = _ * a * 0.25, _ * a * 0.25;
 }
 
 // 36 — F3: a real use-after-free, not a hypothetical. refreshParamKnobs()
-//      cleared `controls` without clearing `activeSections`/`irLookup`, and
+//      cleared `controls` without clearing `activeSections`/`sectionControls`, and
 //      layoutControls() branches on `activeSections` BEFORE applyUiIr() gets a
 //      chance to rebuild either of them for the new controls -- so a SECOND
 //      compile over a sectioned patch took the sectioned branch and
@@ -2762,7 +2762,7 @@ process = _ * a * 0.25, _ * a * 0.25;
 void scenario36_recompileOverSectionedPatchDoesNotUseAfterFree()
 {
     scenario("36. a second compile over a sectioned patch does not use-after-free",
-             "activeSections/irLookup must be cleared before layoutControls() runs "
+             "activeSections/sectionControls must be cleared before layoutControls() runs "
              "inside refreshParamKnobs, or the sectioned branch dereferences "
              "Control* pointers the same call just freed");
 
@@ -2781,13 +2781,13 @@ process = _ * amt, _ * amt;
     // FIRST compile of any Session and never reallocates again: a GROWING
     // recompile (confirmed: 4 -> 20 controls) never frees the old buffer, it
     // just placement-constructs new Controls over the same addresses --
-    // stale irLookup pointers end up pointing at live, freshly (if WRONG)
+    // stale sectionControls pointers end up pointing at live, freshly (if WRONG)
     // constructed objects, not freed ones, so nothing crashes. A SHRINKING
     // recompile is what exposes it: indices the smaller patch never reaches
     // stay destructed-but-unconstructed, and the WIDGETS those old Controls
     // owned (the juce::Label/Slider each unique_ptr member pointed at) were
     // already deleted when clear() ran their destructors -- so the stale
-    // irLookup pointer for a control at, say, index 9 dereferences a Control
+    // sectionControls pointer for a control at, say, index 9 dereferences a Control
     // whose `label` member still holds the pointer value it had before
     // destruction, now pointing at an ACTUALLY-FREED juce::Label.
     const char* kBigSectionedPatch = R"(import("stdfaust.lib");
@@ -4487,6 +4487,40 @@ void scenario60_chipEnumRendersAndToggles()
     snapshot(s.editor, "60b_chip_row_generated_face");
 }
 
+// 66 — two groups with the same control names.
+void scenario66_sameNameInTwoSections(const juce::File& tmp)
+{
+    scenario("66. two sections can each have a \"Level\"",
+             "one of the two got no place in the window, and the other could sit under "
+             "the wrong heading, so a knob under Osc moved the filter");
+
+    FakeGenerator::install(FakeGenerator::writeFailure(tmp, "no_face66.sh", "no face", "error"));
+    Session s;
+    // Faust lists Filter first. The sections put Osc first.
+    check(loadAndSettle(s, R"(import("stdfaust.lib");
+g = hgroup("Filter", hslider("Level", 0.1, 0, 1, 0.01) + hslider("Tone", 0.2, 0, 1, 0.01));
+o = hgroup("Osc",    hslider("Level", 0.3, 0, 1, 0.01) + hslider("Tone", 0.4, 0, 1, 0.01));
+process = _ * (g + o), _ * (g + o);)", 4), "four controls, two names");
+    pump(50);
+
+    int oscBottom = 0, filterTop = 1 << 20;
+    juce::String cells;
+    bool apart = true;
+    for (int i = 0; i < s.editor.gridControlCountForTest(); ++i)
+    {
+        const auto r = s.editor.gridControlBoundsForTest(i);
+        cells << s.editor.gridControlGroupForTest(i) << "/" << s.editor.gridControlLabelForTest(i)
+              << " " << r.toString() << "; ";
+        apart = apart && ! r.isEmpty();
+        for (int j = 0; j < i; ++j)
+            apart = apart && ! r.intersects(s.editor.gridControlBoundsForTest(j));
+        if (s.editor.gridControlGroupForTest(i) == "Osc") oscBottom = juce::jmax(oscBottom, r.getBottom());
+        else                                               filterTop = juce::jmin(filterTop, r.getY());
+    }
+    check(apart, "every control has its own place: " + cells);
+    check(oscBottom <= filterTop, "Osc's controls are in Osc's section, above Filter's: " + cells);
+}
+
 } // namespace
 
 int main()
@@ -4569,6 +4603,7 @@ int main()
     scenario58_windowReopenRebuildsGridAndFace(tmp);
     scenario59_destructorClearsProcessorCallbacks();
     scenario60_chipEnumRendersAndToggles();
+    scenario66_sameNameInTwoSections(tmp);
 
     tmp.deleteRecursively();
 

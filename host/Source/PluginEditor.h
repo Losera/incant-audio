@@ -128,6 +128,7 @@ public:
     int          gridRefreshCountForTest() const;
     ParamGridPanel::WidgetKind gridControlKindForTest(int i) const;
     juce::String gridControlLabelForTest(int i) const;
+    juce::Rectangle<int> gridControlBoundsForTest(int i) const { return paramGridPanel.controlBoundsForTest(i); }
     juce::String gridControlGroupForTest(int i) const;
     juce::String gridControlStyleForTest(int i) const;
     juce::String gridControlOrientationForTest(int i) const;
