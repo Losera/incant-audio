@@ -2738,7 +2738,7 @@ process = _ * a * 0.25, _ * a * 0.25;
 }
 
 // 36 — F3: a real use-after-free, not a hypothetical. refreshParamKnobs()
-//      cleared `controls` without clearing `activeSections`/`irLookup`, and
+//      cleared `controls` without clearing `activeSections`/`sectionControls`, and
 //      layoutControls() branches on `activeSections` BEFORE applyUiIr() gets a
 //      chance to rebuild either of them for the new controls -- so a SECOND
 //      compile over a sectioned patch took the sectioned branch and
@@ -2750,7 +2750,7 @@ process = _ * a * 0.25, _ * a * 0.25;
 void scenario36_recompileOverSectionedPatchDoesNotUseAfterFree()
 {
     scenario("36. a second compile over a sectioned patch does not use-after-free",
-             "activeSections/irLookup must be cleared before layoutControls() runs "
+             "activeSections/sectionControls must be cleared before layoutControls() runs "
              "inside refreshParamKnobs, or the sectioned branch dereferences "
              "Control* pointers the same call just freed");
 
@@ -2769,13 +2769,13 @@ process = _ * amt, _ * amt;
     // FIRST compile of any Session and never reallocates again: a GROWING
     // recompile (confirmed: 4 -> 20 controls) never frees the old buffer, it
     // just placement-constructs new Controls over the same addresses --
-    // stale irLookup pointers end up pointing at live, freshly (if WRONG)
+    // stale sectionControls pointers end up pointing at live, freshly (if WRONG)
     // constructed objects, not freed ones, so nothing crashes. A SHRINKING
     // recompile is what exposes it: indices the smaller patch never reaches
     // stay destructed-but-unconstructed, and the WIDGETS those old Controls
     // owned (the juce::Label/Slider each unique_ptr member pointed at) were
     // already deleted when clear() ran their destructors -- so the stale
-    // irLookup pointer for a control at, say, index 9 dereferences a Control
+    // sectionControls pointer for a control at, say, index 9 dereferences a Control
     // whose `label` member still holds the pointer value it had before
     // destruction, now pointing at an ACTUALLY-FREED juce::Label.
     const char* kBigSectionedPatch = R"(import("stdfaust.lib");
@@ -4920,6 +4920,90 @@ void scenario60_chipEnumRendersAndToggles()
     snapshot(s.editor, "60b_chip_row_generated_face");
 }
 
+// 66 — two groups with the same control names.
+void scenario66_sameNameInTwoSections(const juce::File& tmp)
+{
+    scenario("66. two sections can each have a \"Level\"",
+             "one of the two got no place in the window, and the other could sit under "
+             "the wrong heading, so a knob under Osc moved the filter");
+
+    FakeGenerator::install(FakeGenerator::writeFailure(tmp, "no_face66.sh", "no face", "error"));
+    Session s;
+    // Faust lists Filter first. The sections put Osc first.
+    check(loadAndSettle(s, R"(import("stdfaust.lib");
+g = hgroup("Filter", hslider("Level", 0.1, 0, 1, 0.01) + hslider("Tone", 0.2, 0, 1, 0.01));
+o = hgroup("Osc",    hslider("Level", 0.3, 0, 1, 0.01) + hslider("Tone", 0.4, 0, 1, 0.01));
+process = _ * (g + o), _ * (g + o);)", 4), "four controls, two names");
+    pump(50);
+
+    int oscBottom = 0, filterTop = 1 << 20;
+    juce::String cells;
+    bool apart = true;
+    for (int i = 0; i < s.editor.gridControlCountForTest(); ++i)
+    {
+        const auto r = s.editor.gridControlBoundsForTest(i);
+        cells << s.editor.gridControlGroupForTest(i) << "/" << s.editor.gridControlLabelForTest(i)
+              << " " << r.toString() << "; ";
+        apart = apart && ! r.isEmpty();
+        for (int j = 0; j < i; ++j)
+            apart = apart && ! r.intersects(s.editor.gridControlBoundsForTest(j));
+        if (s.editor.gridControlGroupForTest(i) == "Osc") oscBottom = juce::jmax(oscBottom, r.getBottom());
+        else                                               filterTop = juce::jmin(filterTop, r.getY());
+    }
+    check(apart, "every control has its own place: " + cells);
+    check(oscBottom <= filterTop, "Osc's controls are in Osc's section, above Filter's: " + cells);
+
+    ParamGridPanel* grid = nullptr;
+    for (auto* child : s.editor.getChildren())
+        if (auto* g = dynamic_cast<ParamGridPanel*>(child)) grid = g;
+    check(grid != nullptr, "the grid");
+    if (grid == nullptr) return;
+
+    // Loads groups that each have an "x", lays them out by these sections, and says which
+    // group's "x" each section got.
+    struct Wanted { const char* title; const char* group = ""; };
+    const auto arrange = [&](const juce::String& groups, int count, std::vector<Wanted> sections) {
+        check(loadAndSettle(s, "x = hslider(\"x\", 0.1, 0, 1, 0.01);\np = " + groups
+                                   + ";\nprocess = _ * p, _ * p;", count), groups);
+        UiIr::Layout ir;
+        ir.schema = 2;
+        for (const auto& wanted : sections)
+        {
+            UiIr::Section section;
+            section.id = section.title = wanted.title;
+            section.controls.push_back({ "x", "", "", wanted.group });
+            ir.sections.push_back(section);
+        }
+        grid->applyUiIr(ir);
+        std::map<int, juce::String> down;
+        for (int i = 0; i < s.editor.gridControlCountForTest(); ++i)
+        {
+            const auto r = s.editor.gridControlBoundsForTest(i);
+            down[r.getY() * 10000 + r.getX()] = s.editor.gridControlGroupForTest(i);
+        }
+        juce::StringArray got;
+        for (const auto& [at, group] : down) got.add(group);
+        return got.joinIntoString(" ");
+    };
+    const auto is = [](const juce::String& got, const juce::String& want, const juce::String& what) {
+        check(got == want, what + ": " + got);
+    };
+
+    is(arrange("vgroup(\"Osc\", x) + vgroup(\"Filter\", x) + vgroup(\"Amp\", vgroup(\"Env\", x))", 3,
+               { { "ENV" }, { "Voice" }, { "Osc" } }),
+       "Amp/Env Filter Osc", "a title keeps its own knob, and a renamed section gets the one left");
+    is(arrange("vgroup(\"Amp\", vgroup(\"Env\", x)) + vgroup(\"Filter\", vgroup(\"Env\", x))", 2,
+               { { "FILTER" }, { "AMP" } }),
+       "Filter/Env Amp/Env", "a title also names what its groups hold");
+    is(arrange("vgroup(\"Amp\", vgroup(\"Env\", x)) + vgroup(\"Env\", x)", 2, { { "ENV" }, { "Other" } }),
+       "Env Amp/Env", "the group with exactly that name comes first");
+    is(arrange("vgroup(\"Env\", vgroup(\"Amp\", x)) + vgroup(\"Filter\", vgroup(\"Env\", x))", 2,
+               { { "ENV" }, { "Other" } }),
+       "Filter/Env Env/Amp", "then one with that name inside another");
+    is(arrange("vgroup(\"Osc\", x) + vgroup(\"Filter\", x)", 2, { { "Osc", "Filter" }, { "Filter", "Osc" } }),
+       "Filter Osc", "a control's own group counts, not the title above it");
+}
+
 } // namespace
 
 int main()
@@ -5007,6 +5091,7 @@ int main()
     scenario63_droppedSampleOpensTheBrowser(tmp);
     scenario64_failuresOpenTheSheet(tmp);
     scenario65_theShellsOwnButtons(tmp);
+    scenario66_sameNameInTwoSections(tmp);
 
     tmp.deleteRecursively();
 
