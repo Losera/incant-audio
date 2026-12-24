@@ -511,7 +511,7 @@ void PromptPanel::openPathsCallout()
 {
     const PluginConfig cfg = PluginConfig::load();
 
-    struct PathsContent : juce::Component
+    struct PathsContent : juce::Component, juce::ComponentListener
     {
         juce::Label   scriptLabel { {}, "llm/generate.py" };
         juce::TextEditor scriptField;
@@ -520,6 +520,7 @@ void PromptPanel::openPathsCallout()
         juce::Label   resolvedLine;
         juce::TextButton saveButton { "Save" };
         juce::String savedScript, savedPy;
+        juce::Component::SafePointer<juce::Component> editor;
 
         // Escape: leave without saving what was typed. Leaving a field saves it, so put the
         // old text back first.
@@ -528,7 +529,10 @@ void PromptPanel::openPathsCallout()
             scriptField.setText(savedScript, juce::dontSendNotification);
             pyField.setText(savedPy, juce::dontSendNotification);
             if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+            {
+                box->setVisible(false);
                 box->dismiss();
+            }
         }
 
         PathsContent()
@@ -551,14 +555,33 @@ void PromptPanel::openPathsCallout()
             setSize(460, 226);   // five lines: a long path can take two
         }
 
+        ~PathsContent() override
+        {
+            if (editor != nullptr)
+                editor->removeComponentListener(this);
+        }
+
+        // This window keeps its place, which a smaller editor would cut off.
+        void componentMovedOrResized(juce::Component&, bool, bool wasResized) override
+        {
+            if (wasResized)
+                cancel();
+        }
+
         void parentHierarchyChanged() override
         {
-            if (findParentComponentOfClass<juce::AudioProcessorEditor>() == nullptr)
+            auto* e = findParentComponentOfClass<juce::AudioProcessorEditor>();
+            if (e == nullptr)
                 return;   // no look to take them from yet
-            for (auto* e : { &scriptField, &pyField })
+            if (editor == nullptr)
             {
-                applyThemeFont(*e, Theme::Type::body());
-                e->applyColourToAllText(e->findColour(juce::TextEditor::textColourId));
+                editor = e;
+                e->addComponentListener(this);
+            }
+            for (auto* field : { &scriptField, &pyField })
+            {
+                applyThemeFont(*field, Theme::Type::body());
+                field->applyColourToAllText(field->findColour(juce::TextEditor::textColourId));
             }
         }
 
