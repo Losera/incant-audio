@@ -4490,6 +4490,35 @@ void checkSheet(Session& s, const juce::String& state)
             check(false, state + ": a part of the sheet is " + child->getBounds().toString());
 }
 
+// A text box keeps Escape for itself unless told otherwise. A read-only one lets it go
+// on to the window, as a real key press would.
+void checkEscapeInEveryTextBox(Session& s, int atLeast)
+{
+    std::vector<juce::TextEditor*> boxes;
+    std::function<void(juce::Component&)> find = [&](juce::Component& root)
+    {
+        for (auto* child : root.getChildren())
+        {
+            if (auto* box = dynamic_cast<juce::TextEditor*>(child)) boxes.push_back(box);
+            find(*child);
+        }
+    };
+    find(s.editor);
+    check((int) boxes.size() >= atLeast, "text boxes found: " + juce::String((int) boxes.size()));
+
+    juce::String stuck;
+    for (auto* box : boxes)
+    {
+        s.editor.setCodeVisibleForTest(true);
+        const juce::KeyPress escape(juce::KeyPress::escapeKey);
+        if (! box->keyPressed(escape)) s.editor.keyPressed(escape);
+        pump(20);   // JUCE posts the callback
+        if (s.editor.codeVisibleForTest()) stuck << box->getTitle() << box->getTextToShowWhenEmpty() << "; ";
+    }
+    check(stuck.isEmpty(), "Escape closes the sheet from every one of them " + stuck);
+    s.editor.setCodeVisibleForTest(false);
+}
+
 void scenario64_failuresOpenTheSheet(const juce::File& tmp)
 {
     scenario("64. a failed patch opens the sheet, and the next run closes it",
@@ -4546,12 +4575,7 @@ void scenario64_failuresOpenTheSheet(const juce::File& tmp)
                   && ! s.editor.codeVisibleForTest(), "Escape closes it");
         check(! s.editor.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),
               "Escape is left alone when it is closed");
-        s.editor.setCodeVisibleForTest(true);
-        // Every text box keeps Escape for itself unless told otherwise, and the prompt
-        // has the focus after Ctrl+Enter.
-        s.editor.promptBoxForTest().keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
-        pump(50);
-        check(! s.editor.codeVisibleForTest(), "so does Escape while typing in the prompt");
+        checkEscapeInEveryTextBox(s, 2);
 
         check(loadAndSettle(s, kTinyPatch, 1), "a good patch goes live");
         pump(50);
@@ -4626,6 +4650,21 @@ void scenario64_failuresOpenTheSheet(const juce::File& tmp)
             check(! r.isEmpty() && ! r.intersects(p.editor.sheetBoundsForTest()),
                   name + " stays clear of the sheet: " + r.toString() + ", sheet " + p.editor.sheetBoundsForTest().toString());
     snapshot(p.editor, "64_failed_plan");
+
+    // Too short for the sheet and the plan together: the sheet may cover the plan, but
+    // it stays big enough to read.
+    p.editor.setSize(900, 420);
+    const auto shortSheet = p.editor.sheetBoundsForTest();
+    check(shortSheet.getHeight() >= 80 && shortSheet.getY() >= 44
+              && shortSheet.getBottom() <= p.editor.promptBarBoundsForTest().getY(),
+          "in a short window the sheet is still readable: " + shortSheet.toString());
+
+    // A real plan, whose rows bring four text boxes of their own.
+    FakeGenerator::install(FakeGenerator::writeRecommendation(tmp, "plan64b.sh"));
+    Session q;
+    q.editor.requestRecommendationForTest("a warm filter");
+    check(pumpUntil([&] { return q.editor.recommendationModuleCountForTest() > 0; }), "a plan to edit");
+    checkEscapeInEveryTextBox(q, 6);
 }
 
 void scenario65_theShellsOwnButtons(const juce::File& tmp)
