@@ -206,6 +206,52 @@ def test_a_failed_rebuild_puts_the_old_venv_back(tmp_path):
     assert config["python_path"] == str(shim / "python3")
 
 
+def _shim(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+
+
+@pytest.mark.parametrize("pip, kept", [
+    ('*ensurepip*) exit 0;; *"pip install"*) exit 1;;', True),   # pip can be added; offline
+    ("*pip*) exit 1;;", True),                                   # it can't, the packages are there
+    ("*pip*|*httpx*) exit 1;;", False),                          # nothing to keep
+])
+def test_a_venv_without_pip_is_replaced_only_if_it_has_no_packages(tmp_path, pip, kept):
+    package = _fake_package(tmp_path)
+    venv = tmp_path / "data/pluginforge/venv"
+    _shim(venv / "bin/python3", f'case "$*" in {pip} *import*pip*) exit 1;; esac')
+    out = subprocess.run(["bash", str(package / "install.sh")], env=_install_env(tmp_path),
+                         text=True, check=True, capture_output=True).stdout
+    assert ("Moved the old Python venv" not in out) == kept
+    config = json.loads((tmp_path / "config/pluginforge/config.json").read_text())
+    assert config["python_path"] == str(venv / "bin/python3")
+
+
+def test_a_dangling_venv_link_is_moved_and_replaced(tmp_path):
+    package = _fake_package(tmp_path)
+    venv = tmp_path / "data/pluginforge/venv"
+    venv.parent.mkdir(parents=True)
+    venv.symlink_to(tmp_path / "gone")
+    subprocess.run(["bash", str(package / "install.sh")], env=_install_env(tmp_path), check=True,
+                   capture_output=True)
+    assert (venv / "bin/python3").exists() and not venv.is_symlink()
+    [moved] = venv.parent.glob("venv.old-*")
+    assert moved.is_symlink() and not (tmp_path / "gone").exists()
+
+
+def test_without_a_venv_it_records_a_python_that_has_the_packages(tmp_path):
+    package = _fake_package(tmp_path)
+    shims = tmp_path / "shims"
+    for name, missing in (("python3", "*httpx*"), ("python3.14", "*httpx*"), ("python3.13", "none")):
+        _shim(shims / name, f'case "$*" in "-m venv"*|{missing}) exit 1;; *import*) exit 0;; esac\n'
+                            f'exec "{sys.executable}" "$@"')
+    env = {**_install_env(tmp_path), "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
+    subprocess.run(["bash", str(package / "install.sh")], env=env, check=True, capture_output=True)
+    config = json.loads((tmp_path / "config/pluginforge/config.json").read_text())
+    assert config["python_path"] == str(shims / "python3.13")
+
+
 def test_an_upgrade_keeps_a_good_venv(tmp_path):
     package = _fake_package(tmp_path)
     env = _install_env(tmp_path)

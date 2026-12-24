@@ -16,8 +16,9 @@ set -euo pipefail
 
 # 3.11 for tomllib. Checked before anything is copied: with an older one the install
 # would look fine and every generation would fail.
+candidates=(python3 python3.14 python3.13 python3.12 python3.11)
 python=""
-for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+for candidate in "${candidates[@]}"; do
   if "$candidate" -c 'import tomllib' >/dev/null 2>&1; then
     python="$candidate"
     break
@@ -51,7 +52,14 @@ generate_script="$data_dir/llm/generate.py"
 # not on whatever python3 (if any) a launcher-started DAW inherits.
 venv_dir="$data_dir/venv"
 python_bin=""
-venv_works() { "$venv_dir/bin/python3" -c 'import tomllib, pip' >/dev/null 2>&1; }
+has_packages() { "$1" -c 'import tomllib, httpx, dotenv' >/dev/null 2>&1; }
+# A venv made by another tool can lack pip and still hold every package. Add pip to it
+# instead of replacing it: offline, the new one would stay empty.
+venv_works() {
+  local py="$venv_dir/bin/python3"
+  { "$py" -c 'import tomllib' && { "$py" -c 'import pip' || "$py" -m ensurepip; }; } >/dev/null 2>&1 \
+    || has_packages "$py"
+}
 
 if ! venv_works; then
   # Whatever is there keeps an old Python through an upgrade, or was left half built.
@@ -62,7 +70,8 @@ if ! venv_works; then
     mv -T "$venv_dir" "$old_venv"
   fi
   if "$python" -m venv "$venv_dir" && venv_works; then
-    [[ -z "$old_venv" ]] || printf 'Moved the old Python venv to %s. You can delete it.\n' "$old_venv"
+    [[ -z "$old_venv" ]] || \
+      printf 'Moved the old Python venv to %s. Nothing uses it now. Look for files of yours before you delete it.\n' "$old_venv"
   else
     rm -rf "$venv_dir"   # only what the line above made
     [[ -z "$old_venv" ]] || mv -T "$old_venv" "$venv_dir"
@@ -79,7 +88,15 @@ if venv_works; then
            "$python_bin" "$data_dir/requirements.txt"
   fi
 else
-  python_bin="$(command -v "$python")"
+  # Any of them can already have the packages, not only the first one that is new enough.
+  system="$python"
+  for candidate in "${candidates[@]}"; do
+    if has_packages "$candidate"; then
+      system="$candidate"
+      break
+    fi
+  done
+  python_bin="$(command -v "$system")"
   printf 'WARNING: "%s -m venv" does not work; recording the system Python (%s).\n' "$python" "$python_bin"
   printf '         On Debian or Ubuntu, install python3-venv and run this again. Or install the deps yourself:\n'
   printf '         %q -m pip install -r %q\n' "$python_bin" "$data_dir/requirements.txt"
