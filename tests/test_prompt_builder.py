@@ -204,3 +204,19 @@ def test_generate_json_sizes_the_prompt_for_the_requested_provider(monkeypatch, 
     assert out["success"], out
     full = prompt_builder.SYSTEM_PROMPT_PATH.read_text()
     assert (set(full.split()) <= set(seen["system_prompt"].split())) is whole
+
+
+def test_the_ollama_context_can_be_set_in_dotenv(tmp_path):
+    """providers reads it when it is imported, so .env has to be loaded before that."""
+    import os
+    import shutil
+    import subprocess
+    import sys
+    shutil.copytree(ROOT / "llm", tmp_path / "llm")
+    (tmp_path / ".env").write_text("PLUGINFORGE_OLLAMA_NUM_CTX=4096\n")
+    env = {k: v for k, v in os.environ.items() if k != "PLUGINFORGE_OLLAMA_NUM_CTX"}
+    out = subprocess.run(
+        [sys.executable, "-c", "import generate, providers;"
+         "print(providers.PROVIDERS['ollama'].request_token_budget)"],
+        cwd=tmp_path / "llm", env=env, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "4096"

@@ -4,7 +4,7 @@
 # code is needed. The plugin's own provider menu is still a fixed list in
 # host/Source/PromptPanel.cpp.
 #
-# Required: kind, default_model, free, prompt_use, and base_url for openai_compat.
+# Required: kind, default_model, free, prompt_use, base_url for openai_compat, and env_var unless local.
 #   free = false        refused unless PLUGINFORGE_ALLOW_PAID=1 (ADR-012)
 #   prompt_use          "local"      prompts never leave the machine
 #                       "may_train"  the vendor says it may use prompts
@@ -80,6 +80,8 @@ notes = """
 Many ':free' models behind one key, but only about 50 free requests a day until the
 account has bought $10 of credit."""
 
+# prompt_use describes the default model. Ollama also offers models whose names end in
+# "-cloud", which run on its servers: choosing one sends prompts there.
 [ollama]
 kind = "openai_compat"
 # The stock qwen2.5-coder:7b has a 4,096-token context and silently truncates. This
