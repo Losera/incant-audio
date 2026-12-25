@@ -103,7 +103,7 @@ def build_graph() -> dict:
     #   - point-in-time / append-only trees (docs/sessions, docs/research,
     #     docs/records, the ADR log) — COLLABORATION.md §8;
     #   - bug stories, which their TOML record names (`forge check` looks for strays).
-    ANCHORS = {"CLAUDE.md", "COLLABORATION.md", "STATUS.md", "README.md",
+    ANCHORS = {"AGENTS.md", "CLAUDE.md", "COLLABORATION.md", "STATUS.md", "README.md",
                "OPEN_QUESTIONS.md", "PLUGIN_HEALTH_PLAN.md", "INTERFACE.md"}
 
     def excused(d: str) -> bool:

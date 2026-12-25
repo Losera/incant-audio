@@ -131,7 +131,7 @@ silent instance is less likely, not to imply the fix (a corrected global skill,
 **`/orient` covers session start; `/handoff` (ADR-028, 2026-08-21) covers session end.**
 At a landed change, a green `check.sh` level, or a `.claude/RESUME.md` near-limit trigger,
 write `.claude/HANDOFF.md` so the next session doesn't reconstruct this one from raw logs
-(AGENTS.md §11). `SessionStart` re-injects it automatically after `/clear`, compaction, or
+(ADR-028). `SessionStart` re-injects it automatically after `/clear`, compaction, or
 resume, and prints an explicit `NO HANDOFF ON DISK` line rather than silence when none
 exists — the same "silence is the one forbidden output" rule `/orient`'s digest already
 follows. It is untracked (`.gitignore`), overwritten in place, never more than one file. As

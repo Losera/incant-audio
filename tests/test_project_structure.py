@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 
 REQUIRED_FILES = [
+    "AGENTS.md",
     "CLAUDE.md",
     ".env.example",
     "host/CMakeLists.txt",

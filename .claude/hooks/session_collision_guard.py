@@ -3,7 +3,8 @@
 session may already be working in -- so two agents don't fight over one working
 tree, one git index, and one .claude/HANDOFF.md.
 
-AGENTS.md 6 ("Use a separate Git worktree when multiple agents work concurrently").
+The rule is docs/sessions/021-workflow-and-human-guide.md, "Concurrency": one worktree
+per session.
 This hook does not enforce that -- SessionStart has no decision control and this
 script never exits nonzero to block. Like handoff_injector.py, "teeth" here means
 an honest banner in EVERY reachable state, never silence (tools/status_digest.sh's

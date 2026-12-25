@@ -150,6 +150,7 @@ GUIDANCE = (
 ALLOWED_PATHS = (
     ".claude/HANDOFF.md",
     ".claude/RESUME.md",
+    "AGENTS.md",          # tracked; the owner asked for it on 2026-12-25
 )
 
 

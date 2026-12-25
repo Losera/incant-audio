@@ -299,6 +299,7 @@ class TestExtensionsDoNotReferenceDeletedFiles:
 # design (COLLABORATION.md §8) and are allowed to cite things that later got deleted,
 # same as git history. Add a file here only if it is meant to always be current.
 LIVE_DOC_FILES = [
+    ROOT / "AGENTS.md",
     ROOT / "CLAUDE.md",
     ROOT / "COLLABORATION.md",
     ROOT / "STATUS.md",
@@ -511,7 +512,7 @@ UNRELATED = str(ROOT / "README.md")
 WHOLE_TREE_ADD = "git " + "add " + "-A"
 # Same reason, same trick: the live hook blocks any Bash command containing this
 # literal, so writing it out would make this file un-greppable and un-editable
-# through Bash. It did exactly that while the rule was being added (ADR-046 §1.3).
+# through Bash. It did exactly that while the rule was being added (ADR-046 section 2).
 DECK_MERGE = "deck " + "land " + "42"
 DECK_EXEMPT = "deck " + "exempt " + "42"
 
@@ -524,10 +525,10 @@ class TestHooksStillHaveTeeth:
                          {"tool_name": "Bash", "tool_input": {"command": WHOLE_TREE_ADD}}) == 2
 
     def test_denylist_blocks_the_merge_command(self):
-        """`deck land` calls `gh pr merge --auto` (bin/deck:468). AGENTS.md §7 puts
+        """`deck land` calls `gh pr merge --auto` (bin/deck:468). COLLABORATION.md §7 puts
         that merge behind the human's semantic-diff review, and deck implements the
         review as two interrogated questions on a tty — which Claude answering
-        would defeat. ADR-046 §1.3."""
+        would defeat. ADR-046 section 2."""
         assert _run_hook("check_bash_denylist.py",
                          {"tool_name": "Bash", "tool_input": {"command": DECK_MERGE}}) == 2
 
@@ -783,7 +784,7 @@ class TestHooksDoNotOverreach:
         assert "check_unsolicited_markdown.py" in wired
 
     # Blocking the whole tool instead of the one merging subcommand would stop Claude
-    # preparing and verifying a PR at all, which is the work ADR-046 §1.3 assigns it.
+    # preparing and verifying a PR at all, which is the work ADR-046 section 2 assigns it.
     @pytest.mark.parametrize("command", [
         "deck check", "deck board", "deck pr", "deck verify 42",
         "deck run 118", "deck help land", "deck help exempt", "deck task ready 42",
@@ -1126,7 +1127,7 @@ def fake_checkout(tmp_path):
 
 
 class TestSessionCollisionGuardHasTeeth:
-    """AGENTS.md §6 (worktree per concurrent agent) has no enforcement — two
+    """One worktree per session (docs/sessions/021) has no enforcement — two
     sessions in one checkout share a working tree, an index, and one
     .claude/HANDOFF.md, and that last one bit this project on 2026-09-02: a
     session cleared and /handoff overwrote another effort's still-owed handoff.
