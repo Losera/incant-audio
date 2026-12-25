@@ -41,6 +41,7 @@ fine", "this is the standard pattern" do not land Tier 2 changes.
   `activeUI` TOCTOU, and the compile callback fires **before** `ready=true` so ParamPool
   labels and the new DSP publish together. That ordering fixed ~1,100 "setParamValue not
   found" errors the first TSan run exposed. Rationale: `docs/fixplan_pushtofaust_swap.md`.
+  `SwapModelTest` runs the swap in every order: a new step in it needs a scenario there.
 - **Parameters are declared once**, in `PluginProcessor::createParameterLayout()`.
   ParamPool looks them up by `ParamPool::slotId()` and must never create them — doing so
   trips `jassert(!state.isValid())` on every slot.

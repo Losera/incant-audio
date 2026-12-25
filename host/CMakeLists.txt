@@ -279,6 +279,38 @@ target_link_libraries(AuditionThreadingTest PRIVATE
     ${LIBFAUST_LIB}
 )
 
+# SwapModelTest -- the patch swap, run in every order (host/tests/SwapModelTest.cpp).
+# One source file that includes the engine's own .cpp files, because it renames std::atomic
+# and friends for them. It brings its own fake libfaust, so it doesn't link the real one.
+juce_add_console_app(SwapModelTest
+    PRODUCT_NAME "Swap Model Test"
+)
+
+target_sources(SwapModelTest PRIVATE
+    tests/SwapModelTest.cpp
+)
+
+target_compile_features(SwapModelTest PRIVATE cxx_std_17)
+
+target_compile_definitions(SwapModelTest PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+)
+
+# -O2, not the -O1 of its neighbours: it builds a whole processor for each order.
+target_compile_options(SwapModelTest PRIVATE -fsanitize=address -g -O2)
+target_link_options(SwapModelTest PRIVATE -fsanitize=address)
+
+target_link_libraries(SwapModelTest PRIVATE
+    juce::juce_audio_utils
+    juce::juce_dsp
+    juce::juce_gui_extra
+    juce::juce_audio_formats
+    juce::juce_recommended_config_flags
+    PluginForgeAssets
+)
+
 # OutputGuardTest -- behavioural tests for the audio-output safety net
 # (host/tests/OutputGuardTest.cpp). Separate console app so ASan/UBSan apply
 # only here. Deliberately links NOTHING but juce_audio_basics and
