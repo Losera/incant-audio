@@ -1,0 +1,9 @@
+title = "A sample loaded while another played could start partway through"
+severity = "low"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginForgeProcessor::loadAuditionSample`"
+found = 2026-12-25
+closed = 2026-12-25
+closed_by = ["test:host/tests/SwapModelTest.cpp::watch"]
+note = "the position was reset before the drain, so the block in flight put the old one back; past the new sample's end, nothing played"

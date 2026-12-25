@@ -249,12 +249,14 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     // done so are long gone. Hosts call prepareToPlay on sample-rate and
     // block-size changes, which can happen mid-performance.
     //
-    // The guard's filter state is cleared under the same bracket, because a compile that
-    // is finishing clears it too. If the bracket is shut, either no patch has played yet
+    // Echo and reverb tails go too, or the last sound before a stop would play again at the
+    // next start. The guard's filter state is cleared under the same bracket, because a
+    // compile that is finishing clears it too. If the bracket is shut, either no patch has played yet
     // or a swap is under way, and every swap clears both.
     if (faustEngine.enterAudio())
     {
         faustEngine.allNotesOff();
+        faustEngine.clearTails();
         outputGuard.reset();
         faustEngine.exitAudio();
     }
@@ -320,10 +322,9 @@ bool PluginForgeProcessor::isBusesLayoutSupported(const BusesLayout& layouts) co
 
 void PluginForgeProcessor::reset()
 {
-    // Only the note is cleared. The DSP's internal state (filter memory, delay
-    // lines) is deliberately left alone: FaustEngine has no per-patch reset that
-    // does not also re-init the instance, and re-initialising here would discard
-    // the tail the host is asking us to stop, not stop it cleanly.
+    // Only the note is cleared. The DSP's internal state (filter memory, delay lines)
+    // is deliberately left alone: a tail may ring on when the transport stops.
+    // prepareToPlay() is where it is cleared.
     faustEngine.silenceVoice();
     auditionPos.store(0, std::memory_order_relaxed);
 }
@@ -338,7 +339,6 @@ void PluginForgeProcessor::loadAuditionSample(const juce::File& wavFile)
     // (seq_cst load of audioBusy) sees that processBlock's fetch_add and spins
     // until it completes. If the load reads false, the read path is not taken.
     auditionActive.store(false, std::memory_order_seq_cst);
-    auditionPos.store(0, std::memory_order_relaxed);
 
     if (! wavFile.existsAsFile())
         return;
@@ -387,6 +387,9 @@ void PluginForgeProcessor::loadAuditionSample(const juce::File& wavFile)
     // performs before swapping activeDSP.
     faustEngine.drainAudioBusy();
 
+    // After the drain: a block still playing the old sample stores its position when it
+    // ends, and the new sample would start there (PF-097).
+    auditionPos.store(0, std::memory_order_relaxed);
     auditionBuffer = std::move(loaded);
     auditionModeValue.store(auditionBuffer.getNumSamples() > 0
                                 ? static_cast<int>(AuditionMode::OneShot)
@@ -556,11 +559,11 @@ void PluginForgeProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     // AudioBuffer; we read it with an atomic position (no allocation on audio
     // thread, no lock, no I/O — just a memcpy from a pre-existing buffer).
     //
-    // SUBTLE: auditionPos is ONLY written by this audio-thread code (reset to 0
-    // by loadAuditionSample / setAuditionActive on the message thread, but the
-    // store is relaxed and we tolerate one stale read — worst case, we read a
-    // slightly old position and the sample loops sooner or later than intended
-    // by one block, which is inaudible at 512 samples / 48 kHz).
+    // SUBTLE: auditionPos is written here and, to restart the sample, off this thread.
+    // loadAuditionSample does that after the drain, so no block can undo it.
+    // setAuditionMode, setAuditionActive, retriggerAudition and reset() don't drain: a
+    // block in flight at that moment can undo the restart, and the sample then carries
+    // on from where it was.
     // seq_cst: part of the Dekker handshake with loadAuditionSample's seq_cst
     // store(false). In the seq_cst total order, if this load reads true (stale),
     // it is ordered before that store — which means loadAuditionSample's drain

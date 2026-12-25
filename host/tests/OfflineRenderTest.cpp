@@ -1188,6 +1188,35 @@ void checkAudioThreadPaths()
                   + juce::String(before.rms[0], 5) + " then " + juce::String(after.rms[0], 5) + ")");
     }
 
+    // The echo of what played before a stop must not come back at the next start.
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, "process = @(4800), @(4800);"), "an echo is live");
+
+        juce::AudioBuffer<float> buffer(2, kBlockSize);
+        juce::MidiBuffer midi;
+        const auto loudest = [&](float input)      // over 100 ms and a bit, the echo's length
+        {
+            float peak = 0.0f;
+            for (int done = 0; done < 4800 + kBlockSize; done += kBlockSize)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    juce::FloatVectorOperations::fill(buffer.getWritePointer(ch), input, kBlockSize);
+                onAudioThread([&] { p.processBlock(buffer, midi); });
+                peak = std::max(peak, buffer.getMagnitude(0, kBlockSize));
+            }
+            return peak;
+        };
+
+        loudest(0.5f);
+        check(loudest(0.0f) > 0.1f, "it plays on after its input falls silent");
+        loudest(0.5f);
+        p.releaseResources();
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loudest(0.0f) < 1.0e-6f, "but not after the host stops and starts");
+    }
+
     // The swap starts while a block is halfway through. That block must finish on the old
     // patch: the drain in FaustEngine::runCompile is waiting for it. Holding the section
     // open here parks the compile worker in that drain, so this is the same order every run.

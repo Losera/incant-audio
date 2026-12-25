@@ -1,0 +1,9 @@
+title = "Stopping and starting the host replayed the last echo or reverb tail"
+severity = "low"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginForgeProcessor::prepareToPlay`"
+found = 2026-12-25
+closed = 2026-12-25
+closed_by = ["test:host/tests/OfflineRenderTest.cpp::checkAudioThreadPaths"]
+note = "hidden until PF-094 was fixed, because the patch itself was lost"

@@ -211,6 +211,11 @@ public:
     void noteOff(int note);
     void allNotesOff();
 
+    // Empties the live patch's delay lines and filter memory and keeps its knobs
+    // (instanceClear, faust/dsp/dsp.h:137-138). Call it inside the bracket too, but
+    // from prepareToPlay(), not from a block: a long delay is a lot of memory to clear.
+    void clearTails();
+
     // allNotesOff() for a caller that is NOT already inside the bracket: reset(),
     // which hosts call when the transport stops.
     //

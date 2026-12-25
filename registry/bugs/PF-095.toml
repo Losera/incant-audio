@@ -5,5 +5,5 @@ lane = "S1 Backend"
 where = "`FaustEngine::process`, `ParamPool::pushToFaust`"
 found = 2026-12-25
 closed = 2026-12-25
-closed_by = ["test:host/tests/OfflineRenderTest.cpp::checkAudioThreadPaths"]
+closed_by = ["test:host/tests/OfflineRenderTest.cpp::checkAudioThreadPaths", "test:host/tests/SwapModelTest.cpp::audioBlock"]
 note = "one dry block from an effect; whatever the host left in the buffer from an instrument"

@@ -18,7 +18,8 @@
 //   4. Whenever `ready` is true, the DSP, its labels, its voice zones and its channel counts
 //      belong together.
 //   5. A block that got in is played by one patch from start to end: knobs pushed, compute()
-//      called once. A block that didn't leaves the engine alone.
+//      called once, notes heard, the output guard run before it leaves. A block that didn't
+//      leaves the engine alone.
 //   6. Nobody waits for ever, and at the end the newest patch that compiled is live, at the
 //      host's rate, with nothing leaked.
 //   7. The four operations of each "lower my flag, then look at yours" handshake are
@@ -31,7 +32,8 @@
 //     that fair, by the C++ memory model. It is an argument, not a run on such a CPU.
 //   * A thread is stopped only at a modelled operation, inside a live fake DSP, or before a
 //     knob is written. Plain memory is watched only where a rule above names it, and in
-//     OutputGuard: a race on FaustEngine::sr or currentNote shows up only by its result.
+//     OutputGuard. A race on FaustEngine::sr shows up only by its result, and one on
+//     currentNote not at all.
 //   * Only the std types renamed below are modelled. If the swap starts using another one
 //     (a fence, a shared_mutex, a JUCE lock), add it to ModelThreads.h.
 //   * libfaust, JUCE's own threads and the host are not modelled.
@@ -149,6 +151,8 @@ struct FakeDsp : llvm_dsp
     std::unique_ptr<float[]> zones;
     llvm_dsp_factory*        madeBy = nullptr;
     bool                     published = false;
+    bool                     oldRateInside = false;   // delay lines still hold the old rate
+    bool                     tail = false;            // or what played before
     int                      inside = -1;       // the thread in a method of this DSP
     model::Touched           last;
 
@@ -193,8 +197,8 @@ struct FakeDsp : llvm_dsp
     int  getNumOutputs() override { return outs; }
     int  getSampleRate() override { return rate; }
     void init(int sr) override              { use("init", [&] { rate = sr; }); }
-    void instanceConstants(int sr) override { use("instanceConstants", [&] { rate = sr; }); }
-    void instanceClear() override           { use("instanceClear", [] {}); }
+    void instanceConstants(int sr) override { use("instanceConstants", [&] { rate = sr; oldRateInside = true; }); }
+    void instanceClear() override           { use("instanceClear", [&] { oldRateInside = tail = false; }); }
     void buildUserInterface(UI* ui) override
     {
         use("buildUserInterface", [&]
@@ -208,6 +212,9 @@ struct FakeDsp : llvm_dsp
     }
     void compute(int count, float** in, float** out) override;
 
+    bool instrument() const { return std::count(controls.begin(), controls.end(), "gate") > 0; }
+    int  knobs() const      { return (int) controls.size() - (instrument() ? 3 : 0); }
+    float gate() const      { return zones[(size_t) (std::find(controls.begin(), controls.end(), "gate") - controls.begin())]; }
     bool owns(const float* zone) const { return zone >= zones.get() && zone < zones.get() + controls.size(); }
 };
 
@@ -235,11 +242,15 @@ struct Section
     bool     readingSample = false;
     FakeDsp* pushedTo = nullptr;
     int      pushed = 0, computed = 0;
+    bool     note = false;        // this block brings a note
+    bool     guarded = false;     // the output guard has run since compute()
 };
 
 struct World
 {
+    std::unique_ptr<PluginForgeProcessor> owned;
     PluginForgeProcessor* p = nullptr;
+    bool        silenced = false;     // the host has asked for silence, so a gate may be down
     Section     section[model::kThreads];
     bool        loadingSample = false;
     model::Touched guard;            // OutputGuard's filter state, which is plain memory
@@ -271,10 +282,9 @@ void checkBelongsTogether(const char* when)
             if (! dsp->owns(info.zone) || dsp->controls[(size_t) (info.zone - dsp->zones.get())] != info.label)
                 violated("ready with another patch's labels" + at);
         }
-    const bool instrument = std::count(dsp->controls.begin(), dsp->controls.end(), "gate") > 0;
-    if (labelled != dsp->controls.size() - (instrument ? 3 : 0))
+    if ((int) labelled != dsp->knobs())
         violated("ready with labels missing" + at);
-    if (e.voiceValid.value != instrument)
+    if (e.voiceValid.value != dsp->instrument())
         violated("ready with another patch's voice" + at);
     for (auto* zone : { e.voiceGate.value, e.voiceFreq.value, e.voiceGain.value })
         if (zone != nullptr && ! dsp->owns(zone))
@@ -303,7 +313,11 @@ void watch(const model::Event& ev)
             mine.counted = true;
         }
         else if (ev.op == Op::sub)
+        {
+            if (mine.computed > 0 && ! mine.guarded)
+                violated("a block left without going through the output guard");
             mine.counted = mine.in = mine.readingSample = false;
+        }
         else
         {
             seqCst("the drain's look at audioBusy");
@@ -344,6 +358,8 @@ void watch(const model::Event& ev)
         }
         else if (ev.op == Op::store && ev.value == 0)
             seqCst("lowering auditionActive");
+        else if (ev.op == Op::store && w.loadingSample && w.p->auditionPos.value != 0)
+            violated("a new sample starts partway through");
     }
     else if (ev.where == &w.p->outputGuard.muted)
     {
@@ -351,6 +367,13 @@ void watch(const model::Event& ev)
         if (! w.guard.orderedBeforeNow())
             violated("two threads use OutputGuard's filter state with nothing ordering them");
         w.guard.now();
+        mine.guarded = mine.guarded || (mine.in && ev.op == Op::load && mine.computed > 0);
+    }
+    else if (ev.where == &w.p->matchGain || ev.where == &w.p->loudnessMeter.heard)
+    {
+        // The compile callback sets gainNow and resets the meter, both plain memory.
+        if (ev.thread == kAudio && ! mine.in)
+            violated("a block uses the volume match outside enterAudio()/exitAudio()");
     }
     else if (ev.where == &w.p->auditionModeValue)
     {
@@ -405,6 +428,8 @@ constexpr Fault kFaults[] = {
     { "a new sample skips the drain",         "a sample is replaced while it plays", "the sample was replaced while a block was reading it" },
     { "a new sample leaves the old one on",   "a sample is replaced while it plays", "the sample was replaced while a block was reading it" },
 };
+
+constexpr const char* kCrash = "the test itself crashes";
 
 bool tamper(Op op, const void* where, std::memory_order& order, long long& value)
 {
@@ -468,6 +493,13 @@ void FakeDsp::compute(int count, float** in, float** out)
     if (! s.in)
         violated("compute() outside enterAudio()/exitAudio()");
     ++s.computed;
+    if (s.pushed != knobs())
+        violated("a block is played before every knob was written");
+    if (s.note && instrument() && ! w.silenced && gate() != 1.0f)
+        violated("a block brought a note, and the instrument didn't get it");
+    if (oldRateInside)
+        violated("a patch plays what it remembers from another sample rate");
+    tail = true;
     use("compute", [&]
     {
         if (s.pushedTo != nullptr && s.pushedTo != this)
@@ -546,6 +578,7 @@ void audioBlock(bool withNotes)
 {
     auto& s = w.section[kAudio];
     s = {};
+    s.note = withNotes;
     juce::AudioBuffer<float> buffer(2, kBlock);
     for (int ch = 0; ch < 2; ++ch)
         juce::FloatVectorOperations::fill(buffer.getWritePointer(ch), 0.5f, kBlock);
@@ -610,6 +643,16 @@ void loadSample(const juce::File& f)
     w.loadingSample = false;
 }
 
+// One block with nothing else going on.
+void playAlone(bool withNotes)
+{
+    sched().start(kAudio, [withNotes] { audioBlock(withNotes); });
+    sched().finish(kAudio);
+    if (! w.section[kAudio].entered)
+        violated("the engine turns a block away with no swap going on");
+}
+void muteAsIfItHadTripped() { w.p->outputGuard.muted.value = true; }
+
 // JUCE holds a lock around both sides of this in the Standalone
 // (juce_AudioProcessorPlayer.cpp:363-402), and a VST3 host may not process while it
 // activates, so blocks and prepareToPlay never overlap. Loading patches can overlap either.
@@ -620,6 +663,23 @@ void restartHost(double rate)
     prepare(rate);
 }
 
+// A held note and a tripped guard must not outlive the restart. The patch, and Generate, must.
+void restartAnInstrument()
+{
+    playAlone(true);
+    muteAsIfItHadTripped();
+    restartHost(kRate);
+    if (live() == nullptr || live()->gate() != 0.0f)
+        violated("a held note drones on after the host restarts");
+    if (live() != nullptr && live()->tail)
+        violated("an old tail plays again after the host restarts");
+    if (w.p->outputGuard.muted.value)
+        violated("still muted after the host restarts");
+    playAlone(true);
+    muteAsIfItHadTripped();
+    load("2 2 gain cutoff mix");
+}
+
 const std::vector<Scenario>& scenarios()
 {
     static const std::vector<Scenario> all {
@@ -628,15 +688,16 @@ const std::vector<Scenario>& scenarios()
         { "an effect becomes an instrument",  kMono,  1, true,  [] { load(kSynth); }, kSynth },
         { "two loads in a row",               kFx,    1, false, [] { load(kOther); load(kMono); }, kMono },
         { "a load that doesn't compile",      kFx,    1, false, [] { load(kOther); load("bad"); }, nullptr },
-        { "the transport stops mid-swap",     kSynth, 1, true,  [] { load(kSynth); later(); w.p->reset(); }, kSynth },
+        { "the transport stops mid-swap",     kSynth, 1, true,  [] { load(kSynth); later(); w.silenced = true; w.p->reset(); }, kSynth },
         { "the rate changes while playing",   kFx,    2, false, [] { w.p->faustEngine.prepare(96000.0, kBlock); }, kFx, 96000.0 },
         { "the rate changes mid-swap",        kFx,    0, false, [] { load(kOther); prepare(96000.0); }, kOther, 96000.0 },
         { "the rate changes in the first compile", "", 0, false, [] { load(kFx); prepare(96000.0); }, kFx, 96000.0 },
         { "the host stops and starts",        kFx,    0, false, [] { restartHost(kRate); }, kFx },
+        { "the host restarts an instrument",  kSynth, 0, false, restartAnInstrument, kOther },
         { "the host restarts mid-swap",       kFx,    0, false, [] { load(kOther); restartHost(kRate); }, kOther },
         { "a sample is replaced while it plays", kFx, 2, false, [] { loadSample(shortSample); }, kFx },
         { "a sample is replaced mid-swap",    kFx,    1, false, [] { load(kOther); loadSample(shortSample); }, kOther },
-        { "the plugin closes mid-swap",       kFx,    0, false, [] { load(kOther); load(kMono); later(); w.p->faustEngine.shutdown(); }, nullptr },
+        { "the plugin closes mid-swap",       kFx,    0, false, [] { load(kOther); load(kMono); later(); w.owned.reset(); }, nullptr },
     };
     return all;
 }
@@ -657,6 +718,8 @@ void checkTheEnd(const Scenario& s)
                  + std::to_string((int) s.endRate));
     if (liveDsps.size() != 1 || liveFactories != 1)
         violated("an old patch was not freed");
+    if (w.p->outputGuard.muted.value)
+        violated("the new patch is still muted by the old one's trip");
 }
 
 void once(const Scenario& s)
@@ -666,8 +729,9 @@ void once(const Scenario& s)
         section = {};
     w.guard = {};
     w.readyBeforeCounting = {};
-    auto owned = std::make_unique<PluginForgeProcessor>();
-    w.p = owned.get();
+    w.silenced = false;
+    w.owned = std::make_unique<PluginForgeProcessor>();
+    w.p = w.owned.get();
     auto& e = w.p->faustEngine;
     auto& names = sched().names;
     names = { { &e.ready, "ready" }, { &e.audioBusy, "audioBusy" }, { &e.activeDSP, "activeDSP" },
@@ -694,16 +758,17 @@ void once(const Scenario& s)
     s.message();
     if (s.blocks > 0)
         sched().finish(kAudio);
-    waitForWorker();
+    if (w.owned != nullptr)
+        waitForWorker();
     sched().end();
 
-    checkTheEnd(s);
-    sched().start(kAudio, [&s] { audioBlock(s.notes); });
-    sched().finish(kAudio);
-    if (! w.section[kAudio].entered)
-        violated("the engine turns every block away at the end");
-
-    owned.reset();
+    if (w.owned != nullptr)
+    {
+        w.silenced = false;
+        checkTheEnd(s);
+        playAlone(s.notes);
+    }
+    w.owned.reset();
     w.p = nullptr;
     if (! liveDsps.empty() || liveFactories != 0)
         violated("closing the plugin left a patch behind");
@@ -737,6 +802,10 @@ int runScenario(const Scenario& s, const std::string& fault)
         std::printf("cannot write the samples\n");
         return 1;
     }
+
+    alarm(600);                   // a loop with no modelled operation in it would never end
+    if (fault == kCrash)
+        std::abort();
 
     w.fault = fault;
     const char* deeper = std::getenv("PF_SWAP_SWITCHES");
@@ -776,20 +845,31 @@ int main(int argc, char** argv)
         return 2;
     }
 
+    // Not juce::ChildProcess: it reports 0 for a child that a signal killed
+    // (juce_SharedCode_posix.h:1222-1241), so a crash would count as a pass.
     struct Job
     {
-        juce::StringArray command;
-        juce::String      label;
-        const char*       caught;      // null when nothing may be wrong
-        juce::String      output;
-        int               exitCode = -1;
+        std::string scenario, fault;
+        const char* caught;            // null when nothing may be wrong
+        std::string output;
+        int         status = -1;       // as waitpid gives it
+
+        bool finished(int code) const { return status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == code; }
+        bool ok() const
+        {
+            if (fault == kCrash)
+                return WIFSIGNALED(status) && ! finished(0);
+            return caught == nullptr ? finished(0)
+                                     : finished(3) && output.find(caught) != std::string::npos;
+        }
     };
     std::vector<Job> jobs;
     const auto self = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName();
     for (const auto& s : scenarios())
-        jobs.push_back({ { self, s.name }, s.name, nullptr, {}, -1 });
+        jobs.push_back({ s.name, "", nullptr, {}, -1 });
     for (const auto& f : kFaults)
-        jobs.push_back({ { self, f.scenario, f.name }, f.name, f.caught, {}, -1 });
+        jobs.push_back({ f.scenario, f.name, f.caught, {}, -1 });
+    jobs.push_back({ "the host stops and starts", kCrash, "", {}, -1 });
 
     std::atomic<size_t> next { 0 };
     std::vector<std::thread> pool;
@@ -798,12 +878,16 @@ int main(int argc, char** argv)
         {
             for (size_t j = next++; j < jobs.size(); j = next++)
             {
-                juce::ChildProcess child;
-                if (! child.start(jobs[j].command))
+                // "exec", so the status is the test's own and not a shell's.
+                const auto command = "exec \"" + self.toStdString() + "\" \"" + jobs[j].scenario
+                                   + "\" \"" + jobs[j].fault + "\" 2>&1";
+                FILE* child = popen(command.c_str(), "re");
+                if (child == nullptr)
                     continue;
-                jobs[j].output = child.readAllProcessOutput();
-                child.waitForProcessToFinish(-1);
-                jobs[j].exitCode = static_cast<int>(child.getExitCode());
+                char text[4096];
+                for (size_t n; (n = std::fread(text, 1, sizeof(text), child)) > 0;)
+                    jobs[j].output.append(text, n);
+                jobs[j].status = pclose(child);
             }
         });
     for (auto& t : pool)
@@ -813,16 +897,15 @@ int main(int argc, char** argv)
     int failures = 0;
     for (const auto& j : jobs)
     {
-        const bool ok = j.caught == nullptr ? j.exitCode == 0
-                                            : j.exitCode == 3 && j.output.contains(j.caught);
-        const auto last = juce::StringArray::fromLines(j.output.trimEnd());
+        const bool ok = j.ok();
+        const auto last = juce::StringArray::fromLines(juce::String(j.output).trimEnd());
         std::printf("  [%s] %s%s\n", ok ? "OK" : "FAIL",
-                    j.caught == nullptr ? j.label.toRawUTF8() : ("broken on purpose, and caught: " + j.label).toRawUTF8(),
+                    j.caught == nullptr ? j.scenario.c_str() : ("broken on purpose, and caught: " + j.fault).c_str(),
                     ok && j.caught == nullptr ? (" -- " + last[last.size() - 1].trim()).toRawUTF8() : "");
         if (! ok)
         {
             ++failures;
-            std::printf("exit code %d\n%s\n", j.exitCode, j.output.toRawUTF8());
+            std::printf("wait status 0x%x\n%s\n", (unsigned) j.status, j.output.c_str());
         }
     }
     std::printf("\n%s\n", failures == 0 ? "PASS" : "FAIL");

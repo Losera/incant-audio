@@ -280,7 +280,7 @@ public:
     // Thread-safety handshake (matches the compile-worker idiom):
     //   1. auditionActive = false (seq_cst) — gates new entrants
     //   2. FaustEngine::drainAudioBusy()   — waits for in-flight processBlock
-    //   3. auditionBuffer = std::move(...)  — safe: no reader can be inside
+    //   3. auditionPos = 0, auditionBuffer = std::move(...)  — safe: no reader can be inside
     //   4. auditionActive = true (seq_cst)  — re-enables reads of the new buffer
     //
     // The seq_cst load of auditionActive in processBlock, paired with the seq_cst
@@ -293,8 +293,8 @@ public:
     // drains audioBusy, then moves it into auditionBuffer. The sample browser calls
     // it from its worker so file decoding never blocks the message thread.
     //
-    // auditionPos is atomic, relaxed, only written by the audio thread; reset to
-    // 0 on every load/set. auditionActive is atomic and written only on the
+    // auditionPos is atomic, relaxed, advanced by the audio thread and reset to 0 on
+    // every load/set (see processBlock for what that can miss). auditionActive is atomic and written only on the
     // message thread.
     void loadAuditionSample(const juce::File& wavFile);
     enum class AuditionMode { Stopped = 0, OneShot = 1, Loop = 2 };
@@ -496,8 +496,8 @@ private:
     // true (seq_cst). processBlock's seq_cst load of auditionActive pairs with
     // the seq_cst store to form the handshake. (See loadAuditionSample header.)
     //
-    // auditionPos is atomic, relaxed, only written by the audio thread; reset to
-    // 0 on every load/set call. auditionActive is atomic, seq_cst on the write
+    // auditionPos is atomic, relaxed, advanced by the audio thread and reset to 0 on
+    // every load/set call. auditionActive is atomic, seq_cst on the write
     // side, seq_cst on the read side in processBlock, relaxed in isAuditionActive
     // (a UI snapshot, not part of the handshake).
     std::atomic<bool> auditionActive { false };

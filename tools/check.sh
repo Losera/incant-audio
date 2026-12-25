@@ -252,8 +252,8 @@ level_full() {
     # required to build this repo at all, not a new one -- still deterministic
     # and fast (well under a second).
     # SwapModelTest runs the patch swap in every order instead of the one the machine
-    # picks, and breaks the protocol on purpose to show each break is caught. Under a
-    # minute on four cores.
+    # picks, and breaks the protocol on purpose to show each break is caught. About
+    # a minute on four cores.
     local pure
     for pure in OutputGuardTest ParamMapTest StatePersistenceTest ParamIdentityTest \
                 NoteRingTest ValidationGateTest SoundfetchClientTest \

@@ -569,6 +569,12 @@ void FaustEngine::allNotesOff()
     currentNote = -1;
 }
 
+void FaustEngine::clearTails()
+{
+    if (auto* dsp = activeDSP.load(std::memory_order_acquire))
+        dsp->instanceClear();
+}
+
 void FaustEngine::silenceVoice()
 {
     // The bracket is the whole point: without it this races the compile worker
