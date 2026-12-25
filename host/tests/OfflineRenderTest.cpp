@@ -1170,6 +1170,56 @@ void checkAudioThreadPaths()
         audio.join();
         check(allLoaded && allRendered, "six patches swapped in while audio ran, and each one rendered");
     }
+
+    // A host stops the plugin and starts it again at the same rate: VST3 setActive(false)
+    // then (true) (juce_audio_plugin_client_VST3.cpp:2569-2598), or the Standalone reopening
+    // its audio device (juce_AudioProcessorPlayer.cpp:363-389).
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, kPlainGain), "a patch is live before the host stops");
+        const auto before = renderPerChannel(p, kSampleRate, kBlockSize, 20);
+
+        p.releaseResources();
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        const auto after = renderPerChannel(p, kSampleRate, kBlockSize, 20);
+        check(p.isDspReadyForTest() && std::abs(after.rms[0] - before.rms[0]) < 1.0e-3f,
+              juce::String("and still plays after the host stops and starts (rms ")
+                  + juce::String(before.rms[0], 5) + " then " + juce::String(after.rms[0], 5) + ")");
+    }
+
+    // The swap starts while a block is halfway through. That block must finish on the old
+    // patch: the drain in FaustEngine::runCompile is waiting for it. Holding the section
+    // open here parks the compile worker in that drain, so this is the same order every run.
+    {
+        FaustEngine engine;
+        engine.prepare(kSampleRate, kBlockSize);
+        std::atomic<int> compiled { 0 };
+        const auto cb = [&](const FaustEngine::ParamList&, const std::string&) { ++compiled; };
+        const auto waitFor = [](auto&& done)
+        {
+            for (int ms = 0; ms < 15000 && ! done(); ++ms)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return done();
+        };
+
+        engine.compile(kPlainGain, cb);
+        check(waitFor([&] { return engine.isReady(); }), "a first patch is live in the bare engine");
+
+        const bool entered = engine.enterAudio();
+        engine.compile(kMonoGain, cb);
+        check(entered && waitFor([&] { return ! engine.isReady(); }), "a swap starts inside a block");
+
+        juce::AudioBuffer<float> buffer(2, kBlockSize);
+        for (int ch = 0; ch < 2; ++ch)
+            juce::FloatVectorOperations::fill(buffer.getWritePointer(ch), 0.5f, kBlockSize);
+        onAudioThread([&] { engine.process(buffer); });
+        check(compiled.load() == 1, "the swap waits for that block");
+        check(buffer.getSample(0, kBlockSize - 1) != 0.5f, "and the block still goes through the old patch");
+        if (entered)
+            engine.exitAudio();
+        check(waitFor([&] { return compiled.load() == 2 && engine.isReady(); }), "then the new patch goes live");
+    }
     std::printf("\n");
 }
 

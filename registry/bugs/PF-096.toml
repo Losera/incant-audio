@@ -1,0 +1,9 @@
+title = "A sample-rate change during the very first compile could be lost"
+severity = "low"
+status = "fixed"
+lane = "S1 Backend"
+where = "`FaustEngine::prepare`"
+found = 2026-12-25
+closed = 2026-12-25
+closed_by = ["test:host/tests/SwapModelTest.cpp::checkTheEnd"]
+note = "a window of microseconds; the patch then ran at the old rate until the next one"

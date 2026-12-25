@@ -248,7 +248,16 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     // zone keeps its 1 and only MIDI can clear it, but the events that would have
     // done so are long gone. Hosts call prepareToPlay on sample-rate and
     // block-size changes, which can happen mid-performance.
-    faustEngine.silenceVoice();
+    //
+    // The guard's filter state is cleared under the same bracket, because a compile that
+    // is finishing clears it too. If the bracket is shut, either no patch has played yet
+    // or a swap is under way, and every swap clears both.
+    if (faustEngine.enterAudio())
+    {
+        faustEngine.allNotesOff();
+        outputGuard.reset();
+        faustEngine.exitAudio();
+    }
 
     // If a session was restored before the host told us the sample rate (setState
     // can precede prepareToPlay), the restore recompile was deferred to here so the
@@ -285,7 +294,7 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
 void PluginForgeProcessor::releaseResources()
 {
-    faustEngine.release();
+    // Nothing to free, and the patch must still be there when the host starts again.
 }
 
 bool PluginForgeProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -537,7 +546,7 @@ void PluginForgeProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             faustEngine.noteOff(ev.note);
     }
 
-    paramPool.pushToFaust(faustEngine);
+    paramPool.pushToFaust();
 
     // ── Sample audition: feed pre-loaded WAV through the live DSP ──────────
     // When auditionActive is true, the input buffer is overwritten with the

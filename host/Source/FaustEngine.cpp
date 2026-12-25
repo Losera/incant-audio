@@ -631,18 +631,14 @@ void FaustEngine::prepare(double sampleRate, int blockSize)
 {
     const bool rateChanged = (sampleRate != sr);
 
-    sr    = sampleRate;
-    block = blockSize;
-
     // Output staging for arity mismatches, sized HERE because process() is the
     // audio thread and setSize allocates. Deliberately above the !rateChanged
     // early return: a host may change the block size while keeping the sample
     // rate (device buffer-size change is the common case), and a scratch buffer
     // sized for the old block would be overrun by the new one.
     //
-    // Not guarded by the drain below. JUCE contracts prepareToPlay and
-    // processBlock as non-concurrent, which is the same assumption the sr/block
-    // stores above already make.
+    // Not guarded by the drain below: JUCE contracts prepareToPlay and
+    // processBlock as non-concurrent.
     scratch.setSize(kMaxChannels, blockSize, /*keepExistingContent*/ false,
                     /*clearExtraSpace*/ true, /*avoidReallocating*/ false);
 
@@ -655,10 +651,6 @@ void FaustEngine::prepare(double sampleRate, int blockSize)
     if (! rateChanged)
         return;
 
-    // Nothing live to re-init. A later compile() will init at the new rate.
-    if (activeDSP.load(std::memory_order_acquire) == nullptr)
-        return;
-
     // Same drain protocol as compile() steps 1-2, and for the same reason: the
     // audio thread may be inside process() right now, and instanceConstants
     // rewrites the very state compute() is reading.
@@ -666,15 +658,17 @@ void FaustEngine::prepare(double sampleRate, int blockSize)
     // compileMutex is taken FIRST so this cannot interleave with a compile's own
     // swap. Neither is ever held on the audio thread, so this cannot block it —
     // the audio thread only ever touches the ready/audioBusy atomics.
+    //
+    // SUBTLE: `sr` and activeDSP are both read under the lock, with no early exit for
+    // "nothing is live yet". A first compile may already have called init(sr) and not
+    // published its DSP: it would go live at the old rate, and nobody would correct it.
     std::lock_guard<std::mutex> lock(compileMutex);
+    sr = sampleRate;
 
-    // Re-read under the lock: a compile could have swapped or cleared the pointer
-    // between the check above and here.
+    // Nothing live to re-init. A later compile() will init at the new rate.
     llvm_dsp* dsp = activeDSP.load(std::memory_order_acquire);
     if (dsp == nullptr)
         return;
-
-    const bool wasReady = ready.load(std::memory_order_seq_cst);
 
     // Step 1: no NEW audio-thread section may start. seq_cst for the same
     // store->load handshake reason spelled out in compile().
@@ -695,21 +689,15 @@ void FaustEngine::prepare(double sampleRate, int blockSize)
     dsp->instanceConstants(static_cast<int>(sr));
     dsp->instanceClear();
 
-    // Step 4: republish. Only restore ready if it was set — a rate change must not
-    // bring a DSP live that the swap protocol had deliberately parked.
-    if (wasReady)
-        ready.store(true, std::memory_order_seq_cst);
+    // Step 4: republish. `ready` was true before Step 1: only a swap and this function
+    // lower it, both under compileMutex, and both raise it again.
+    ready.store(true, std::memory_order_release);
 }
 
 int FaustEngine::liveDspSampleRateForTest() const
 {
     llvm_dsp* dsp = activeDSP.load(std::memory_order_acquire);
     return dsp != nullptr ? dsp->getSampleRate() : 0;
-}
-
-void FaustEngine::release()
-{
-    ready.store(false, std::memory_order_release);
 }
 
 void FaustEngine::setParamValue(const std::string& label, float value)
@@ -719,11 +707,12 @@ void FaustEngine::setParamValue(const std::string& label, float value)
 
 void FaustEngine::process(juce::AudioBuffer<float>& buffer)
 {
-    // load-acquire pairs with the store-release in compile() after the DSP swap.
-    if (!ready.load(std::memory_order_acquire))
-        return;
-
-    // relaxed is safe here: the acquire on ready already synchronised all writes
+    // SUBTLE: don't look at `ready` again here. Only enterAudio() decides whether a block
+    // plays. A swap lowers `ready` while this block is running and then waits for it, so
+    // a second look would skip compute() halfway through: an effect would let one dry block
+    // through, and an instrument would play whatever the host left in the buffer.
+    //
+    // relaxed is safe: enterAudio()'s load of ready already synchronised all writes
     // the compile thread made before setting ready=true (including the new DSP pointer).
     llvm_dsp* dsp = activeDSP.load(std::memory_order_relaxed);
 
@@ -732,7 +721,7 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
     // which is exactly why it is cheap. Without it there is ZERO margin if the
     // ordering in compile() is ever changed, and the failure mode is a segfault on
     // the audio thread: the worst place in the program to take one. A null DSP
-    // means passthrough, matching the !ready early-return above.
+    // means passthrough.
     if (dsp == nullptr)
         return;
 
@@ -1005,8 +994,8 @@ void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb)
         factory = f;
         cb(publishedParams, "");
 
-        // Step 6: mark ready. store-release pairs with load-acquire in enterAudio()/
-        // process(): all writes above (activeDSP, activeUI, factory, labels) are
+        // Step 6: mark ready. store-release pairs with the load in enterAudio():
+        // all writes above (activeDSP, activeUI, factory, labels) are
         // visible to the audio thread after it observes ready=true.
         ready.store(true, std::memory_order_release);
 

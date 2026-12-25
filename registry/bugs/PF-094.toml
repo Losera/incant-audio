@@ -1,0 +1,9 @@
+title = "A patch stopped playing after the host stopped and restarted audio at the same rate"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`FaustEngine::release` and `prepare`, `FaustEngine.cpp`"
+found = 2026-12-25
+closed = 2026-12-25
+closed_by = ["test:host/tests/OfflineRenderTest.cpp::checkAudioThreadPaths"]
+note = "an effect passed its input through and an instrument was silent, until the next generate"

@@ -11,7 +11,6 @@ void OutputGuard::prepare(double sampleRate)
     dcR = 1.0f - static_cast<float>(2.0 * 3.14159265358979 * 5.0 / sr);
 
     runawayThreshold = static_cast<int>(sr * static_cast<double>(kRunawaySeconds));
-    reset();
 }
 
 void OutputGuard::reset()
