@@ -131,7 +131,8 @@ runs on or synchronizes with the audio thread, including what it calls; the DSP 
 saved-project format with its save and load code. Do it before you ask the owner to merge.
 
 - Prefer a model from another company than the author's. If you can't use one, say why and use
-  a different model from the same company. The PR names both models and the commit reviewed.
+  a different model from the same company. The PR says which of the two it was, and which
+  commit was reviewed.
 - The reviewer starts without the author's conversation, and runs things. It takes the fix or
   safeguard out and sees a test fail, then puts it back and tries to get the same fault past
   it another way. That second step is what found the `fprintf` hole in #156.
