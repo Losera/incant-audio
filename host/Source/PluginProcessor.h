@@ -181,6 +181,7 @@ public:
             std::map<int, float>     values;     // slot -> 0..1
             std::vector<std::string> slotIds;
             int                      writesBefore = 0;
+            int                      facesBefore = 0;
         };
         std::shared_ptr<const Saved> saved;
         Resume() {}                          // GCC: or {} can't be a default argument below
@@ -615,6 +616,7 @@ private:
     std::atomic<int> loadsAsked { 0 };
     std::atomic<int> reporting  { 0 };
     std::atomic<int> knobWrites { 0 };   // loads that have changed the knobs
+    int              faceWrites = 0;     // and the face; guarded by metaMutex
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginForgeProcessor)
 };

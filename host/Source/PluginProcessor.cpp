@@ -762,7 +762,7 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
         {
             // Another patch changed the knobs after the project was read. Otherwise they
             // are left alone: the user or the host may have moved one since. The slots
-            // and the face are nobody's to move, so those always come from the project.
+            // are nobody's to move, so those always come from the project.
             const bool putBack = mode == LoadMode::Restore && resume.saved != nullptr
                                  && resume.saved->writesBefore != knobWrites.load();
             if (mode == LoadMode::Restore && resume.saved != nullptr)
@@ -860,8 +860,12 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                 currentPrompt      = prompt;
                 currentGenerationFamily = resolvedFamily;
                 currentGenerationFamilySource = resolvedFamilySource;
-                if (resume.face.schema != 0 || resume.saved != nullptr)
+                // A project wrote its face when it was read. It is only put back over
+                // another patch's, because a face made for it can arrive in between.
+                if (resume.saved != nullptr ? resume.saved->facesBefore != faceWrites
+                                            : resume.face.schema != 0)
                 {
+                    ++faceWrites;
                     currentUiIr          = resume.face;
                     currentUiIrSourceKey = resume.faceKey;
                 }
@@ -1369,6 +1373,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         currentUiStyle     = style;
         currentUiIr        = uiIrLayout;
         currentUiIrSourceKey = uiIrSourceKey;
+        saved->facesBefore   = faceWrites;
     }
 
     // Tell any open editor before the restore recompile below: the compile will

@@ -6214,6 +6214,13 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     s.processor.onUiStyleChanged = nullptr;
     check(waitFor([&] { return finished == 3; }), "which goes live too");
     check(s.processor.uiIrSourceKeyForTest().isEmpty() && s.processor.uiIr().schema == 0, "and has no face, as it was saved");
+
+    // A face made for a project can arrive before its patch goes live.
+    s.processor.onUiStyleChanged = [&](const juce::String&) { s.processor.setUiIr(look, "just made"); };
+    s.processor.setStateInformation(plain.getData(), (int) plain.getSize());
+    s.processor.onUiStyleChanged = nullptr;
+    check(waitFor([&] { return finished == 4; }), "a project goes live just after its face arrives");
+    check(s.processor.uiIrSourceKeyForTest() == "just made", "and keeps it");
     pump(200);
 
     // A project with B's very code takes B's place behind a patch that fails.
@@ -6249,7 +6256,7 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     // first compiles: not before it starts, which replaces it, nor after it is done. So
     // the patch is one that takes a while, and nothing has it loaded: Faust would reuse it.
     const char* slow = "import(\"stdfaust.lib\");\ng = hslider(\"Gain\", 1, 0, 1, 0.01);\n"
-                       "process = _, _ : par(c, 2, _ <: par(i, 60, fi.lowpass(3, 100 + 50 * i + 7 * c)) :> *(g / 60));";
+                       "process = _, _ : par(c, 2, _ <: par(i, 16, fi.lowpass(3, 100 + 50 * i + 7 * c)) :> *(g / 16));";
     made.loadFaustCode(slow, "a project");
     check(waitFor([&] { return made.currentSource() == slow; }), "a project that is slow to compile");
     made.getStateInformation(blob);
