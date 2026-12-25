@@ -1695,6 +1695,14 @@ class TestLadderRunsWhatCIRuns:
                 f"{harness} is named in CI's build list but has no run step."
             )
 
+    def test_the_real_time_checks_are_built_and_run_in_both(self):
+        # It has its own build folder, so the target list parsed above can't see it.
+        ladder = CHECK_SH.read_text()
+        assert "--target OfflineRenderRtsanTest" in ladder and 'timeout 300 "${rtsanbin' in ladder
+        steps = TestJitTargetIsPinnedInCI._step_bodies()
+        assert "--target OfflineRenderRtsanTest" in steps["Build OfflineRenderRtsanTest with Clang 20"]
+        assert 'timeout 300 "$BIN"' in steps["Run OfflineRenderRtsanTest (real-time safety)"]
+
     def test_a_display_dependent_harness_is_skipped_not_hung(self):
         # PromptPanelThreadingTest constructs juce::Components and pumps the message
         # loop; with no display it HANGS rather than failing, which is why CI wraps it
@@ -2463,6 +2471,7 @@ class TestJitTargetIsPinnedInCI:
     #: Steps whose binaries reach FaustEngine::compile() and therefore JIT.
     JIT_STEPS = (
         "Run OfflineRenderTest",
+        "Run OfflineRenderRtsanTest",
         "Run PromptPanelThreadingTest",
         "Run EditorSessionTest",
         "Run ParamPoolTsanTest",
