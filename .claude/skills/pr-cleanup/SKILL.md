@@ -1,6 +1,6 @@
 ---
 name: pr-cleanup
-description: Audit every open PR for real CI status (not local-green assumptions), diagnose failures, fix and push corrections to the right branch, and report a per-PR status table. Never merges — merging is a human semantic-diff review (AGENTS.md §7). Trigger on "clean up the PRs", "review open PRs", "PR cleanup", "audit the PRs", "/pr-cleanup".
+description: Audit every open PR for real CI status (not local-green assumptions), diagnose failures, fix and push corrections to the right branch, and report a per-PR status table. Never merges — merging is a human semantic-diff review (COLLABORATION.md §7). Trigger on "clean up the PRs", "review open PRs", "PR cleanup", "audit the PRs", "/pr-cleanup".
 ---
 
 # PR cleanup
@@ -15,7 +15,7 @@ failure found 2026-10-20). This skill treats `gh pr checks` as ground truth and 
 staleness) and fixes what's fixable by pushing corrective commits to the PR's own
 branch.
 **What it never does:** merge a PR, force-push, rewrite history, or close/delete a PR
-without the human's say — all consult-trigger territory (AGENTS.md §4, §6, §7).
+without the human's say — all consult-trigger territory (COLLABORATION.md §2, §7).
 
 ## Step 1 — Inventory
 
@@ -84,7 +84,7 @@ force a run without understanding why it didn't fire the first time, and do not 
    fixes in one commit.
 2. Fix the diagnosed cause. If it's a design tension (e.g. "should CI install `faust`,
    or should these tests skip/mock without it?") rather than a one-line bug, that is a
-   build-system/CI-config decision — AGENTS.md §4 consult territory. Propose the
+   build-system/CI-config decision — COLLABORATION.md §2 trigger 4. Propose the
    options, do not pick one unilaterally and land it.
 3. Re-verify **at the right fidelity**: re-run the specific failing test locally, and if
    the failure was environment-shaped (Step 2's first class), try to reproduce the CI
@@ -94,8 +94,8 @@ force a run without understanding why it didn't fire the first time, and do not 
 4. Commit with **explicit paths**, never `git add -A`/`-a` (`check_bash_denylist.py`
    enforces this; shared-index repos make it a correctness issue, not just style).
 5. `git push` to the **existing** branch — never force-push an already-open PR's
-   branch without the human explicitly asking for it (AGENTS.md §6). A fix is a new
-   commit.
+   branch without the human explicitly asking for it (COLLABORATION.md §2 trigger 1). A fix
+   is a new commit.
 6. `gh pr checks <n>` again — don't report "fixed" until CI actually re-ran green.
    Pending is not green.
 
@@ -111,7 +111,7 @@ either side silently; if a conflict touches content neither side obviously wins 
 
 End with a table: PR #, title, bucket before, action taken, bucket after. For anything
 left RED, PENDING, or a design-tension fix, say so explicitly rather than rounding up to
-"done." Merging — even a fully GREEN PR — is the human's call (AGENTS.md §7): report
+"done." Merging — even a fully GREEN PR — is the human's call (COLLABORATION.md §7): report
 readiness, do not run `gh pr merge`.
 
 ## Guardrails this skill must not violate

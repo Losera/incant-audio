@@ -3,7 +3,7 @@ name: handoff
 description: Write a context-clear handoff to .claude/HANDOFF.md so the next agent (or you, after /clear or compaction) does not have to reconstruct this session from raw logs. Use at a planned clear-point — a change landed and the next task is unrelated, or a check.sh level just went green and committed — or when .claude/RESUME.md shows a near-limit trigger. Trigger on "handoff", "write a handoff", "I'm about to clear", "/handoff", "wrap up this session".
 ---
 
-# Handoff (AGENTS.md §11, implemented)
+# Handoff (ADR-028, implemented)
 
 One file, one fixed path: `.claude/HANDOFF.md`. Writing it **replaces** whatever was
 there — there is never a delete step, never more than one handoff on disk, and never a
@@ -59,8 +59,9 @@ CHANGE REPORT OWED          <yes/no — was §4's five-line report written for t
 TIER 2 CITATIONS            <file:line for every Tier 2 claim made above, or "none made">
 ```
 
-The first ten fields are AGENTS.md §11 verbatim, in that order, so a handoff written
-here reads the same as one written for any other project under that policy. The four
+The first ten fields are the ones the owner's cross-project agent policy asks for
+(ADR-028), in that order, so a handoff written here reads the same as one written for any
+other project under that policy. The four
 PluginForge fields close the gap between "generic handoff" and "the next agent can run
 `/orient` and trust what it prints."
 

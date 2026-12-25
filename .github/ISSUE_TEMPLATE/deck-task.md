@@ -38,7 +38,7 @@ needs the owner.
 `environment`, `concurrency`, `flow`, `refactor`. This is the only field whose
 *value* is validated, so a typo is refused rather than ignored. Anything other
 than `routine` waits for the owner's semantic review before merge
-(AGENTS.md section 7).
+(merging belongs to the owner, COLLABORATION.md section 7).
 
 **Owner** — the human accountable for the semantic review and the merge. Only
 the owner runs `deck land`; Claude is blocked from it by
