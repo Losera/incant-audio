@@ -298,23 +298,33 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // on the message thread (the thread that also runs this editor's destructor).
     juce::Component::SafePointer<PluginForgeEditor> safeThis(this);
 
+    processor.onEmptyProjectLoaded = [safeThis]
+    {
+        juce::MessageManager::callAsync([safeThis]
+        {
+            if (safeThis != nullptr && safeThis->compareStrip.isVisible())
+                safeThis->endComparison();
+        });
+    };
+
     // Surface a Faust compile failure (as opposed to an LLM-generation failure,
     // handled inside PromptPanel) in the status line. Uses the canonical
     // onFaustCompileFailure name; the deprecated onFaustCompileError alias in
     // PluginProcessor.h is now assigned by nothing and can be removed.
-    processor.onFaustCompileFailure = [safeThis](const juce::String& error,
-                                                  const juce::String& attemptedSource)
+    processor.onFaustCompileFailure = [safeThis, &processor = processor]
+        (const juce::String& error, const juce::String& attemptedSource)
     {
-        juce::MessageManager::callAsync([safeThis, error, attemptedSource]
+        juce::MessageManager::callAsync([safeThis, error, attemptedSource, load = processor.loadReporting()]
         {
             if (safeThis == nullptr) return;
             auto& strip = safeThis->compareStrip;
-            if (strip.isVisible() && strip.isSwitching())
+            // An earlier load than the switch says nothing about it: the picked version
+            // is still on its way.
+            if (strip.isVisible() && strip.isSwitching() && load >= safeThis->switchLoad)
             {
                 const int tried = strip.pendingIndex();
-                const bool ours = attemptedSource == strip.version(tried).code;
                 strip.setPending(-1);   // the patch that was playing still is
-                if (ours)
+                if (load == safeThis->switchLoad)
                 {
                     strip.markBroken(tried);
                     safeThis->promptPanel.setStatus("That version didn't compile, so the other one is still playing.");
@@ -334,11 +344,11 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // JIT DSP and remapped params are about to go live. Status text goes to the
     // PromptPanel; the param list drives ParamGridPanel's knobs.
     processor.onFaustCompileSuccess =
-        [safeThis](const FaustEngine::ParamList& params)
+        [safeThis, &processor = processor](const FaustEngine::ParamList& params)
     {
         // Copy the list into the callAsync capture — the reference is only valid
         // for the duration of this compile-thread call.
-        juce::MessageManager::callAsync([safeThis, params]
+        juce::MessageManager::callAsync([safeThis, params, load = processor.loadReporting()]
         {
             if (safeThis == nullptr) return;
             // `params` is the PER-SLOT view: POOL_SIZE entries, most of them the
@@ -366,7 +376,7 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             if (strip.isVisible())
             {
                 // Anything but the version just picked is another project or a new patch.
-                if (strip.isSwitching() && source == strip.version(strip.pendingIndex()).code)
+                if (strip.isSwitching() && load == safeThis->switchLoad && source == strip.version(strip.pendingIndex()).code)
                     strip.setPlaying(strip.pendingIndex());
                 else
                     safeThis->endComparison();
@@ -449,7 +459,7 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             }
             // After the face request above, so the worker takes that one first. A second
             // version can take minutes.
-            safeThis->promptPanel.patchIsLive(source);
+            safeThis->promptPanel.patchIsLive(source, load);
             // The source of record is committed in the same success branch that
             // fires this callback (PluginProcessor.cpp:180-181), so by the time
             // this message-thread hop runs, currentSource() is the patch that
@@ -681,8 +691,8 @@ void PluginForgeEditor::playVersion(int index)
         resume.faceKey = sourceKey(next.code);
     }
     compareStrip.setPending(index);
-    processor.loadFaustCode(next.code, processor.livePrompt(), PluginForgeProcessor::LoadMode::Fresh,
-                            processor.currentFamily(), processor.currentFamilySource(), resume);
+    switchLoad = processor.loadFaustCode(next.code, processor.livePrompt(), PluginForgeProcessor::LoadMode::Fresh,
+                                         processor.currentFamily(), processor.currentFamilySource(), resume);
 }
 
 void PluginForgeEditor::endComparison()
@@ -800,6 +810,7 @@ PluginForgeEditor::~PluginForgeEditor()
     processor.onUiStyleChanged = nullptr;
     processor.onFaustCompileFailure = nullptr;
     processor.onFaustCompileSuccess = nullptr;
+    processor.onEmptyProjectLoaded = nullptr;
     processor.endMatching();   // a comparison ends with its window
 }
 

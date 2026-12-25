@@ -3,6 +3,7 @@
 #include "FaustEngine.h"
 #include <array>
 #include <atomic>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 #include <string>
@@ -123,11 +124,12 @@ private:
     std::atomic<int>                      activeBufferIndex { 0 };
 
     // id -> slot, carried across compiles. Written and read ONLY by remap(),
-    // clearIdentityMap() and seedIdentityMap() -- the first two on the compile
-    // thread inside FaustEngine::compile()'s compileMutex, the third before any
-    // compile is queued. The audio thread never touches it, which is the only
+    // clearIdentityMap() and seedIdentityMap(). A project load seeds it from the
+    // message thread while an earlier patch may still be compiling, hence the mutex.
+    // The audio thread never touches either, which is the only
     // reason an unordered_map -- allocating, hashing, emphatically not RT-safe --
     // is allowed to exist in this class. Do not read it from pushToFaust.
+    std::mutex identityMutex;
     std::unordered_map<std::string, int> idToSlot;
 
     std::vector<juce::RangedAudioParameter*> slots;

@@ -8,6 +8,7 @@
 #include "LoudnessMatch.h"
 #include <atomic>
 #include <map>
+#include <memory>
 #include <mutex>
 
 // Is this build the instrument target?
@@ -172,14 +173,29 @@ public:
         UiIr::Layout face = UiIr::empty();   // schema 0: none yet
         juce::String faceKey;
         float        gain = 1.0f;            // see setMatchGain()
+
+        // LoadMode::Restore only: the project's knobs, by slot. The load writes them at
+        // once, but a patch that was still compiling then puts its own over them.
+        struct Saved
+        {
+            std::map<int, float>     values;     // slot -> 0..1
+            std::vector<std::string> slotIds;
+            int                      writesBefore = 0;
+        };
+        std::shared_ptr<const Saved> saved;
         Resume() {}                          // GCC: or {} can't be a default argument below
     };
-    void loadFaustCode(const juce::String& faustCode, const juce::String& prompt = {},
+    // Returns the number of this load. Loads finish in that order, except that one still
+    // waiting when the next is asked for is dropped and never reports.
+    int  loadFaustCode(const juce::String& faustCode, const juce::String& prompt = {},
                        LoadMode mode = LoadMode::Fresh,
                        const juce::String& family = {},
                        const juce::String& familySource = {},
                        const Resume& resume = {});
     SlotValues currentSlotValues() const;
+    // For onFaustCompileSuccess and onFaustCompileFailure, before they return: whose
+    // result this is.
+    int loadReporting() const { return reporting.load(); }
 
     // Set by the editor to surface a Faust compile failure (as opposed to an
     // LLM-generation failure, which the editor already handles from its own
@@ -301,6 +317,10 @@ public:
     // list so the editor can label its knobs; receivers must copy what they
     // keep (the vector lives on the compile thread's stack).
     std::function<void(const FaustEngine::ParamList& params)> onFaustCompileSuccess;
+
+    // A project with no patch was loaded. Nothing compiles, so neither callback above
+    // fires. On whatever thread the host loads from.
+    std::function<void()> onEmptyProjectLoaded;
 
     // ── UI control style — a VIEW property, not a parameter ─────────────────
     // Deliberately NOT an AudioParameterChoice: that would add an entry to the
@@ -587,6 +607,14 @@ private:
     juce::String      pendingRestorePrompt;
     juce::String      pendingRestoreFamily;
     juce::String      pendingRestoreFamilySource;
+    Resume            pendingRestoreResume;
+
+    // Numbering a load and queueing it are one step under loadOrder, because the editor
+    // and the generation worker both load.
+    std::mutex       loadOrder;
+    std::atomic<int> loadsAsked { 0 };
+    std::atomic<int> reporting  { 0 };
+    std::atomic<int> knobWrites { 0 };   // loads that have changed the knobs
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginForgeProcessor)
 };

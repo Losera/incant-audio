@@ -19,11 +19,13 @@ ParamPool::ParamPool(juce::AudioProcessorValueTreeState& apvts_)
 
 void ParamPool::clearIdentityMap()
 {
+    const std::lock_guard<std::mutex> lock(identityMutex);
     idToSlot.clear();
 }
 
 void ParamPool::seedIdentityMap(const std::vector<std::string>& slotIds)
 {
+    const std::lock_guard<std::mutex> lock(identityMutex);
     idToSlot.clear();
     for (size_t slot = 0; slot < slotIds.size() && slot < static_cast<size_t>(POOL_SIZE); ++slot)
         if (! slotIds[slot].empty())
@@ -37,6 +39,8 @@ const FaustEngine::ParamList& ParamPool::publishedSlots() const
 
 ParamPool::RemapResult ParamPool::remap(const FaustEngine::ParamList& params)
 {
+    const std::lock_guard<std::mutex> lock(identityMutex);   // compile thread, never audio
+
     // SUBTLE: single-writer — two remap() calls can never overlap. Both run
     // inside FaustEngine::compile()'s compileMutex lock_guard scope (the lock is
     // held for the whole compile lambda, including the cb() call that triggers

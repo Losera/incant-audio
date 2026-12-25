@@ -256,12 +256,14 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     prepared.store(true, std::memory_order_release);
 
     juce::String source, prompt, family, familySource;
+    Resume resume;
     {
         std::lock_guard<std::mutex> lock(metaMutex);
         source = pendingRestoreSource;
         prompt = pendingRestorePrompt;
         family = pendingRestoreFamily;
         familySource = pendingRestoreFamilySource;
+        resume = std::exchange(pendingRestoreResume, Resume());
         pendingRestoreSource.clear();
         pendingRestorePrompt.clear();
         pendingRestoreFamily.clear();
@@ -278,7 +280,7 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     // with patch defaults. Restore seeds nothing at all, because on this path the
     // APVTS tree is the source of truth by construction.
     if (source.isNotEmpty())
-        loadFaustCode(source, prompt, LoadMode::Restore, family, familySource);
+        loadFaustCode(source, prompt, LoadMode::Restore, family, familySource, resume);
 }
 
 void PluginForgeProcessor::releaseResources()
@@ -721,12 +723,12 @@ void PluginForgeProcessor::resetMappedSlotsToDefaults()
     }
 }
 
-void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
-                                         const juce::String& prompt,
-                                         LoadMode mode,
-                                         const juce::String& family,
-                                         const juce::String& familySource,
-                                         const Resume& resume)
+int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
+                                        const juce::String& prompt,
+                                        LoadMode mode,
+                                        const juce::String& family,
+                                        const juce::String& familySource,
+                                        const Resume& resume)
 {
     // PF-022: currentFaustSource/currentPrompt are NOT set here. They used to be
     // written unconditionally before the compile was even queued, so a failed
@@ -750,11 +752,22 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
     const auto resolvedFamily = family.isNotEmpty() ? family : juce::String(PF_IS_SYNTH ? "synth" : "effect");
     const auto resolvedFamilySource = familySource.isNotEmpty() ? familySource : juce::String("legacy_default");
     const int asked = comparison.load();
-    faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, resume, asked]
+    const std::lock_guard<std::mutex> order(loadOrder);
+    const int load = ++loadsAsked;
+    faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, resume, asked, load]
                                    (const FaustEngine::ParamList& params,
                                     const std::string& error) {
+        reporting = load;
         if (error.empty())
         {
+            // Another patch changed the knobs after the project was read. Otherwise they
+            // are left alone: the user or the host may have moved one since. The slots
+            // are nobody's to move, so those always come from the project.
+            const bool putBack = mode == LoadMode::Restore && resume.saved != nullptr
+                                 && resume.saved->writesBefore != knobWrites.load();
+            if (mode == LoadMode::Restore && resume.saved != nullptr)
+                paramPool.seedIdentityMap(resume.saved->slotIds);
+
             // Fresh forgets the previous slot assignment so the pool packs from
             // slot 0; its values are about to be reset to patch defaults anyway,
             // and retaining a fragmented assignment whose values are discarded
@@ -797,9 +810,13 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             }
             else if (mode == LoadMode::Restore)
             {
-                // Nothing. setStateInformation already wrote the saved values and
-                // seeded the identity map that makes this compile reclaim the
+                // Normally nothing. setStateInformation already wrote the saved values
+                // and seeded the identity map that makes this compile reclaim the
                 // same slots; touching anything here would undo the restore.
+                if (putBack)
+                    for (const auto& [slot, value] : resume.saved->values)
+                        if (auto* param = apvts.getParameter(ParamPool::slotId(slot)))
+                            param->setValueNotifyingHost(value);
             }
             else
             {
@@ -843,7 +860,11 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                 currentPrompt      = prompt;
                 currentGenerationFamily = resolvedFamily;
                 currentGenerationFamilySource = resolvedFamilySource;
-                if (resume.face.schema != 0)
+                // A project always brings its own face, or none. Except that one saved
+                // without can have had one made since it was read.
+                const bool madeSince = resume.face.schema != 3 && currentUiIr.schema == 3
+                                       && currentUiIrSourceKey == juce::String(faustCode.hashCode64());
+                if (resume.saved != nullptr ? ! madeSince : resume.face.schema != 0)
                 {
                     currentUiIr          = resume.face;
                     currentUiIrSourceKey = resume.faceKey;
@@ -908,6 +929,9 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                                              ? OutputGuard::RunawayPolicy::Report
                                              : OutputGuard::RunawayPolicy::Latch);
 
+            if (mode != LoadMode::Restore || putBack)
+                ++knobWrites;   // after the writes, so a project read during them is put back
+
             // The PER-SLOT view, not the compact capture list. The editor binds
             // each control to a macro slot, so it has to be told which slot each
             // param landed in -- and after identity-keyed assignment that is no
@@ -954,6 +978,7 @@ void PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                 onFaustCompileError(errStr);
         }
     });
+    return load;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1220,6 +1245,16 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
     // backing ValueTree, not the RangedAudioParameter objects, so the pointers
     // ParamPool captured in its constructor (ParamPool.cpp:16-17) stay valid.
     auto stateChild = root.getChildWithName(apvts.state.getType());
+
+    // Kept apart from the tree, which replaceState() shares and later changes write to.
+    // Counted first: a patch that writes knobs from here on has changed what is set below.
+    auto saved = std::make_shared<Resume::Saved>();
+    saved->writesBefore = knobWrites.load();
+    for (int i = 0; i < ParamPool::POOL_SIZE; ++i)
+        if (const auto child = stateChild.getChildWithProperty("id", ParamPool::slotId(i)); child.isValid())
+            if (const auto* param = apvts.getParameter(ParamPool::slotId(i)))
+                saved->values[i] = param->convertTo0to1(static_cast<float>(child.getProperty("value", 0.0f)));
+
     if (stateChild.isValid())
         apvts.replaceState(stateChild);
 
@@ -1274,6 +1309,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         // Empty vector => cleared map => positional packing, which is the v1
         // behaviour. seedIdentityMap handles both cases with one call.
         paramPool.seedIdentityMap(restoredSlotIds);
+        saved->slotIds = std::move(restoredSlotIds);
     }
 
     // ── Prompt history (schemaVersion 3) ────────────────────────────────────
@@ -1347,7 +1383,17 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         onUiStyleChanged(style);
 
     if (source.isEmpty())
+    {
+        if (onEmptyProjectLoaded)
+            onEmptyProjectLoaded();
         return;   // param values restored; no source to recompile.
+    }
+
+    // The face goes along for the same reason as the knobs.
+    Resume resume;
+    resume.saved   = std::move(saved);
+    resume.face    = uiIrLayout;
+    resume.faceKey = uiIrSourceKey;
 
     // Trigger the restore recompile — but only if the host has already told us the
     // sample rate. Before prepareToPlay, FaustEngine still holds the 44100 default
@@ -1358,7 +1404,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         // Restore: the values replaceState() wrote above are the point of the
         // restore, so this recompile must not reset any of them. See the twin
         // call site in prepareToPlay for why Iterate is not sufficient here.
-        loadFaustCode(source, prompt, LoadMode::Restore, family, familySource);
+        loadFaustCode(source, prompt, LoadMode::Restore, family, familySource, resume);
     }
     else
     {
@@ -1367,6 +1413,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         pendingRestorePrompt = prompt;
         pendingRestoreFamily = family;
         pendingRestoreFamilySource = familySource;
+        pendingRestoreResume = resume;
     }
 }
 
