@@ -760,12 +760,12 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
         reporting = load;
         if (error.empty())
         {
-            // Another patch went live after the project was read, and changed the knobs
-            // and the slots. Without one they are left alone: the user or the host may
-            // have moved a knob since.
+            // Another patch changed the knobs after the project was read. Otherwise they
+            // are left alone: the user or the host may have moved one since. The slots
+            // and the face are nobody's to move, so those always come from the project.
             const bool putBack = mode == LoadMode::Restore && resume.saved != nullptr
-                                 && resume.saved->swapsBefore != swaps.load();
-            if (putBack)
+                                 && resume.saved->writesBefore != knobWrites.load();
+            if (mode == LoadMode::Restore && resume.saved != nullptr)
                 paramPool.seedIdentityMap(resume.saved->slotIds);
 
             // Fresh forgets the previous slot assignment so the pool packs from
@@ -860,7 +860,7 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                 currentPrompt      = prompt;
                 currentGenerationFamily = resolvedFamily;
                 currentGenerationFamilySource = resolvedFamilySource;
-                if (resume.face.schema != 0)
+                if (resume.face.schema != 0 || resume.saved != nullptr)
                 {
                     currentUiIr          = resume.face;
                     currentUiIrSourceKey = resume.faceKey;
@@ -925,7 +925,8 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                                              ? OutputGuard::RunawayPolicy::Report
                                              : OutputGuard::RunawayPolicy::Latch);
 
-            ++swaps;   // after everything above that a project load also writes
+            if (mode != LoadMode::Restore || putBack)
+                ++knobWrites;   // after the writes, so a project read during them is put back
 
             // The PER-SLOT view, not the compact capture list. The editor binds
             // each control to a macro slot, so it has to be told which slot each
@@ -1242,9 +1243,9 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
     auto stateChild = root.getChildWithName(apvts.state.getType());
 
     // Kept apart from the tree, which replaceState() shares and later changes write to.
-    // Counted first: a patch that goes live from here on has changed what is set below.
+    // Counted first: a patch that writes knobs from here on has changed what is set below.
     auto saved = std::make_shared<Resume::Saved>();
-    saved->swapsBefore = swaps.load();
+    saved->writesBefore = knobWrites.load();
     for (int i = 0; i < ParamPool::POOL_SIZE; ++i)
         if (const auto child = stateChild.getChildWithProperty("id", ParamPool::slotId(i)); child.isValid())
             if (const auto* param = apvts.getParameter(ParamPool::slotId(i)))

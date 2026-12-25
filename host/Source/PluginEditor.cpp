@@ -376,7 +376,7 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             if (strip.isVisible())
             {
                 // Anything but the version just picked is another project or a new patch.
-                if (strip.isSwitching() && source == strip.version(strip.pendingIndex()).code)
+                if (strip.isSwitching() && load == safeThis->switchLoad && source == strip.version(strip.pendingIndex()).code)
                     strip.setPlaying(strip.pendingIndex());
                 else
                     safeThis->endComparison();

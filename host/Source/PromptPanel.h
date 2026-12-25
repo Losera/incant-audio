@@ -186,7 +186,7 @@ public:
     // The shell says which source just went live. If it is the patch the last Generate
     // wrote, another model is asked for its own version, on the same worker and behind
     // everything else. Any other source means that patch is gone, and the request too,
-    // unless `load` (see loadFaustCode()) was asked for before it: then it is still coming.
+    // unless `load` (see loadFaustCode()) is an earlier one: then it is still coming.
     void patchIsLive(const juce::String& source, int load);
 
     // Message thread. `first` is the request, with the first patch in `faust_code` and
@@ -597,7 +597,8 @@ private:
     // The patch the last Generate wrote, as the request a second version would need.
     // Message thread. Not an object when there is nothing to ask for.
     juce::var               firstPatch;
-    int                     loadBeforeFirst = 0;       // the last one asked for before it
+    std::mutex              firstMutex;                // held while the worker loads a patch
+    int                     firstLoad = 0;             // which load that was; guarded by firstMutex
 
     // The second version waits behind both other kinds. Every submit and
     // teardown bumps the stamp, and a request whose stamp is old stops within a moment.

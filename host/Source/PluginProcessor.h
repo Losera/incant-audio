@@ -180,7 +180,7 @@ public:
         {
             std::map<int, float>     values;     // slot -> 0..1
             std::vector<std::string> slotIds;
-            int                      swapsBefore = 0;
+            int                      writesBefore = 0;
         };
         std::shared_ptr<const Saved> saved;
         Resume() {}                          // GCC: or {} can't be a default argument below
@@ -193,7 +193,6 @@ public:
                        const juce::String& familySource = {},
                        const Resume& resume = {});
     SlotValues currentSlotValues() const;
-    int lastLoadAsked() const { return loadsAsked.load(); }
     // For onFaustCompileSuccess and onFaustCompileFailure, before they return: whose
     // result this is.
     int loadReporting() const { return reporting.load(); }
@@ -615,7 +614,7 @@ private:
     std::mutex       loadOrder;
     std::atomic<int> loadsAsked { 0 };
     std::atomic<int> reporting  { 0 };
-    std::atomic<int> swaps      { 0 };   // patches that have finished going live
+    std::atomic<int> knobWrites { 0 };   // loads that have changed the knobs
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginForgeProcessor)
 };

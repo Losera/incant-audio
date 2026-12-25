@@ -868,7 +868,8 @@ void PromptPanel::requestUiFace(const juce::var& requestBody, const juce::String
 
 void PromptPanel::patchIsLive(const juce::String& source, int load)
 {
-    const auto body = load > loadBeforeFirst ? std::exchange(firstPatch, juce::var()) : juce::var();
+    const bool earlier = [&] { std::lock_guard<std::mutex> lock(firstMutex); return load < firstLoad; }();
+    const auto body = earlier ? juce::var() : std::exchange(firstPatch, juce::var());
     const bool ask  = body.getProperty("faust_code", {}).toString() == source && source.isNotEmpty();
     // Read now and not when the window opened: turning this off has to work at once.
     if (ask)
@@ -1618,6 +1619,8 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         // A new patch can have a second version, so its request is kept, with what the
         // answer added. Add and Redo change a patch the user already has: those get none.
         // Posted first, so it is there before the compile reports back.
+        // Under the lock from here, so that by then the number of the load is there too.
+        std::unique_lock<std::mutex> first(firstMutex);
         const auto author = parsed.getProperty("provider", {}).toString();
         if (mode == PluginForgeProcessor::LoadMode::Fresh && author.isNotEmpty() && request.isObject())
         {
@@ -1626,18 +1629,18 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
             body->setProperty("faust_code", faustCode);
             body->setProperty("provider", author);
             body->setProperty("model", parsed.getProperty("model", {}).toString());
-            juce::MessageManager::callAsync([safeThis, request, myGeneration, before = proc.lastLoadAsked()]
+            juce::MessageManager::callAsync([safeThis, request, myGeneration]
             {
                 if (safeThis == nullptr
                     || safeThis->generation.load(std::memory_order_acquire) != myGeneration)
                     return;
                 safeThis->firstPatch = request;
-                safeThis->loadBeforeFirst = before;
             });
         }
 
-        proc.loadFaustCode(faustCode, juce::String(prompt), mode,
-                           resolvedFamily, familySource);
+        firstLoad = proc.loadFaustCode(faustCode, juce::String(prompt), mode,
+                                       resolvedFamily, familySource);
+        first.unlock();
 
         // UI components must only be touched on the message thread. lastPriorSourceDropped
         // is also a message-thread member: it is written HERE, inside the callAsync, and

@@ -6191,13 +6191,89 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
           "and its own face");
     s.processor.onUiStyleChanged = nullptr;
 
-    // Nothing cut in here, so a knob the host moved after the load stays moved.
-    s.processor.onFaustCompileSuccess = nullptr;
+    // A project without a face, loaded while one with a face compiles.
+    std::atomic<int> finished { 0 };
+    s.processor.onFaustCompileSuccess = [&, before73 = s.processor.onFaustCompileSuccess](const FaustEngine::ParamList& params)
+    {
+        ++finished;
+        before73(params);
+    };
+    juce::MemoryBlock plain;
+    made.setUiIr(UiIr::empty(), "");
+    made.getStateInformation(plain);
+    hold = true;
+    s.processor.loadFaustCode(kFourParamPatch, "another patch");
+    check(waitFor([&] { return held.load(); }), "another patch is compiling");
     s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
-    s.processor.apvts.getParameter(ParamPool::slotId(0))->setValueNotifyingHost(0.9f);
-    juce::Thread::sleep(1500);
-    check(std::abs(s.processor.apvts.getParameter(ParamPool::slotId(0))->getValue() - 0.9f) < 0.001f,
-          "a knob moved while a project compiles is left alone");
+    s.processor.onUiStyleChanged = [&](const juce::String&)
+    {
+        go.signal();
+        check(waitFor([&] { return finished == 2; }), "the project with a face goes live under the other one");
+    };
+    s.processor.setStateInformation(plain.getData(), (int) plain.getSize());
+    s.processor.onUiStyleChanged = nullptr;
+    check(waitFor([&] { return finished == 3; }), "which goes live too");
+    check(s.processor.uiIrSourceKeyForTest().isEmpty() && s.processor.uiIr().schema == 0, "and has no face, as it was saved");
+    pump(200);
+
+    // A project with B's very code takes B's place behind a patch that fails.
+    installTwo(tmp, "gen73", { kQuietVersion, other });
+    check(generate(s, kQuietVersion) && pumpUntil([&] { return strip.isVisible(); })
+              && switchTo(s, 1) && switchTo(s, 0), "two versions again");
+    made.loadFaustCode(other, "a project");
+    check(waitFor([&] { return made.currentSource() == other; }), "a project with the same code as B");
+    juce::MemoryBlock sameCode;
+    made.getStateInformation(sameCode);
+    holdFailure = true;
+    s.processor.loadFaustCode(broken, "a broken one");
+    check(waitFor([&] { return held.load(); }), "a broken patch is compiling");
+    strip.pickButton(1).onClick();
+    s.processor.setStateInformation(sameCode.getData(), (int) sameCode.getSize());
+    finished = 0;
+    go.signal();
+    check(pumpUntil([&] { return finished == 1; }), "the project goes live");
+    pump(200);
+    check(! strip.isVisible(), "and is not called B");
+    check(s.processor.matchGainForTest() == 1.0f, "nor turned down: " + juce::String(s.processor.matchGainForTest(), 3));
+
+    // Nothing cut in here, so a knob the host moved after the load stays moved.
+    s.processor.onFaustCompileSuccess = [&](const FaustEngine::ParamList&) { ++finished; };
+    auto* knob = s.processor.apvts.getParameter(ParamPool::slotId(0));
+    finished = 0;
+    s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
+    knob->setValueNotifyingHost(0.9f);
+    check(waitFor([&] { return finished == 1; }), "a project compiles");
+    check(std::abs(knob->getValue() - 0.9f) < 0.001f, "a knob moved meanwhile is left alone");
+
+    // Nor when the host loads the same project twice. The second has to arrive while the
+    // first compiles: not before it starts, which replaces it, nor after it is done. So
+    // the patch is one that takes a while, and nothing has it loaded: Faust would reuse it.
+    const char* slow = "import(\"stdfaust.lib\");\ng = hslider(\"Gain\", 1, 0, 1, 0.01);\n"
+                       "process = _, _ : par(c, 2, _ <: par(i, 60, fi.lowpass(3, 100 + 50 * i + 7 * c)) :> *(g / 60));";
+    made.loadFaustCode(slow, "a project");
+    check(waitFor([&] { return made.currentSource() == slow; }), "a project that is slow to compile");
+    made.getStateInformation(blob);
+    made.loadFaustCode(kTinyPatch);
+    check(waitFor([&] { return made.currentSource() == kTinyPatch; }), "and nothing else has it loaded");
+    bool overlapped = false;
+    for (int tries = 0; tries < 5 && ! overlapped; ++tries)
+    {
+        finished = 0;
+        s.processor.loadFaustCode(kTinyPatch);
+        waitFor([&] { return finished == 1; });
+        juce::Thread::sleep(100);
+        finished = 0;
+        s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
+        juce::Thread::sleep(20);
+        s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
+        overlapped = finished == 0;
+        knob->setValueNotifyingHost(0.9f);
+        waitFor([&] { return finished == 2; });
+        overlapped = overlapped && finished == 2;
+    }
+    check(overlapped, "a project is loaded twice, the second time while the first compiles");
+    check(std::abs(knob->getValue() - 0.9f) < 0.001f, "and a knob moved since is left alone");
+    s.processor.onFaustCompileSuccess = nullptr;
     s.processor.onFaustCompileFailure = nullptr;
 }
 
