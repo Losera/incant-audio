@@ -6216,11 +6216,27 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     check(s.processor.uiIrSourceKeyForTest().isEmpty() && s.processor.uiIr().schema == 0, "and has no face, as it was saved");
 
     // A face made for a project can arrive before its patch goes live.
-    s.processor.onUiStyleChanged = [&](const juce::String&) { s.processor.setUiIr(look, "just made"); };
+    s.processor.onUiStyleChanged = [&](const juce::String&) { s.processor.setUiIr(look, juce::String(juce::String(kLoudVersion).hashCode64())); };
     s.processor.setStateInformation(plain.getData(), (int) plain.getSize());
     s.processor.onUiStyleChanged = nullptr;
     check(waitFor([&] { return finished == 4; }), "a project goes live just after its face arrives");
-    check(s.processor.uiIrSourceKeyForTest() == "just made", "and keeps it");
+    check(s.processor.uiIr().schema == 3, "and keeps it");
+    pump(200);
+
+    // The window draws each patch that goes live, and stores what it drew.
+    hold = true;
+    s.processor.loadFaustCode(kFourParamPatch, "another patch");
+    check(waitFor([&] { return held.load(); }), "another patch is compiling");
+    s.processor.onUiStyleChanged = [&](const juce::String&)
+    {
+        go.signal();
+        check(pumpUntil([&] { return s.processor.uiIr().schema == 2; }), "and is drawn over a project with a face");
+    };
+    s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
+    s.processor.onUiStyleChanged = nullptr;
+    check(waitFor([&] { return finished == 6; }), "which goes live");
+    check(s.processor.uiIrSourceKeyForTest() == "the project's" && s.processor.uiIr().schema == 3, "with its own face");
+    pump(200);
     pump(200);
 
     // A project with B's very code takes B's place behind a patch that fails.

@@ -860,12 +860,12 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                 currentPrompt      = prompt;
                 currentGenerationFamily = resolvedFamily;
                 currentGenerationFamilySource = resolvedFamilySource;
-                // A project wrote its face when it was read. It is only put back over
-                // another patch's, because a face made for it can arrive in between.
-                if (resume.saved != nullptr ? resume.saved->facesBefore != faceWrites
-                                            : resume.face.schema != 0)
+                // A project always brings its own face, or none. Except that one saved
+                // without can have had one made since it was read.
+                const bool madeSince = resume.face.schema != 3 && currentUiIr.schema == 3
+                                       && currentUiIrSourceKey == juce::String(faustCode.hashCode64());
+                if (resume.saved != nullptr ? ! madeSince : resume.face.schema != 0)
                 {
-                    ++faceWrites;
                     currentUiIr          = resume.face;
                     currentUiIrSourceKey = resume.faceKey;
                 }
@@ -1373,7 +1373,6 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         currentUiStyle     = style;
         currentUiIr        = uiIrLayout;
         currentUiIrSourceKey = uiIrSourceKey;
-        saved->facesBefore   = faceWrites;
     }
 
     // Tell any open editor before the restore recompile below: the compile will
