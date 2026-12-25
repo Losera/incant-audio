@@ -866,9 +866,9 @@ void PromptPanel::requestUiFace(const juce::var& requestBody, const juce::String
     jobCv.notify_one();
 }
 
-void PromptPanel::patchIsLive(const juce::String& source)
+void PromptPanel::patchIsLive(const juce::String& source, int load)
 {
-    const auto body = std::exchange(firstPatch, juce::var());
+    const auto body = load > loadBeforeFirst ? std::exchange(firstPatch, juce::var()) : juce::var();
     const bool ask  = body.getProperty("faust_code", {}).toString() == source && source.isNotEmpty();
     // Read now and not when the window opened: turning this off has to work at once.
     if (ask)
@@ -1626,12 +1626,13 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
             body->setProperty("faust_code", faustCode);
             body->setProperty("provider", author);
             body->setProperty("model", parsed.getProperty("model", {}).toString());
-            juce::MessageManager::callAsync([safeThis, request, myGeneration]
+            juce::MessageManager::callAsync([safeThis, request, myGeneration, before = proc.lastLoadAsked()]
             {
                 if (safeThis == nullptr
                     || safeThis->generation.load(std::memory_order_acquire) != myGeneration)
                     return;
                 safeThis->firstPatch = request;
+                safeThis->loadBeforeFirst = before;
             });
         }
 

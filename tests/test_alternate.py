@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -218,6 +219,21 @@ class TestRenderCheck:
         time.sleep(2.5)
         assert not survived.exists()
         assert not list(temp.iterdir()), "its files are still there"
+
+    def test_the_check_ends_even_when_sh_cannot_start(self, tmp_path):
+        ended = subprocess.run(
+            [sys.executable, "-c",
+             "import alternate, os, time\n"
+             "alive, ours = os.pipe()\n"
+             "os.close(ours)\n"          # the generator is already gone
+             f"alternate.threading.Thread(target=alternate._end_with, args=(alive, {str(tmp_path)!r}), "
+             "daemon=True).start()\n"
+             "time.sleep(2)\n"
+             "print('still running')\n"],
+            cwd=ROOT / "llm", env={**os.environ, "PATH": str(tmp_path)},
+            start_new_session=True, capture_output=True, text=True, timeout=60)
+        assert "still running" not in ended.stdout
+        assert ended.returncode == -signal.SIGKILL
 
     def test_no_time_left_is_unchecked(self):
         assert alternate.check_render(GAIN, timeout=-1)["status"] == "unchecked"

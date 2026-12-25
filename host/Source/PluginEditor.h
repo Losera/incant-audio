@@ -546,6 +546,7 @@ private:
     void playVersion(int index);
     void endComparison();
     void matchLoudness();
+    int  switchLoad = 0;   // the load that brings the picked version, see loadFaustCode()
 
     // The read-only Faust view. Off by default: the code is for the user who wants
     // it, and a no-code tool must not open on a wall of DSL.

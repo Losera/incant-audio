@@ -164,10 +164,12 @@ def generate_alternate(request: dict[str, Any],
 
 def _end_with(alive: int, scratch: str) -> None:
     os.read(alive, 1)   # returns when the process that started this one is gone
-    # A new session, because the group ends here and the files can only go after that.
-    subprocess.Popen(["sh", "-c", 'sleep 1; rm -rf -- "$1"', "sh", scratch],
-                     start_new_session=True)
-    os.killpg(0, signal.SIGKILL)
+    try:
+        # A new session, because the group ends here and the files can only go after that.
+        subprocess.Popen(["sh", "-c", 'sleep 1; rm -rf -- "$1"', "sh", scratch],
+                         start_new_session=True)
+    finally:   # files left behind are better than a check that never ends
+        os.killpg(0, signal.SIGKILL)
 
 
 if __name__ == "__main__":
