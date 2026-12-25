@@ -64,7 +64,7 @@ structurally yours:
    urgent — your attention is what keeps that slot from quietly being spent on something
    easier instead.
 7. **Architectural direction.** New component, new dependency, new persisted schema —
-   COLLABORATION.md §2 triggers 2–4. An agent implements; you decide what gets
+   COLLABORATION.md §1 and §2 triggers 2–4. An agent implements; you decide what gets
    built.
 
 ## The two-minute session end

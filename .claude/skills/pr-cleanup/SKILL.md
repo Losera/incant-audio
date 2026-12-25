@@ -15,7 +15,8 @@ failure found 2026-10-20). This skill treats `gh pr checks` as ground truth and 
 staleness) and fixes what's fixable by pushing corrective commits to the PR's own
 branch.
 **What it never does:** merge a PR, force-push, rewrite history, or close/delete a PR
-without the human's say — all consult-trigger territory (COLLABORATION.md §2, §7).
+without the human's say. COLLABORATION.md §2 and §7 gate the first three; closing or
+deleting a PR is this skill's own rule.
 
 ## Step 1 — Inventory
 
@@ -84,7 +85,7 @@ force a run without understanding why it didn't fire the first time, and do not 
    fixes in one commit.
 2. Fix the diagnosed cause. If it's a design tension (e.g. "should CI install `faust`,
    or should these tests skip/mock without it?") rather than a one-line bug, that is a
-   build-system/CI-config decision — COLLABORATION.md §2 trigger 4. Propose the
+   build-system/CI-config decision — treat it as COLLABORATION.md §2 trigger 4. Propose the
    options, do not pick one unilaterally and land it.
 3. Re-verify **at the right fidelity**: re-run the specific failing test locally, and if
    the failure was environment-shaped (Step 2's first class), try to reproduce the CI
