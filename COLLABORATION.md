@@ -126,18 +126,20 @@ generation prompts.
 - **An explicit statement of what was NOT verified.** Every Tier 2 report ends with the
   unverified remainder. An empty remainder is a claim in itself and had better be true.
 
-**And a review by a different model,** if the change touches audio code, saved projects or
-the patch swap:
+**And, for the riskiest part of it, a review by a different model.** That is anything that
+runs on or synchronizes with the audio thread, including what it calls; the DSP swap; and the
+saved-project format with its save and load code. Do it before you ask the owner to merge.
 
-- Use another company's model when one is available, otherwise a different Claude model from
-  the one that wrote the change. The PR names the model that reviewed it.
-- The reviewer starts fresh, without the author's conversation, and runs things: it takes the
-  fix or the safeguard out and sees a test fail. Reading alone isn't a review. On #156,
-  running it is what showed that `fprintf` got past the new real-time check.
-- What it finds is fixed or answered in the PR, and it checks the fixes.
-- Nothing enforces this, so say in the PR if it was skipped, and why. It informs the owner's
-  decision to merge and never replaces it. A hosted model gets the code, so ask first about
-  a new account, a key, or anything that costs money or quota.
+- Prefer a model from another company than the author's. If you can't use one, say why and use
+  a different model from the same company. The PR names both models and the commit reviewed.
+- The reviewer starts without the author's conversation, and runs things. It takes the fix or
+  safeguard out and sees a test fail, then puts it back and tries to get the same fault past
+  it another way. That second step is what found the `fprintf` hole in #156.
+- What it finds is fixed or answered in the PR, and it checks the fixes. The PR says what it ran.
+- Only the owner can waive the review. If no reviewer can be run, say so under `YOUR MOVE`.
+  Nothing enforces this rule, and `deck verify` doesn't replace it.
+- A different Claude model in the same session needs no permission. Sending code to any other
+  service does, every time it is a new one (§2, trigger 1).
 
 **"Verified" is a banned word without a named artifact.** "Looks correct," "should be
 fine," and "this is the standard pattern" are not evidence and do not land Tier 2 changes.

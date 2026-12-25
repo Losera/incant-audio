@@ -22,8 +22,8 @@ These paths carry COLLABORATION.md §3's consequential-change bar. Not a permiss
 3. **An explicit statement of what was NOT verified.** Every Tier 2 report ends with the
    unverified remainder. An empty remainder is itself a claim, and had better be true.
 
-Audio code, saved projects and the patch swap also need **a review by a different model**
-that runs things, not only reads (COLLABORATION.md §3).
+The audio thread and what it calls, the DSP swap and the saved-project format also need **a
+review by a different model** that runs things. Only the owner waives it (COLLABORATION.md §3).
 
 **"Verified" is a banned word without a named artifact.** "Looks correct", "should be
 fine", "this is the standard pattern" do not land Tier 2 changes.
