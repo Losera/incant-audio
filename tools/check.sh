@@ -356,7 +356,7 @@ level_full() {
       skip "OfflineSynthRenderTest" "binary not built"
     fi
 
-    # The same harness under RealtimeSanitizer: an allocation, lock or system call
+    # The same harness under RealtimeSanitizer: an allocation, mutex, sleep or log line
     # anywhere below processBlock stops it, in code check_rt_safety.py can't see. Its
     # own build folder, because it needs Clang 20+ (host/CMakeLists.txt says why).
     # addr2line: Ubuntu's clang-20 package comes without a symboliser of its own.
@@ -374,7 +374,7 @@ level_full() {
                 -DJUCE_PATH="${JUCE_PATH:-$HOME/JUCE}"
       run "build OfflineRenderRtsanTest" cmake --build "$rtsan" --target OfflineRenderRtsanTest
       rtsanbin="$(find "$rtsan" -type f -name OfflineRenderRtsanTest 2>/dev/null | head -n1)"
-      run "OfflineRenderRtsanTest (nothing on the audio thread allocates, locks or waits)" \
+      run "OfflineRenderRtsanTest (real-time safety of the audio thread)" \
           env RTSAN_OPTIONS="external_symbolizer_path=$(command -v addr2line)" \
               timeout 300 "${rtsanbin:-OfflineRenderRtsanTest-was-not-built}"
     else

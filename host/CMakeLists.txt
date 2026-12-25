@@ -879,7 +879,7 @@ target_link_libraries(OfflineSynthRenderTest PRIVATE
 )
 
 # OfflineRenderRtsanTest -- the SAME harness under RealtimeSanitizer: an allocation,
-# lock or system call anywhere below processBlock stops it. check_rt_safety.py reads
+# mutex, file access, sleep or log line anywhere below processBlock stops it. check_rt_safety.py reads
 # five functions by name and can't follow a call; this follows all of them, but only
 # on the paths the harness runs.
 #

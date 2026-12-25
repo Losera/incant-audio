@@ -76,7 +76,9 @@
  #define PF_RTSAN_BUILD 0
 #endif
 #if PF_RTSAN_BUILD
+ #include <cstdarg>
  #include <cstdlib>
+ #include <dlfcn.h>
  #include <sys/wait.h>
  #include <unistd.h>
 #endif
@@ -88,6 +90,38 @@ extern "C" const char* __lsan_default_suppressions()
 {
     return "leak:libfaust\n";
 }
+
+#if PF_RTSAN_BUILD
+// Clang 20's RTSan replaces fputs, fwrite and write, but not the printf family, so a log
+// line on the audio thread went unreported. This project has shipped that bug: Faust's
+// MapUI::setParamValue prints when it misses a label (faust/gui/MapUI.h:170, see
+// ParamPool.cpp). These stand in for libc's in this program and report themselves.
+static __attribute__((noinline)) void printfFamily() [[clang::blocking]] { asm volatile(""); }
+
+extern "C" int vfprintf(FILE* file, const char* format, va_list args)
+{
+    printfFamily();
+    static const auto real = reinterpret_cast<int (*)(FILE*, const char*, va_list)>(::dlsym(RTLD_NEXT, "vfprintf"));
+    return real(file, format, args);
+}
+extern "C" int vprintf(const char* format, va_list args) { return vfprintf(stdout, format, args); }
+extern "C" int fprintf(FILE* file, const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int written = vfprintf(file, format, args);
+    va_end(args);
+    return written;
+}
+extern "C" int printf(const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int written = vfprintf(stdout, format, args);
+    va_end(args);
+    return written;
+}
+#endif
 
 namespace
 {
@@ -103,10 +137,11 @@ void check(bool condition, const juce::String& what)
 }
 
 // Every processBlock call here goes through this, because it is where RealtimeSanitizer
-// starts watching. RTSan reports an allocation, lock or system call made on this thread
-// while a [[clang::nonblocking]] function is on the stack, however deep the call and
+// starts watching. RTSan reports the libc calls it replaces (memory, mutexes, files,
+// sockets, sleeping), and the printf family above, when they are made on this thread while a [[clang::nonblocking]] function is on the stack, however deep the call and
 // whoever compiled the caller: it replaces the libc functions themselves. That includes
-// JUCE, and the code libfaust compiles at run time (see runCanary).
+// JUCE, and the code libfaust compiles at run time (see runCanary). It can't see a spin
+// lock, a slow loop, or a call it doesn't replace, such as sem_wait.
 //
 // Only the OfflineRenderRtsanTest build sets PF_RTSAN_BUILD. Elsewhere this is a plain call.
 #if PF_RTSAN_BUILD
@@ -933,6 +968,12 @@ int runCanary(const juce::String& name)
         juce::CriticalSection cs;
         onAudioThread([&] { helperThatLocks(cs); });
     }
+    else if (name == "log-line")
+    {
+        MapUI ui;   // no labels, so this misses
+        const std::string label = "missing";
+        onAudioThread([&] { ui.setParamValue(label, 1.0f); });
+    }
     else if (name == "faust-code")
     {
         auto* patch = sleepingPatch();
@@ -961,6 +1002,7 @@ void checkCanaries()
     struct Canary { const char* name; const char* call; const char* what; };
     for (const auto& c : { Canary { "allocation", "malloc",             "an allocation inside a helper" },
                            Canary { "lock",       "pthread_mutex_lock", "a lock inside a helper" },
+                           Canary { "log-line",   "printfFamily()",     "a log line from Faust's label lookup" },
                            Canary { "faust-code", "usleep",             "a sleep inside code Faust compiled at run time" } })
     {
         std::string output;
@@ -974,7 +1016,7 @@ void checkCanaries()
             status = ::pclose(pipe);
         }
         const bool stopped = WIFEXITED(status) && WEXITSTATUS(status) != 0
-                          && output.find("RealtimeSanitizer: unsafe-library-call") != std::string::npos
+                          && output.find("ERROR: RealtimeSanitizer: ") != std::string::npos
                           && output.find("function `" + std::string(c.call) + "`") != std::string::npos;
         check(stopped, juce::String("RTSan stopped ") + c.what);
         if (! stopped)
@@ -1051,7 +1093,7 @@ void checkAudioThreadPaths()
                                   : juce::WavAudioFormat().createWriterFor(stream.get(), kSampleRate, 2, 16, {}, 0));
             if (writer != nullptr)
             {
-                stream.release();   // now owned by writer (juce_AudioFormat.h:82-87)
+                stream.release();   // now owned by writer (juce_AudioFormat.h:128-130)
                 writer->writeFromAudioSampleBuffer(tone, 0, tone.getNumSamples());
             }
         }
@@ -1097,24 +1139,34 @@ void checkAudioThreadPaths()
         p.prepareToPlay(kSampleRate, kBlockSize);
 
         std::atomic<bool> stop { false };
-        std::atomic<int>  blocks { 0 };
+        std::atomic<int>  liveBlocks { 0 };
         std::thread audio([&]
         {
             juce::AudioBuffer<float> buffer(2, kBlockSize);
             juce::MidiBuffer midi;
             while (! stop.load(std::memory_order_relaxed))
             {
-                buffer.clear();
+                for (int ch = 0; ch < 2; ++ch)
+                    juce::FloatVectorOperations::fill(buffer.getWritePointer(ch), 0.5f, kBlockSize);
                 onAudioThread([&] { p.processBlock(buffer, midi); });
-                blocks.fetch_add(1, std::memory_order_relaxed);
+                // 0.5 comes back untouched only when no patch was live for the block.
+                if (buffer.getSample(0, kBlockSize - 1) != 0.5f)
+                    liveBlocks.fetch_add(1, std::memory_order_relaxed);
             }
         });
-        bool allLoaded = true;
+        bool allLoaded = true, allRendered = true;
         for (int i = 0; i < 6; ++i)
+        {
             allLoaded = loadAndAwait(p, i % 3 == 0 ? kPlainGain : i % 3 == 1 ? kHeldSine : kMonoGain) && allLoaded;
+            // Don't swap again until this patch has been heard.
+            const int before = liveBlocks.load();
+            for (int ms = 0; ms < 5000 && liveBlocks.load() < before + 2; ++ms)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            allRendered = allRendered && liveBlocks.load() >= before + 2;
+        }
         stop.store(true, std::memory_order_relaxed);
         audio.join();
-        check(allLoaded && blocks.load() > 0, "six patches swapped in while audio ran");
+        check(allLoaded && allRendered, "six patches swapped in while audio ran, and each one rendered");
     }
     std::printf("\n");
 }
