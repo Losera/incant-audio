@@ -125,6 +125,7 @@ using model::Op;
 
 constexpr int    kSwitches = 2;       // per run; see "what this can't say"
 constexpr int    kBlock    = 8;
+constexpr int    kKey      = 60;      // pressed on the on-screen keyboard
 constexpr double kRate     = 44100.0;
 
 [[noreturn]] void violated(const std::string& what) { sched().fail(what); }
@@ -214,7 +215,7 @@ struct FakeDsp : llvm_dsp
 
     bool instrument() const { return std::count(controls.begin(), controls.end(), "gate") > 0; }
     int  knobs() const      { return (int) controls.size() - (instrument() ? 3 : 0); }
-    float gate() const      { return zones[(size_t) (std::find(controls.begin(), controls.end(), "gate") - controls.begin())]; }
+    float zone(const char* n) const { return zones[(size_t) (std::find(controls.begin(), controls.end(), n) - controls.begin())]; }
     bool owns(const float* zone) const { return zone >= zones.get() && zone < zones.get() + controls.size(); }
 };
 
@@ -250,6 +251,7 @@ struct World
 {
     std::unique_ptr<PluginForgeProcessor> owned;
     PluginForgeProcessor* p = nullptr;
+    bool        keyIsWaiting = false; // an on-screen key was pressed before this block
     bool        silenced = false;     // the host has asked for silence, so a gate may be down
     Section     section[model::kThreads];
     bool        loadingSample = false;
@@ -495,8 +497,13 @@ void FakeDsp::compute(int count, float** in, float** out)
     ++s.computed;
     if (s.pushed != knobs())
         violated("a block is played before every knob was written");
-    if (s.note && instrument() && ! w.silenced && gate() != 1.0f)
-        violated("a block brought a note, and the instrument didn't get it");
+    if (s.note && instrument() && ! w.silenced)
+    {
+        // The MIDI note is 69. The on-screen keyboard is read after it, so its note wins.
+        const auto plays = [this](int note) { return std::abs(zone("freq") - 440.0 * std::pow(2.0, (note - 69) / 12.0)) < 0.1; };
+        if (zone("gate") != 1.0f || ! (w.keyIsWaiting ? plays(kKey) : plays(69) || plays(kKey)))
+            violated("a block brought a note, and the instrument didn't get it");
+    }
     if (oldRateInside)
         violated("a patch plays what it remembers from another sample rate");
     tail = true;
@@ -506,7 +513,7 @@ void FakeDsp::compute(int count, float** in, float** out)
             violated("the knobs went to one patch and the audio to another");
         for (int ch = 0; ch < outs; ++ch)
             for (int i = 0; i < count; ++i)
-                out[ch][i] = 0.1f * (ins > 0 ? in[std::min(ch, ins - 1)][i] : 1.0f);
+                out[ch][i] = 20.0f * (ins > 0 ? in[std::min(ch, ins - 1)][i] : 1.0f);
     });
 }
 
@@ -593,6 +600,9 @@ void audioBlock(bool withNotes)
         ++w.played;
         if (s.computed != 1)
             violated("a block got in, and then its patch was not played");
+        // compute() is far too loud on purpose, so only the guard can have made this true.
+        if (buffer.getMagnitude(0, kBlock) > OutputGuard::kCeiling)
+            violated("a block left louder than the output guard allows");
     }
     else
     {
@@ -669,13 +679,16 @@ void restartAnInstrument()
     playAlone(true);
     muteAsIfItHadTripped();
     restartHost(kRate);
-    if (live() == nullptr || live()->gate() != 0.0f)
+    if (live() == nullptr || live()->zone("gate") != 0.0f)
         violated("a held note drones on after the host restarts");
     if (live() != nullptr && live()->tail)
         violated("an old tail plays again after the host restarts");
+    w.p->pushKeyboardNote(kKey, 100, true);
+    w.keyIsWaiting = true;
     if (w.p->outputGuard.muted.value)
         violated("still muted after the host restarts");
     playAlone(true);
+    w.keyIsWaiting = false;
     muteAsIfItHadTripped();
     load("2 2 gain cutoff mix");
 }
@@ -684,7 +697,7 @@ const std::vector<Scenario>& scenarios()
 {
     static const std::vector<Scenario> all {
         { "one effect replaces another",      kFx,    2, false, [] { load(kOther); }, kOther },
-        { "an instrument becomes an effect",  kSynth, 1, true,  [] { w.p->pushKeyboardNote(60, 100, true); load(kFx); }, kFx },
+        { "an instrument becomes an effect",  kSynth, 1, true,  [] { w.p->pushKeyboardNote(kKey, 100, true); load(kFx); }, kFx },
         { "an effect becomes an instrument",  kMono,  1, true,  [] { load(kSynth); }, kSynth },
         { "two loads in a row",               kFx,    1, false, [] { load(kOther); load(kMono); }, kMono },
         { "a load that doesn't compile",      kFx,    1, false, [] { load(kOther); load("bad"); }, nullptr },
@@ -729,7 +742,7 @@ void once(const Scenario& s)
         section = {};
     w.guard = {};
     w.readyBeforeCounting = {};
-    w.silenced = false;
+    w.silenced = w.keyIsWaiting = false;
     w.owned = std::make_unique<PluginForgeProcessor>();
     w.p = w.owned.get();
     auto& e = w.p->faustEngine;
@@ -803,13 +816,18 @@ int runScenario(const Scenario& s, const std::string& fault)
         return 1;
     }
 
-    alarm(600);                   // a loop with no modelled operation in it would never end
     if (fault == kCrash)
         std::abort();
 
     w.fault = fault;
     const char* deeper = std::getenv("PF_SWAP_SWITCHES");
     sched().switches = deeper != nullptr ? std::atoi(deeper) : kSwitches;
+    // A loop with no modelled operation in it would never end. Each switch more takes about
+    // twenty times as long.
+    unsigned limit = 600;
+    for (int i = kSwitches; i < sched().switches; ++i)
+        limit *= 20;
+    alarm(limit);
     sched().after    = watch;
     if (! fault.empty())
         sched().tamper = tamper;
@@ -859,7 +877,8 @@ int main(int argc, char** argv)
         {
             if (fault == kCrash)
                 return WIFSIGNALED(status) && ! finished(0);
-            return caught == nullptr ? finished(0)
+            // The count is the last thing a scenario prints, so a child that quits early fails.
+            return caught == nullptr ? finished(0) && output.find(" orders in ") != std::string::npos
                                      : finished(3) && output.find(caught) != std::string::npos;
         }
     };

@@ -211,9 +211,11 @@ public:
     void noteOff(int note);
     void allNotesOff();
 
-    // Empties the live patch's delay lines and filter memory and keeps its knobs
-    // (instanceClear, faust/dsp/dsp.h:137-138). Call it inside the bracket too, but
-    // from prepareToPlay(), not from a block: a long delay is a lot of memory to clear.
+    // Empties the live patch's delay lines, filter memory and tables, and keeps its knobs.
+    // It takes the same pair as a rate change (faust/dsp/dsp.h:131-138): instanceClear
+    // leaves an rwtable alone, and instanceConstants fills it afresh. Call it inside the
+    // bracket too, but from prepareToPlay(), not from a block: a long delay is a lot of
+    // memory to clear, and the bracket does not keep out a block that is already playing.
     void clearTails();
 
     // allNotesOff() for a caller that is NOT already inside the bracket: reset(),

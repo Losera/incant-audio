@@ -294,8 +294,8 @@ public:
     // it from its worker so file decoding never blocks the message thread.
     //
     // auditionPos is atomic, relaxed, advanced by the audio thread and reset to 0 on
-    // every load/set (see processBlock for what that can miss). auditionActive is atomic and written only on the
-    // message thread.
+    // every load/set (see processBlock for what that can miss). auditionActive is atomic;
+    // the audio thread lowers it too, when a one-shot ends.
     void loadAuditionSample(const juce::File& wavFile);
     enum class AuditionMode { Stopped = 0, OneShot = 1, Loop = 2 };
     void setAuditionMode(AuditionMode mode);

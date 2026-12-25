@@ -572,7 +572,10 @@ void FaustEngine::allNotesOff()
 void FaustEngine::clearTails()
 {
     if (auto* dsp = activeDSP.load(std::memory_order_acquire))
+    {
+        dsp->instanceConstants(dsp->getSampleRate());
         dsp->instanceClear();
+    }
 }
 
 void FaustEngine::silenceVoice()

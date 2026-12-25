@@ -1188,11 +1188,15 @@ void checkAudioThreadPaths()
                   + juce::String(before.rms[0], 5) + " then " + juce::String(after.rms[0], 5) + ")");
     }
 
-    // The echo of what played before a stop must not come back at the next start.
+    // The echo of what played before a stop must not come back at the next start, whether the
+    // patch keeps it in a delay line or in a table.
+    for (const char* echo : { "process = @(4800), @(4800);",
+                              "import(\"stdfaust.lib\"); w = int(ba.period(4800));\n"
+                              "d = rwtable(4800, 0.0, w, _, int((w+1)%4800)); process = d, d;" })
     {
         PluginForgeProcessor p;
         p.prepareToPlay(kSampleRate, kBlockSize);
-        check(loadAndAwait(p, "process = @(4800), @(4800);"), "an echo is live");
+        check(loadAndAwait(p, echo), "an echo is live");
 
         juce::AudioBuffer<float> buffer(2, kBlockSize);
         juce::MidiBuffer midi;
