@@ -214,8 +214,10 @@ comparison.
 
 ### 3. Replay the A/B with your own model
 
-Self-contained driver, stdlib only, any OpenAI-compatible endpoint or a local
-ollama:
+Self-contained driver, stdlib only, for a local ollama or an OpenAI-compatible
+endpoint. It is free-only by default: a model on this machine, any model on Groq and
+OpenRouter's `:free` models run, and anything else is refused unless you set
+`PLUGINFORGE_ALLOW_PAID=1`.
 
 ```bash
 # local ollama, the 3B the published run used
@@ -228,7 +230,7 @@ python3 bench/repair_ab_repro/repair_ab_standalone.py \
 python3 bench/score_repair_ab.py run_local.json \
   --screen bench/corpora/repair_corpus_20260830.json
 
-# a hosted model (Groq shown; any OpenAI-compatible endpoint works)
+# a free hosted model (Groq shown)
 GROQ_API_KEY=... python3 bench/repair_ab_repro/repair_ab_standalone.py \
   --corpus bench/corpora/repair_corpus_20260830.json \
   --arms A,B --backend openai \
