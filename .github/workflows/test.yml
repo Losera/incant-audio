@@ -509,6 +509,25 @@ jobs:
           fi
           exit $rc
 
+      # The same battery under RealtimeSanitizer, which stops at any allocation, mutex,
+      # sleep or log line below processBlock. It needs Clang 20, and CMake uses one compiler for
+      # a whole build folder, so it gets its own. The shim is there for PF-036, as above.
+      - name: Build OfflineRenderRtsanTest with Clang 20
+        run: |
+          cmake -S host -B build-rtsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DJUCE_PATH="$HOME/JUCE" \
+                -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20
+          cmake --build build-rtsan --target OfflineRenderRtsanTest
+
+      - name: Run OfflineRenderRtsanTest (real-time safety)
+        run: |
+          BIN="$(find build-rtsan -type f -name OfflineRenderRtsanTest | head -n 1)"
+          if [ -z "$BIN" ]; then
+            echo "OfflineRenderRtsanTest binary not found" >&2
+            exit 1
+          fi
+          RTSAN_OPTIONS="external_symbolizer_path=$(command -v addr2line)" \
+            LD_PRELOAD="$PWD/build-ci/libpf_cpu_shim.so" timeout 300 "$BIN"
+
       # Semantic complement to OfflineRenderTest's safety battery: drive the
       # capture mode with MIDI notes and assert the rendered fundamental follows
       # the requested pitch. This exact invocation mirrors tools/check.sh full.
