@@ -126,6 +126,19 @@ generation prompts.
 - **An explicit statement of what was NOT verified.** Every Tier 2 report ends with the
   unverified remainder. An empty remainder is a claim in itself and had better be true.
 
+**And a review by a different model,** if the change touches audio code, saved projects or
+the patch swap:
+
+- Use another company's model when one is available, otherwise a different Claude model from
+  the one that wrote the change. The PR names the model that reviewed it.
+- The reviewer starts fresh, without the author's conversation, and runs things: it takes the
+  fix or the safeguard out and sees a test fail. Reading alone isn't a review. On #156,
+  running it is what showed that `fprintf` got past the new real-time check.
+- What it finds is fixed or answered in the PR, and it checks the fixes.
+- Nothing enforces this, so say in the PR if it was skipped, and why. It informs the owner's
+  decision to merge and never replaces it. A hosted model gets the code, so ask first about
+  a new account, a key, or anything that costs money or quota.
+
 **"Verified" is a banned word without a named artifact.** "Looks correct," "should be
 fine," and "this is the standard pattern" are not evidence and do not land Tier 2 changes.
 
