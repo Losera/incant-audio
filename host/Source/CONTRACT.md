@@ -8,7 +8,8 @@ Everything the audio thread touches sits inside one bracket:
 `faustEngine.process(buffer)`(:267) ... `outputGuard.process(buffer)`(:275)
 ... `faustEngine.exitAudio()`(:277). No allocation, lock, log, or I/O
 anywhere in this closure (`check_rt_safety.py` enforces it, but only by
-NAME on 5 functions — FaustEngine.h says it cannot follow a call graph).
+NAME on 5 functions — FaustEngine.h says it cannot follow a call graph;
+`OfflineRenderRtsanTest` follows calls, on the paths it runs).
 `enterAudio()` false means a compile is mid-swap: input passes through
 untouched, MIDI is DROPPED (:160-165) — SPECIFIED, not an accident.
 

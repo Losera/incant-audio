@@ -356,6 +356,31 @@ level_full() {
       skip "OfflineSynthRenderTest" "binary not built"
     fi
 
+    # The same harness under RealtimeSanitizer: an allocation, mutex, sleep or log line
+    # anywhere below processBlock stops it, in code check_rt_safety.py can't see. Its
+    # own build folder, because it needs Clang 20+ (host/CMakeLists.txt says why).
+    # addr2line: Ubuntu's clang-20 package comes without a symboliser of its own.
+    local clangxx="" candidate
+    for candidate in clang++-20 clang++; do
+      if have "$candidate" && [[ "$("$candidate" -dumpversion | cut -d. -f1)" -ge 20 ]]; then
+        clangxx="$candidate"; break
+      fi
+    done
+    if [[ -n "$clangxx" ]]; then
+      local rtsan=host/build/rtsan rtsanbin
+      run "configure the real-time safety build" \
+          cmake -S host -B "$rtsan" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_COMPILER="${clangxx/++/}" -DCMAKE_CXX_COMPILER="$clangxx" \
+                -DJUCE_PATH="${JUCE_PATH:-$HOME/JUCE}"
+      run "build OfflineRenderRtsanTest" cmake --build "$rtsan" --target OfflineRenderRtsanTest
+      rtsanbin="$(find "$rtsan" -type f -name OfflineRenderRtsanTest 2>/dev/null | head -n1)"
+      run "OfflineRenderRtsanTest (real-time safety of the audio thread)" \
+          env RTSAN_OPTIONS="external_symbolizer_path=$(command -v addr2line)" \
+              timeout 300 "${rtsanbin:-OfflineRenderRtsanTest-was-not-built}"
+    else
+      skip "OfflineRenderRtsanTest" "needs clang 20 or later"
+    fi
+
     # The pitch gate's integration half: note 45 -> 110 Hz through the SAME
     # --capture binary as above, and the fixed-pitch fixture proving the gate
     # can fail. Marked `integration` and excluded from `fast`'s

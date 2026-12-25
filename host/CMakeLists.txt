@@ -878,6 +878,47 @@ target_link_libraries(OfflineSynthRenderTest PRIVATE
     ${LIBFAUST_LIB}
 )
 
+# OfflineRenderRtsanTest -- the SAME harness under RealtimeSanitizer: an allocation,
+# mutex, file access, sleep or log line anywhere below processBlock stops it. check_rt_safety.py reads
+# five functions by name and can't follow a call; this follows all of them, but only
+# on the paths the harness runs.
+#
+# RTSan needs Clang 20 or later, and CMake uses one compiler for a whole build folder.
+# So the target exists only in a folder configured with Clang:
+#   cmake -S host -B host/build/rtsan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+#         -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 20)
+    juce_add_console_app(OfflineRenderRtsanTest
+        PRODUCT_NAME "Offline Render RTSan Test"
+    )
+
+    target_sources(OfflineRenderRtsanTest PRIVATE
+        tests/OfflineRenderTest.cpp
+        ${PF_CORE_SOURCES}
+    )
+
+    target_compile_features(OfflineRenderRtsanTest PRIVATE cxx_std_17)
+
+    target_compile_definitions(OfflineRenderRtsanTest PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        PF_RTSAN_BUILD=1
+    )
+
+    target_compile_options(OfflineRenderRtsanTest PRIVATE -fsanitize=realtime -g -O1)
+    target_link_options(OfflineRenderRtsanTest PRIVATE -fsanitize=realtime)
+
+    target_link_libraries(OfflineRenderRtsanTest PRIVATE
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_gui_extra
+        juce::juce_recommended_config_flags
+        PluginForgeAssets
+        ${LIBFAUST_LIB}
+    )
+endif()
+
 # EditorSessionTest -- a simulated human session against the real editor
 # (host/tests/EditorSessionTest.cpp). Constructs PluginForgeProcessor AND
 # PluginForgeEditor and drives them through the entry points a person's clicks

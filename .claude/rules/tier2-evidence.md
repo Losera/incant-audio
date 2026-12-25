@@ -31,7 +31,8 @@ fine", "this is the standard pattern" do not land Tier 2 changes.
   `OutputGuard::process` and `LoudnessMeter::add` run on the audio thread.** No allocation,
   no locks, no I/O, no logging, no map lookups. `check_rt_safety.py` blocks these five by
   name and **cannot follow a call graph** — a sixth function arriving on the audio thread is invisible to
-  it and is yours to catch.
+  it and is yours to catch. `OfflineRenderRtsanTest` does follow calls, at run time, but
+  only on the paths the harness runs: give a new path a case in `host/tests/OfflineRenderTest.cpp`.
 - **The DSP swap protocol is load-bearing.** The `audioBusy` drain guard
   (`enterAudio()`/`exitAudio()` bracketing `processBlock`, seq_cst store→load) closes the
   `activeUI` TOCTOU, and the compile callback fires **before** `ready=true` so ParamPool

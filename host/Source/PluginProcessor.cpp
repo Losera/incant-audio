@@ -469,18 +469,14 @@ void PluginForgeProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     {
         for (const auto meta : midi)
         {
-            // getMessage() constructs a juce::MidiMessage, which OWNS its bytes
-            // -- so on the audio thread the question is whether that allocates.
-            // It does not for anything we handle here: MidiMessage stores up to
-            // sizeof(uint8*) == 8 bytes inline in a union and heap-allocates
-            // only above that (juce_MidiMessage.h:981-992,
-            // `isHeapAllocated() { return size > (int) sizeof (packedData); }`).
-            // Note-on, note-off and CC are 3 bytes. SysEx would allocate, and is
-            // not touched here.
-            //
-            // Checked rather than assumed, and pinned rather than hand-rolling a
-            // byte decoder: the velocity-0 convention below is easy to get
-            // wrong, and JUCE already gets it right.
+            // SUBTLE: skip long messages BEFORE getMessage(), not after. It copies the
+            // bytes into a juce::MidiMessage, which keeps up to 8 of them inline and
+            // heap-allocates above that (juce_MidiMessage.h:992, juce_MidiMessage.cpp:139),
+            // and this is the audio thread. Everything handled below is 3 bytes; what is
+            // longer is SysEx, which keyboards send unasked. PF-093.
+            if (meta.numBytes > 3)
+                continue;
+
             const auto msg = meta.getMessage();
 
             // SUBTLE: the default arguments carry the running-status convention

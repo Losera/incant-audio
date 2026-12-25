@@ -6,3 +6,4 @@ libasound2-dev
 libfreetype-dev
 libx11-dev libxext-dev libxrender-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev
 xvfb
+clang-20 libclang-rt-20-dev
