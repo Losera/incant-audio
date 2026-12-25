@@ -68,7 +68,18 @@
 #include <cstdio>
 #include <limits>
 #include <mutex>
+#include <string>
+#include <thread>
 #include <vector>
+
+#ifndef PF_RTSAN_BUILD
+ #define PF_RTSAN_BUILD 0
+#endif
+#if PF_RTSAN_BUILD
+ #include <cstdlib>
+ #include <sys/wait.h>
+ #include <unistd.h>
+#endif
 
 // libfaust leaks its parser buffers on every compile (FAUST_scan_buffer, inside
 // libfaust.so): third-party, not reachable from anything this repo can free.
@@ -89,6 +100,25 @@ void check(bool condition, const juce::String& what)
     std::printf("    [%s] %s\n", condition ? " OK " : "FAIL", what.toRawUTF8());
     if (! condition)
         ++failures;
+}
+
+// Every processBlock call here goes through this, because it is where RealtimeSanitizer
+// starts watching. RTSan reports an allocation, lock or system call made on this thread
+// while a [[clang::nonblocking]] function is on the stack, however deep the call and
+// whoever compiled the caller: it replaces the libc functions themselves. That includes
+// JUCE, and the code libfaust compiles at run time (see runCanary).
+//
+// Only the OfflineRenderRtsanTest build sets PF_RTSAN_BUILD. Elsewhere this is a plain call.
+#if PF_RTSAN_BUILD
+ #define PF_NONBLOCKING [[clang::nonblocking]]
+#else
+ #define PF_NONBLOCKING
+#endif
+
+template <typename Fn>
+void onAudioThread(Fn&& fn) noexcept PF_NONBLOCKING
+{
+    fn();
 }
 
 // ── Signal statistics over a rendered buffer ────────────────────────────────
@@ -209,7 +239,7 @@ Stats render(PluginForgeProcessor& p, double sampleRate, int blockSize, int bloc
     for (int b = 0; b < blocks; ++b)
     {
         signal.fill(buffer);
-        p.processBlock(buffer, midi);
+        onAudioThread([&] { p.processBlock(buffer, midi); });
         accumulate(s, buffer, sumSq, sum);
     }
 
@@ -247,7 +277,7 @@ ChannelStats renderPerChannel(PluginForgeProcessor& p, double sampleRate,
     for (int b = 0; b < blocks; ++b)
     {
         signal.fill(buffer);
-        p.processBlock(buffer, midi);
+        onAudioThread([&] { p.processBlock(buffer, midi); });
 
         const float* l = buffer.getReadPointer(0);
         const float* r = buffer.getReadPointer(1);
@@ -372,7 +402,7 @@ MidiRender renderWithMidi(PluginForgeProcessor& p, double sampleRate, int blockS
         // NoteSource::None emits nothing at all -- the effect path.
 
         signal.fill(buffer);
-        p.processBlock(buffer, midi);
+        onAudioThread([&] { p.processBlock(buffer, midi); });
 
         if (sink != nullptr)
         {
@@ -847,6 +877,248 @@ int runCapture(const juce::String& dspPath, const juce::String& wavPath, int not
     return 0;
 }
 
+#if PF_RTSAN_BUILD
+// ── Canaries: the real-time checks must be able to fail ─────────────────────
+// RTSan stops the process at its first report, so a run that reaches the end is clean,
+// and so is a run in which RTSan was never switched on. Each canary breaks the rule on
+// purpose in a child process, and the parent checks that RTSan stopped it and named the
+// call. All of them go through onAudioThread(), the same way in as every render.
+
+// A patch whose compiled compute() sleeps. Faust source can't say this (libfaust refuses
+// foreign functions other than maths), so the call is added to the compiler's own output
+// and handed back to the same run-time compiler.
+dsp* sleepingPatch()
+{
+    std::string error;
+    auto* plain = createDSPFactoryFromString("canary", "process = _*0.5;", 0, nullptr, "", error, 0);
+    if (plain == nullptr)
+        return nullptr;
+    std::string ir = writeDSPFactoryToIR(plain);
+
+    const auto define = ir.find("@compute");                       // define void @computemydsp(...) {
+    const auto label  = define == std::string::npos ? define : ir.find(":\n", define);   // entry_block:
+    if (label == std::string::npos)
+        return nullptr;
+    ir.insert(label + 2, "  %pf_canary = call i32 @usleep(i32 1)\n");
+    ir += "\ndeclare i32 @usleep(i32)\n";
+
+    auto* sleeping = readDSPFactoryFromIR(ir, "", error, 0);
+    if (sleeping == nullptr)
+        return nullptr;
+    auto* instance = sleeping->createDSPInstance();
+    instance->init(48000);
+    return instance;
+}
+
+// noinline: a helper the source-reading hook could not follow a call into.
+__attribute__((noinline)) void helperThatAllocates()
+{
+    juce::HeapBlock<char> block(64);
+    block[0] = 1;
+    asm volatile("" : : "r"(block.get()) : "memory");   // or the optimiser may drop the allocation
+}
+
+__attribute__((noinline)) void helperThatLocks(juce::CriticalSection& cs)
+{
+    const juce::ScopedLock lock(cs);
+}
+
+// Runs in the child. Returning at all means RTSan did not stop it.
+int runCanary(const juce::String& name)
+{
+    if (name == "allocation")
+        onAudioThread([] { helperThatAllocates(); });
+    else if (name == "lock")
+    {
+        juce::CriticalSection cs;
+        onAudioThread([&] { helperThatLocks(cs); });
+    }
+    else if (name == "faust-code")
+    {
+        auto* patch = sleepingPatch();
+        if (patch == nullptr)
+        {
+            std::printf("canary: could not build the sleeping patch\n");
+            return 3;
+        }
+        float in[64] = {}, out[64] = {};
+        float* ins[]  = { in };
+        float* outs[] = { out };
+        onAudioThread([&] { patch->compute(64, ins, outs); });
+    }
+    std::printf("canary: nothing stopped it\n");
+    return 0;
+}
+
+void checkCanaries()
+{
+    std::printf("  --- canaries: RealtimeSanitizer must stop each of these ---\n\n");
+
+    char self[4096] = {};
+    const bool found = ::readlink("/proc/self/exe", self, sizeof(self) - 1) > 0;
+    check(found, "found this program's own path");
+
+    struct Canary { const char* name; const char* call; const char* what; };
+    for (const auto& c : { Canary { "allocation", "malloc",             "an allocation inside a helper" },
+                           Canary { "lock",       "pthread_mutex_lock", "a lock inside a helper" },
+                           Canary { "faust-code", "usleep",             "a sleep inside code Faust compiled at run time" } })
+    {
+        std::string output;
+        int status = -1;
+        const auto command = "'" + std::string(self) + "' --canary " + c.name + " 2>&1";
+        if (auto* pipe = found ? ::popen(command.c_str(), "r") : nullptr)
+        {
+            char chunk[512];
+            while (std::fgets(chunk, sizeof(chunk), pipe) != nullptr)
+                output += chunk;
+            status = ::pclose(pipe);
+        }
+        const bool stopped = WIFEXITED(status) && WEXITSTATUS(status) != 0
+                          && output.find("RealtimeSanitizer: unsafe-library-call") != std::string::npos
+                          && output.find("function `" + std::string(c.call) + "`") != std::string::npos;
+        check(stopped, juce::String("RTSan stopped ") + c.what);
+        if (! stopped)
+            std::printf("%s\n", output.c_str());
+    }
+    std::printf("\n");
+}
+#endif
+
+// ── Paths through processBlock that the patches below don't reach ───────────
+constexpr const char* kPlainGain = "import(\"stdfaust.lib\");\n"
+                                   "g = hslider(\"Gain\",0.5,0,1,0.01);\n"
+                                   "process = _*g, _*g;\n";
+constexpr const char* kMonoGain  = "process = _*0.5;";
+constexpr const char* kHeldSine  = "import(\"stdfaust.lib\");\n"
+                                   "freq = hslider(\"freq\",440,20,20000,0.01);\n"
+                                   "gain = hslider(\"gain\",0.5,0,1,0.01);\n"
+                                   "gate = button(\"gate\");\n"
+                                   "process = os.osc(freq)*gain*en.adsr(0.01,0.1,0.8,0.1,gate) <: _,_;\n";
+
+void checkAudioThreadPaths()
+{
+    std::printf("  --- the rest of the audio callback ---\n\n");
+
+    // SysEx is the one MIDI message long enough for juce::MidiMessage to allocate
+    // (juce_MidiMessage.h:992: more than 8 bytes), and keyboards send it unasked.
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, kHeldSine) && p.isInstrumentForTest(), "an instrument is live");
+
+        juce::AudioBuffer<float> buffer(2, kBlockSize);
+        juce::MidiBuffer midi;
+        const juce::uint8 dump[32] = {};
+        midi.addEvent(juce::MidiMessage::createSysExMessage(dump, (int) sizeof(dump)), 0);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 100), 1);
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, 64), 2);
+
+        float peak = 0.0f;
+        for (int b = 0; b < 20; ++b)
+        {
+            buffer.clear();
+            onAudioThread([&] { p.processBlock(buffer, midi); });
+            midi.clear();
+            peak = std::max(peak, buffer.getMagnitude(0, kBlockSize));
+        }
+        check(peak > 0.01f, "a note in the same block as a SysEx message still sounds");
+
+        midi.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+        for (int b = 0; b < 40; ++b)
+        {
+            buffer.clear();
+            onAudioThread([&] { p.processBlock(buffer, midi); });
+            midi.clear();
+        }
+        check(buffer.getMagnitude(0, kBlockSize) < 1.0e-3f, "all-notes-off releases it");
+    }
+
+    // Playing a sample through the patch, once and looped, and the volume match.
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, kPlainGain), "an effect is live");
+
+        const juce::TemporaryFile wav(".wav");
+        juce::AudioBuffer<float> tone(2, kBlockSize * 4);
+        TestSignal signal;
+        signal.prepare(kSampleRate);
+        signal.fill(tone);
+        {
+            std::unique_ptr<juce::FileOutputStream> stream(wav.getFile().createOutputStream());
+            std::unique_ptr<juce::AudioFormatWriter> writer(
+                stream == nullptr ? nullptr
+                                  : juce::WavAudioFormat().createWriterFor(stream.get(), kSampleRate, 2, 16, {}, 0));
+            if (writer != nullptr)
+            {
+                stream.release();   // now owned by writer (juce_AudioFormat.h:82-87)
+                writer->writeFromAudioSampleBuffer(tone, 0, tone.getNumSamples());
+            }
+        }
+
+        juce::AudioBuffer<float> buffer(2, kBlockSize);
+        juce::MidiBuffer midi;
+        const auto levelAfter = [&](int blocks)
+        {
+            for (int b = 0; b < blocks; ++b)
+            {
+                buffer.clear();
+                onAudioThread([&] { p.processBlock(buffer, midi); });
+            }
+            return buffer.getRMSLevel(0, 0, kBlockSize);
+        };
+
+        p.loadAuditionSample(wav.getFile());
+        check(levelAfter(2) > 0.01f, "the sample plays through the patch");
+        check(levelAfter(20) < 1.0e-3f, "and stops at its end");
+
+        p.setAuditionMode(PluginForgeProcessor::AuditionMode::Loop);
+        const float full = levelAfter(40);
+        check(full > 0.01f, "looped, it keeps playing");
+
+        p.setMatchGain(0.25f);
+        const float matched = levelAfter(400);
+        check(matched > 0.0f && matched < full * 0.5f, "and the volume match turns it down");
+    }
+
+    // One channel in and out goes through FaustEngine's scratch buffer. A block longer
+    // than the host promised doesn't fit it, and must neither resize it nor crash.
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, kMonoGain), "a one-channel patch is live");
+        const auto s = render(p, kSampleRate, kBlockSize * 4, 4);
+        check(! s.anyNaN && ! s.anyInf && s.rms > 1.0e-4f, "a block longer than promised is passed through");
+    }
+
+    // Patches swapped in while audio runs: every step of the swap, seen from the audio thread.
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(kSampleRate, kBlockSize);
+
+        std::atomic<bool> stop { false };
+        std::atomic<int>  blocks { 0 };
+        std::thread audio([&]
+        {
+            juce::AudioBuffer<float> buffer(2, kBlockSize);
+            juce::MidiBuffer midi;
+            while (! stop.load(std::memory_order_relaxed))
+            {
+                buffer.clear();
+                onAudioThread([&] { p.processBlock(buffer, midi); });
+                blocks.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+        bool allLoaded = true;
+        for (int i = 0; i < 6; ++i)
+            allLoaded = loadAndAwait(p, i % 3 == 0 ? kPlainGain : i % 3 == 1 ? kHeldSine : kMonoGain) && allLoaded;
+        stop.store(true, std::memory_order_relaxed);
+        audio.join();
+        check(allLoaded && blocks.load() > 0, "six patches swapped in while audio ran");
+    }
+    std::printf("\n");
+}
+
 int main(int argc, char** argv)
 {
     if (argc >= 4 && juce::String(argv[1]) == "--capture")
@@ -863,6 +1135,10 @@ int main(int argc, char** argv)
         return runCapture(juce::String::fromUTF8(argv[2]),
                           juce::String::fromUTF8(argv[3]), note);
     }
+#if PF_RTSAN_BUILD
+    if (argc == 3 && juce::String(argv[1]) == "--canary")
+        return runCanary(argv[2]);
+#endif
     if (argc > 1)
     {
         std::printf("usage: OfflineRenderTest [--capture <in.dsp> <out.wav> [--note <n>]]\n");
@@ -891,6 +1167,11 @@ int main(int argc, char** argv)
     std::printf("  %.0f Hz, %d-sample blocks, %d blocks (~%.1fs) per patch\n\n",
                 kSampleRate, kBlockSize, kBlocks,
                 kBlocks * kBlockSize / kSampleRate);
+
+#if PF_RTSAN_BUILD
+    checkCanaries();
+#endif
+    checkAudioThreadPaths();
 
     // ── Build-time plugin traits ─────────────────────────────────────────────
     // The ONLY assertions that differ between OfflineRenderTest (PF_IS_SYNTH=0)
@@ -976,7 +1257,7 @@ int main(int argc, char** argv)
                 buffer.setSample(ch, i, std::numeric_limits<float>::quiet_NaN());
 
         juce::MidiBuffer midi;
-        p.processBlock(buffer, midi);
+        onAudioThread([&] { p.processBlock(buffer, midi); });
 
         Stats s;
         double sumSq = 0.0, sum = 0.0;
@@ -1503,12 +1784,13 @@ int main(int argc, char** argv)
     // threw the denominator away, so "0 failures" was indistinguishable from
     // "ran nothing". Format is fixed and shared by all seven harnesses.
     // The harness NAME must track the build, not the source file: this same .cpp
-    // is compiled twice, as OfflineRenderTest and as OfflineSynthRenderTest.
+    // is compiled three times: OfflineRenderTest, OfflineSynthRenderTest, OfflineRenderRtsanTest.
     // health_report.py keys its per-lane records on this string
     // (tools/health_report.py:99), so emitting one name from both binaries would
     // silently collapse two lanes into one -- the second overwriting the first.
     std::printf("PF_SUMMARY harness=%s checks=%d failures=%d\n",
-                PF_IS_SYNTH ? "OfflineSynthRenderTest" : "OfflineRenderTest",
+                PF_RTSAN_BUILD ? "OfflineRenderRtsanTest"
+                               : PF_IS_SYNTH ? "OfflineSynthRenderTest" : "OfflineRenderTest",
                 checks, failures);
     return failures == 0 ? 0 : 1;
 }

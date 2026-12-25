@@ -1,0 +1,9 @@
+title = "A SysEx message to an instrument patch allocated and freed memory on the audio thread"
+severity = "low"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginProcessor.cpp`, `processBlock`'s MIDI loop"
+found = 2026-12-25
+closed = 2026-12-25
+closed_by = ["test:host/tests/OfflineRenderTest.cpp::checkAudioThreadPaths"]
+note = "found by RealtimeSanitizer; only `OfflineRenderRtsanTest` fails without the fix"

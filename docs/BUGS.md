@@ -26,7 +26,7 @@ How to add or close one: `registry/README.md`.
 | PF-086 | On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits | high | open | S4 Testing | `.github/workflows/test.yml:85`, `host/tools/pf_cpu_shim.cpp`, `host/tests/JitTargetTest.cpp` | 2026-10-29 | — | [PF-086.md](../registry/bugs/PF-086.md) |
 | PF-087 | The groq efficacy grid has one run per cell, and the reporting rule needs three | medium | open | S1 Backend | `bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` + its `.PROVENANCE.md`, `bench/run_efficacy_study.py`, `docs/BUGS.md` PF-031 (the closed noise-floor defect this was conflated with) | 2026-11-02 | — | [PF-087.md](../registry/bugs/PF-087.md) |
 
-## Resolved (73)
+## Resolved (74)
 
 | ID | Title | Severity | Status | Lane | Where | Found | Closed by or note | Detail |
 |---|---|---|---|---|---|---|---|---|
@@ -103,3 +103,4 @@ How to add or close one: `registry/README.md`.
 | PF-090 | Generator, UI-face and Soundfetch runs closed one file descriptor twice | medium | fixed | S1 Backend | `host/Source/Subprocess.h` | 2026-12-21 | `98209f0` (2026-12-21) · #130 | [PF-090.md](../registry/bugs/PF-090.md) |
 | PF-091 | `OfflineRenderTest` and `ValidationGateTest` could render before the engine marked the patch ready, so the first block never reached the DSP. Failed CI three times on correct code | medium | fixed | S4 Testing | `host/tests/AwaitDspReady.h` | 2026-12-21 | `23d33b3` (2026-12-21) · #130 | [PF-091.md](../registry/bugs/PF-091.md) |
 | PF-092 | Two controls with the same name in different groups: one had no place in the window, the other could sit under the wrong heading | medium | fixed | S3 Plugin UX | `host/Source/ParamGridPanel.cpp` | 2026-12-24 | `b237e4f`, `test:host/tests/EditorSessionTest.cpp::scenario66_sameNameInTwoSections` (2026-12-24) · #140 |  |
+| PF-093 | A SysEx message to an instrument patch allocated and freed memory on the audio thread | low | fixed | S1 Backend | `PluginProcessor.cpp`, `processBlock`'s MIDI loop | 2026-12-25 | `test:host/tests/OfflineRenderTest.cpp::checkAudioThreadPaths` (2026-12-25) · found by RealtimeSanitizer; only `OfflineRenderRtsanTest` fails without the fix |  |
