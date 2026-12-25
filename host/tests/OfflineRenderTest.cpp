@@ -1149,7 +1149,9 @@ void checkAudioThreadPaths()
                 for (int ch = 0; ch < 2; ++ch)
                     juce::FloatVectorOperations::fill(buffer.getWritePointer(ch), 0.5f, kBlockSize);
                 onAudioThread([&] { p.processBlock(buffer, midi); });
-                // 0.5 comes back untouched only when no patch was live for the block.
+                // An effect hands 0.5 back untouched while no patch is live. An instrument
+                // clears it, so there every block counts; the wait below is still sound,
+                // because it starts after the new patch is ready.
                 if (buffer.getSample(0, kBlockSize - 1) != 0.5f)
                     liveBlocks.fetch_add(1, std::memory_order_relaxed);
             }
