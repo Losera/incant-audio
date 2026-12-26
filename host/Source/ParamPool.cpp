@@ -191,11 +191,8 @@ ParamPool::RemapResult ParamPool::remap(const FaustEngine::ParamList& params)
 // fprintf is what produced the ~1,100-error episode recorded in CLAUDE.md.)
 // Writing the captured zone pointer directly removes all of it: the whole loop
 // is now a bounds check, a normalised read, arithmetic, and a store.
-void ParamPool::pushToFaust(FaustEngine& engine)
+void ParamPool::pushToFaust()
 {
-    if (!engine.isReady())
-        return;
-
     const auto& infos =
         infoBuffers[static_cast<size_t>(activeBufferIndex.load(std::memory_order_acquire))];
 

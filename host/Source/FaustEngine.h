@@ -211,10 +211,17 @@ public:
     void noteOff(int note);
     void allNotesOff();
 
-    // allNotesOff() for callers that are NOT already inside the bracket --
-    // prepareToPlay and reset(), which run on the message thread.
+    // Empties the live patch's delay lines, filter memory and tables, and keeps its knobs.
+    // It takes the same pair as a rate change (faust/dsp/dsp.h:131-138): instanceClear
+    // leaves an rwtable alone, and instanceConstants fills it afresh. Call it inside the
+    // bracket too, but from prepareToPlay(), not from a block: a long delay is a lot of
+    // memory to clear, and the bracket does not keep out a block that is already playing.
+    void clearTails();
+
+    // allNotesOff() for a caller that is NOT already inside the bracket: reset(),
+    // which hosts call when the transport stops.
     //
-    // Without this, a note held when the transport stops or the host re-prepares
+    // Without this, a note held at that moment
     // leaves *gate == 1 with no further MIDI able to clear it, and the patch
     // drones forever. The MIDI walk cannot help: it only runs when events arrive.
     //
@@ -231,8 +238,11 @@ public:
     FaustEngine();
     ~FaustEngine();
 
+    // There is no release(): a host that stops and starts again expects the patch to be
+    // there still, and it calls prepare() with the rate it used before.
     void prepare(double sampleRate, int blockSize);
-    void release();
+
+    // Audio thread, only between enterAudio() and exitAudio().
     void process(juce::AudioBuffer<float>& buffer);
 
     // Async — queues a compile on the engine's single persistent worker thread.
@@ -320,8 +330,7 @@ public:
     static constexpr int kMaxChannels = 2;
 
 private:
-    double              sr     = 44100.0;
-    int                 block  = 512;
+    double              sr     = 44100.0;   // written under compileMutex, by prepare() alone
     std::atomic<bool>   ready  { false };
     std::atomic<int>    audioBusy { 0 };   // in-flight audio-thread sections (see enterAudio)
 
@@ -335,7 +344,7 @@ private:
     // on the audio thread, so process() can route rather than assume.
     //
     // SUBTLE: relaxed is correct on both sides for the same reason activeDSP is
-    // read relaxed — the acquire on `ready` (enterAudio, then process) already
+    // read relaxed — the acquire on `ready` in enterAudio already
     // synchronises every write the compile thread made before its release store
     // in Step 6. They are atomic rather than plain ints so that the read is not
     // a data race under TSan when a compile is parked mid-swap.

@@ -1,7 +1,9 @@
 # Fix Plan — pushToFaust label mismatch & activeUI TOCTOU (compile/swap window)
 
 Status: EXECUTED 2026-07-19. This document is the plan that was carried out; kept as the
-reference explanation of the swap protocol now in `FaustEngine.cpp`.
+reference explanation of the swap protocol now in `FaustEngine.cpp`. Since 2026-12-25
+`pushToFaust()` and `process()` no longer look at `ready` themselves (PF-095), and
+`host/tests/SwapModelTest.cpp` runs the protocol in every order.
 
 ## Symptom
 

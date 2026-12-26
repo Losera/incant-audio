@@ -177,7 +177,7 @@ level_full() {
               ParamIdentityTest NoteRingTest NoteRingTsanTest ValidationGateTest \
               SoundfetchClientTest GenerationProfilesAutoTest UiIrTest \
               ThemeValidateTest PromptPanelPathResolutionTest ParamGridLayoutTest \
-              GKnobGeometryTest AotEmitTest
+              GKnobGeometryTest AotEmitTest SwapModelTest
 
     # ── Three harnesses that existed and ran nowhere ─────────────────────────
     # Found 2026-07-30 while surveying the measurement surface: OutputGuardTest
@@ -251,12 +251,15 @@ level_full() {
     # the emitted AOT header, but that is a build-time dependency already
     # required to build this repo at all, not a new one -- still deterministic
     # and fast (well under a second).
+    # SwapModelTest runs the patch swap in every order instead of the one the machine
+    # picks, and breaks the protocol on purpose to show each break is caught. About
+    # a minute on four cores.
     local pure
     for pure in OutputGuardTest ParamMapTest StatePersistenceTest ParamIdentityTest \
                 NoteRingTest ValidationGateTest SoundfetchClientTest \
                 GenerationProfilesAutoTest UiIrTest ThemeValidateTest \
                 PromptPanelPathResolutionTest ParamGridLayoutTest GKnobGeometryTest \
-                AotEmitTest; do
+                AotEmitTest SwapModelTest; do
       local bin
       bin="$(find host/build -type f -name "$pure" 2>/dev/null | head -n1)"
       if [[ -n "$bin" ]]; then

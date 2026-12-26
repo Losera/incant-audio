@@ -77,8 +77,9 @@ public:
     // and every knob would come back holding some other knob's value.
     void seedIdentityMap(const std::vector<std::string>& slotIds);
 
-    // Push current APVTS values into the Faust DSP object each block
-    void pushToFaust(FaustEngine& engine);
+    // Push current APVTS values into the Faust DSP object each block. Audio thread, only
+    // between FaustEngine::enterAudio() and exitAudio(): the zones belong to the live DSP.
+    void pushToFaust();
 
     // The per-slot ParamInfo currently published, indexed by SLOT. Unused slots
     // carry a null-zone sentinel. Compile-thread callers only, and only inside

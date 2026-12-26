@@ -56,6 +56,8 @@ public:
     // ever dropping below it.
     static constexpr float kRunawaySeconds = 0.5f;
 
+    // Sets the coefficients only. The filter state is reset()'s, which has more rules
+    // about who may call it when.
     void prepare(double sampleRate);
 
     // Clears filter state and the latched mute. Called from prepareToPlay and
