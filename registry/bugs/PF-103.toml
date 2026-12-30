@@ -1,7 +1,9 @@
 title = "A project opened before the host starts audio can replace a patch made since"
 severity = "low"
-status = "open"
+status = "fixed"
 lane = "S1 Backend"
-where = "`pendingRestoreSource` in `host/Source/PluginProcessor.cpp`"
+where = "`waitingProject` in `host/Source/PluginProcessor.cpp`"
 found = 2026-12-30
-note = "reproduced once with a throwaway test: the project waits for the first prepareToPlay, and neither a new patch nor opening an empty project in the meantime takes it off the list. Most hosts start audio first. The fix touches how projects are restored, so it needs the owner's yes"
+closed = 2026-12-30
+closed_by = ["8d4bf52", "1d426c0"]
+note = "the project waits for the first prepareToPlay, and nothing took it off the list. Now a patch that compiles after it, or another project, does. If the newer patch doesn't compile, the project still plays"

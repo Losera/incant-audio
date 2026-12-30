@@ -266,20 +266,25 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     // can precede prepareToPlay), the restore recompile was deferred to here so the
     // DSP JITs at the real rate rather than the 44100 default. Fire it now.
     prepared.store(true, std::memory_order_release);
+    loadWaitingProject();
+}
 
-    juce::String source, prompt, family, familySource;
-    Resume resume;
+void PluginForgeProcessor::loadWaitingProject()
+{
+    // From looking to asking, so that no newer patch can be asked for in between.
+    const std::lock_guard<std::mutex> order(loadOrder);
+    std::optional<WaitingProject> project;
     {
         std::lock_guard<std::mutex> lock(metaMutex);
-        source = pendingRestoreSource;
-        prompt = pendingRestorePrompt;
-        family = pendingRestoreFamily;
-        familySource = pendingRestoreFamilySource;
-        resume = std::exchange(pendingRestoreResume, Resume());
-        pendingRestoreSource.clear();
-        pendingRestorePrompt.clear();
-        pendingRestoreFamily.clear();
-        pendingRestoreFamilySource.clear();
+        if (! waitingProject || ! prepared.load(std::memory_order_acquire))
+            return;
+        // The project itself, or a newer patch, is still compiling. A newer one calls this
+        // again if it fails.
+        const int asked = loadsAsked.load();
+        if (asked > waitingProject->loadsBefore && asked != loadsFinished)
+            return;
+        project = waitingProject;
+        waitingProject->load = asked + 1;   // the number it gets below
     }
     // Restore, NOT Fresh and NOT Iterate: setStateInformation already wrote the
     // saved macro values via replaceState(). Resetting them to patch defaults
@@ -291,8 +296,8 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     // scheme), so Iterate would helpfully overwrite the entire restored session
     // with patch defaults. Restore seeds nothing at all, because on this path the
     // APVTS tree is the source of truth by construction.
-    if (source.isNotEmpty())
-        loadFaustCode(source, prompt, LoadMode::Restore, family, familySource, resume);
+    loadInOrder(project->source, project->prompt, LoadMode::Restore,
+                project->family, project->familySource, project->resume);
 }
 
 void PluginForgeProcessor::releaseResources()
@@ -740,6 +745,14 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                                         const juce::String& familySource,
                                         const Resume& resume)
 {
+    const std::lock_guard<std::mutex> order(loadOrder);
+    return loadInOrder(faustCode, prompt, mode, family, familySource, resume);
+}
+
+int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce::String& prompt, LoadMode mode,
+                                      const juce::String& family, const juce::String& familySource,
+                                      const Resume& resume)
+{
     // PF-022: currentFaustSource/currentPrompt are NOT set here. They used to be
     // written unconditionally before the compile was even queued, so a failed
     // generate overwrote the source-of-record with non-compiling code while
@@ -762,7 +775,6 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
     const auto resolvedFamily = family.isNotEmpty() ? family : juce::String(PF_IS_SYNTH ? "synth" : "effect");
     const auto resolvedFamilySource = familySource.isNotEmpty() ? familySource : juce::String("legacy_default");
     const int asked = comparison.load();
-    const std::lock_guard<std::mutex> order(loadOrder);
     const int load = ++loadsAsked;
     events.add("load " + juce::String(load)
                + (mode == LoadMode::Fresh ? ": a new patch" : mode == LoadMode::Iterate ? ": a changed patch"
@@ -871,6 +883,9 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                 std::lock_guard<std::mutex> lock(metaMutex);
                 newerProject.reset();
                 failedSource.clear();
+                loadsFinished = load;
+                if (waitingProject && load > waitingProject->loadsBefore)
+                    waitingProject.reset();
                 currentFaustSource = faustCode;
                 currentPrompt      = prompt;
                 currentGenerationFamily = resolvedFamily;
@@ -992,11 +1007,15 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             {
                 std::lock_guard<std::mutex> lock(metaMutex);
                 failedSource = faustCode;
+                loadsFinished = load;
+                if (waitingProject && load == waitingProject->load)
+                    waitingProject.reset();   // it was the project that failed
             }
             if (onFaustCompileFailure)
                 onFaustCompileFailure(errStr, faustCode);
             if (onFaustCompileError)
                 onFaustCompileError(errStr);
+            loadWaitingProject();
         }
     });
     return load;
@@ -1426,6 +1445,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         currentUiStyle     = style;
         currentUiIr        = uiIrLayout;
         currentUiIrSourceKey = uiIrSourceKey;
+        waitingProject.reset();   // this project replaces it, also if it is empty
     }
 
     // Tell any open editor before the restore recompile below: the compile will
@@ -1448,26 +1468,11 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
     resume.face    = uiIrLayout;
     resume.faceKey = uiIrSourceKey;
 
-    // Trigger the restore recompile — but only if the host has already told us the
-    // sample rate. Before prepareToPlay, FaustEngine still holds the 44100 default
-    // (FaustEngine.cpp:154-158) and would JIT at the wrong rate; defer to
-    // prepareToPlay, which drains the stash below.
-    if (prepared.load(std::memory_order_acquire))
-    {
-        // Restore: the values replaceState() wrote above are the point of the
-        // restore, so this recompile must not reset any of them. See the twin
-        // call site in prepareToPlay for why Iterate is not sufficient here.
-        loadFaustCode(source, prompt, LoadMode::Restore, family, familySource, resume);
-    }
-    else
     {
         std::lock_guard<std::mutex> lock(metaMutex);
-        pendingRestoreSource = source;
-        pendingRestorePrompt = prompt;
-        pendingRestoreFamily = family;
-        pendingRestoreFamilySource = familySource;
-        pendingRestoreResume = resume;
+        waitingProject = WaitingProject { source, prompt, family, familySource, resume, loadsAsked.load() };
     }
+    loadWaitingProject();   // at once, if audio has started
 }
 
 juce::String PluginForgeProcessor::currentSource() const

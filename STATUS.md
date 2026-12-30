@@ -54,7 +54,7 @@ How to change anything here: `registry/README.md`.
 - PF-053 (medium, open): No plugin exported by `tools/export_repo.py` has been built, loaded and heard, and MIDI is not wired.
 - PF-056 (medium, open): The configured Freesound API key is rejected (HTTP 403).
 - PF-086 (high, open): On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits.
-- PF-103 (low, open): A project opened before the host starts audio can replace a patch made since.
+- PF-105 (low, open): A project opened during a compile is saved as the old patch until its own compile ends.
 
 ## Assumed, never checked
 

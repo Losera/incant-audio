@@ -1,0 +1,7 @@
+title = "A project opened during a compile is saved as the old patch until its own compile ends"
+severity = "low"
+status = "open"
+lane = "S1 Backend"
+where = "`PluginProcessor.cpp` (`loadFaustCode`, where a compile that succeeds sets `currentFaustSource`)"
+found = 2026-12-30
+note = "a patch asked for before the project was opened still commits itself as the source of record. The project replaces it a moment later, or when audio starts. Only a save in between is wrong. Found in the review of #168, and there before it"
