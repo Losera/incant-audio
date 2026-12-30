@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "GenerationWorker.h"
 #include "PluginEditor.h"
 #include "ParamMap.h"        // mapZoneToSlot, for LoadMode::Fresh (PF-020)
 #include "ParamIdentity.h"   // kSchemeVersion, stamped into the state blob
@@ -175,7 +176,8 @@ PluginForgeProcessor::PluginForgeProcessor()
           .withInput ("Input",  juce::AudioChannelSet::stereo(), PF_IS_SYNTH == 0)
           .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "STATE", createParameterLayout()),
-      paramPool(apvts)
+      paramPool(apvts),
+      generator(std::make_unique<GenerationWorker>(*this))
 {
 #if JucePlugin_Build_VST3 || JucePlugin_Build_Standalone
     acquireFileLogger();
@@ -189,6 +191,8 @@ PluginForgeProcessor::~PluginForgeProcessor()
     // destroyed in reverse declaration order and faustEngine is declared before
     // paramPool, so ~FaustEngine would otherwise run after ~ParamPool — with a
     // compile potentially still in flight calling remap() on a destroyed pool.
+    // The generation before that: it loads what it made.
+    generator.reset();
     faustEngine.shutdown();
 
 #if JucePlugin_Build_VST3 || JucePlugin_Build_Standalone
@@ -884,6 +888,7 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
                 newerProject.reset();
                 failedSource.clear();
                 loadsFinished = load;
+                lastReport = { load, {}, faustCode };
                 if (waitingProject && load > waitingProject->loadsBefore)
                     waitingProject.reset();
                 currentFaustSource = faustCode;
@@ -1010,6 +1015,7 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
                 loadsFinished = load;
                 if (waitingProject && load == waitingProject->load)
                     waitingProject.reset();   // it was the project that failed
+                lastReport = { load, errStr, faustCode };
             }
             if (onFaustCompileFailure)
                 onFaustCompileFailure(errStr, faustCode);
@@ -1181,6 +1187,18 @@ juce::String PluginForgeProcessor::uiIrSourceKeyForTest() const
 {
     std::lock_guard<std::mutex> lock(metaMutex);
     return currentUiIrSourceKey;
+}
+
+std::optional<PluginForgeProcessor::LoadReport> PluginForgeProcessor::unheardReport() const
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return lastReport.load > lastHeard ? std::optional(lastReport) : std::nullopt;
+}
+
+bool PluginForgeProcessor::heardOf(int load)
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return load > lastHeard ? (lastHeard = load, true) : false;
 }
 
 FaustEngine::ParamList PluginForgeProcessor::lastPublishedParamsForReplay() const

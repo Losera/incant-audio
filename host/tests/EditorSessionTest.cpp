@@ -4489,13 +4489,15 @@ void scenario77_compileWhileTheWindowIsClosed()
     check(processor.currentSourceForTest() == late && processor.isDspReadyForTest(),
           "the second patch goes live with no window");
 
-    PluginForgeEditor second { processor };
-    check(second.gridControlCountForTest() == 2, "a new window shows its two knobs");
-    check(second.errorTextForTest().isEmpty(), "and no error");
+    std::optional<PluginForgeEditor> second;
+    second.emplace(processor);
+    check(second->gridControlCountForTest() == 2, "a new window shows its two knobs");
+    check(second->errorTextForTest().isEmpty(), "and no error");
     render(processor, 20);
     check(processor.outputLevel.load() > 0.02f, "and it sounds");
 
     // The same with a patch that doesn't compile: the old one plays on.
+    second.reset();
     std::optional<PluginForgeEditor> third;
     third.emplace(processor);
     const int broken = processor.loadFaustCode("process = nonsense;", "third");
@@ -4503,9 +4505,15 @@ void scenario77_compileWhileTheWindowIsClosed()
     for (int waited = 0; waited < 20000 && processor.loadReporting() != broken; waited += 10)
         juce::Thread::sleep(10);
     check(processor.loadReporting() == broken, "the third patch was tried");
-    PluginForgeEditor fourth { processor };
-    check(processor.currentSourceForTest() == late && fourth.gridControlCountForTest() == 2,
+    std::optional<PluginForgeEditor> fourth;
+    fourth.emplace(processor);
+    check(processor.currentSourceForTest() == late && fourth->gridControlCountForTest() == 2,
           "after a compile that failed with no window, the patch before it is still there");
+    check(pumpUntil([&] { return fourth->errorTextForTest().isNotEmpty(); }), "and the new window says that the new one failed");
+    fourth.reset();
+    PluginForgeEditor fifth { processor };
+    pump(200);
+    check(fifth.errorTextForTest().isEmpty(), "once");
 }
 
 void scenario74_newerProjectSaysWhy()
@@ -6512,6 +6520,114 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     s.processor.onFaustCompileFailure = nullptr;
 }
 
+void scenario78_generateWithTheWindowClosed(const juce::File& tmp)
+{
+    scenario("78. a generation goes on when the window closes",
+             "a host closes the window whenever the user looks at another track");
+    const auto gate = [&](const juce::String& name, const juce::File& script)
+    { FakeGenerator::install(FakeGenerator::writeGated(tmp, name + "g", script)); };
+    const auto open = [&](const juce::String& name) { tmp.getChildFile(name + "g.open").create(); };
+    const auto count = [&](const char* name, const char* action) { return FakeGenerator::requestsFor(tmp, name, action).size(); };
+
+    {
+        gate("gen78a", FakeGenerator::writeTwoVersions(tmp, "gen78a", { kQuietVersion, kLoudVersion }));
+        PluginForgeProcessor p;
+        p.prepareToPlay(48000.0, 512);
+        {
+            PluginForgeEditor first { p };
+            first.submitPromptForTest("made in the dark");
+            pump(300);
+        }
+        check(p.generationWorker().isRunning(), "the window closes, and it still runs");
+        open("gen78a");
+        check(pumpUntil([&] { return p.currentSource() == kQuietVersion; }), "the new patch goes live with no window");
+        render(p, 20);
+        check(p.outputLevel.load() > 0.0f, "and it sounds");
+        check(count("gen78a", "alternate") == 0 && count("gen78a", "ui_face") == 0, "nothing more is asked of a model yet");
+
+        PluginForgeEditor second { p };
+        check(second.gridControlCountForTest() == 1, "a new window shows its knob");
+        check(pumpUntil([&] { return second.statusTextForTest().startsWith("Ready"); }), "and says it is ready");
+        check(second.promptTextForTest() == "made in the dark" && second.errorTextForTest().isEmpty(), "with the prompt it came from");
+        check(pumpUntil([&] { return second.compareForTest().isVisible(); }) && count("gen78a", "ui_face") == 1,
+              "the face and the second version are asked for now, once");
+    }
+    {
+        // Opened again before it is done.
+        gate("gen78b", FakeGenerator::writeTwoVersions(tmp, "gen78b", { kQuietVersion, kLoudVersion, "" }));
+        PluginForgeProcessor p;
+        p.prepareToPlay(48000.0, 512);
+        {
+            PluginForgeEditor first { p };
+            first.submitPromptForTest("still going");
+            pump(300);
+        }
+        std::optional<PluginForgeEditor> second;
+        second.emplace(p);
+        check(second->statusTextForTest() == "Generating..." && second->promptTextForTest() == "still going",
+              "a window that opens during it says so");
+        open("gen78b");
+        check(pumpUntil([&] { return second->gridControlCountForTest() == 1 && second->statusTextForTest().startsWith("Ready"); }),
+              "and shows the patch when it comes");
+        pump(300);
+        const int faces = count("gen78b", "ui_face");
+        second.reset();
+        PluginForgeEditor third { p };
+        pump(500);
+        check(third.gridControlCountForTest() == 1 && count("gen78b", "ui_face") == faces,
+              "opening a window again asks a model for nothing");
+    }
+    {
+        gate("gen78c", FakeGenerator::writeFailure(tmp, "gen78c", "it went wrong", "timeout"));
+        PluginForgeProcessor p;
+        p.prepareToPlay(48000.0, 512);
+        {
+            PluginForgeEditor first { p };
+            first.submitPromptForTest("a failure");
+            pump(300);
+        }
+        open("gen78c");
+        check(pumpUntil([&] { return ! p.generationWorker().isRunning(); }), "one fails with no window");
+        PluginForgeEditor second { p };
+        check(pumpUntil([&] { return second.errorTextForTest().contains("it went wrong"); })
+                  && second.promptTextForTest() == "a failure",
+              "the next window says why, with the prompt to try again");
+    }
+    {
+        gate("gen78d", FakeGenerator::writeRecommendationThenSuccess(tmp, "gen78d", kTinyPatch));
+        PluginForgeProcessor p;
+        p.prepareToPlay(48000.0, 512);
+        {
+            PluginForgeEditor first { p };
+            first.requestRecommendationForTest("a plan");
+            pump(300);
+        }
+        open("gen78d");
+        check(pumpUntil([&] { return ! p.generationWorker().isRunning(); }), "a plan is made with no window");
+        PluginForgeEditor second { p };
+        check(pumpUntil([&] { return second.recommendationVisibleForTest(); }) && ! second.recommendationStaleForTest(),
+              "the next window shows it");
+        second.clickRecommendationGenerateForTest();
+        check(pumpUntil([&] { return p.currentSource() == kTinyPatch; }), "and can generate it");
+    }
+    {
+        gate("gen78e", FakeGenerator::writeSuccess(tmp, "gen78e", kTinyPatch));   // the gate never opens
+        juce::uint32 start = 0;
+        {
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 512);
+            {
+                PluginForgeEditor first { p };
+                first.submitPromptForTest("never done");
+                pump(300);
+            }
+            check(p.generationWorker().isRunning(), "one that hangs, and no window");
+            start = juce::Time::getMillisecondCounter();
+        }
+        check(juce::Time::getMillisecondCounter() - start < 3000, "removing the plugin doesn't wait for it");
+    }
+}
+
 
 int main()
 {
@@ -6611,6 +6727,7 @@ int main()
     scenario75_reportAProblem(tmp);
     scenario76_failedChangeKeepsTheSound(tmp);
     scenario77_compileWhileTheWindowIsClosed();
+    scenario78_generateWithTheWindowClosed(tmp);
     scenario67c_approvedPictures(tmp);
 
     tmp.deleteRecursively();

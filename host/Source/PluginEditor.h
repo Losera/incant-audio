@@ -408,6 +408,12 @@ private:
     int  tallestWindow() const;
     void showBand(juce::Component& band, int height, bool shouldBeVisible);
 
+    // A compile ended: `load` is its number, see loadFaustCode().
+    void patchWentLive(const FaustEngine::ParamList& params, int load);
+    void patchFailed(const juce::String& error, const juce::String& attemptedSource, int load);
+    // The last one that ended while no window was open, if any (PF-083).
+    void catchUp();
+
     // PF-082: build the knob grid and attach the generated face from a
     // ParamList, the shared core of what the compile-success callback has
     // always done. Factored out so the editor CONSTRUCTOR can call the same

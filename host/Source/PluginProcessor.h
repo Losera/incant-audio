@@ -37,6 +37,8 @@
   #endif
 #endif
 
+class GenerationWorker;
+
 class PluginForgeProcessor : public juce::AudioProcessor
 {
 public:
@@ -202,6 +204,16 @@ public:
     // For onFaustCompileSuccess and onFaustCompileFailure, before they return: whose
     // result this is.
     int loadReporting() const { return reporting.load(); }
+
+    // How the last load ended, for a window that opens after it. An empty error means it
+    // is playing. Nothing if a window has heard of it already.
+    struct LoadReport { int load = 0; juce::String error, source; };
+    std::optional<LoadReport> unheardReport() const;
+    // A window takes the news of a load, once: false if it, or a newer one, was heard of.
+    bool heardOf(int load);
+
+    // Here and not in the window, so that a generation goes on without one.
+    GenerationWorker& generationWorker() { return *generator; }
 
     // Set by the editor to surface a Faust compile failure (as opposed to an
     // LLM-generation failure, which the editor already handles from its own
@@ -624,6 +636,9 @@ private:
     std::optional<WaitingProject> waitingProject;
     std::atomic<bool> prepared { false };
     int loadsFinished = 0;              // the number of the last one; guarded by metaMutex
+    LoadReport lastReport;              // guarded by metaMutex
+    int lastHeard = 0;                  // the newest load a window has heard of; guarded by metaMutex
+    std::unique_ptr<GenerationWorker> generator;
     void loadWaitingProject();          // if there is one and it's its turn
 
     // Numbering a load and queueing it are one step under loadOrder, because the editor
