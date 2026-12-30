@@ -130,6 +130,7 @@ def test_a_patch_that_swells_slowly_is_still_checked_to_its_last_knob():
 def test_silence_where_the_knobs_start_is_told_apart():
     assert knob_ends.check('process = _ * checkbox("On"), _;').get("silent") is None
     assert knob_ends.check('process = _ * checkbox("On"), _ * checkbox("On");') == SILENT
+    assert knob_ends.check("process = _ * 200, _ * 200;").get("silent") is None   # far too loud isn't silent
     # Too loud, and never anything but a constant: that is no reason to say it ran out of time.
     constant = knob_ends.check('process = !, ! : hslider("Level", 0.5, 0, 100, 1) <: _, _;')
     assert constant == {"status": "unsafe", "silent": True,
@@ -167,6 +168,7 @@ def test_it_is_not_told_that_the_compiler_failed():
 
 @pytest.mark.parametrize("first, repair, plays", [
     (BAD, SAFE, "b"), (BAD_FROM_START, BAD, "b"), (CRASHES, BAD, "b"), (CRASHES, BAD_FROM_START, "b"),
+    (CRASHES, SILENT, "b"),   # the other choice is no patch at all
     # In doubt, the user keeps the patch that is known to work until a knob gets there.
     (BAD, BAD, "a"), (TWO, BAD, "a"), (TWO, BAD_FROM_START, "a"), (TWO, CRASHES, "a"),
     (BAD, SILENT, "a"), (BAD_FROM_START, SILENT, "a"), (BAD, UNCHECKED, "a"), (BAD_FROM_START, UNCHECKED, "a"), (BAD_FROM_START, CUT_SHORT, "a")])
