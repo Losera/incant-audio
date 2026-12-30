@@ -32,11 +32,15 @@ Q_AT_ZERO = ('import("stdfaust.lib"); q = hslider("Squelch", 0.5, 0, 1, 0.01);'
     ('process = _ / nentry("Steps", 1, 0, 4, 1), _;', "unsafe", 'with "Steps" at its lowest'),
     ('process = _ / (1 - checkbox("Bypass")), _;', "unsafe", 'with "Bypass" at its highest'),
     # The voice controls belong to notes, so gain is never played at its lowest, 0.
-    ('process = button("gate") * hslider("freq", 440, 20, 2000, 1) / 2000 / hslider("gain", 0.5, 0, 1, 0.01);',
-     "safe", None),
+    ('import("stdfaust.lib"); process = button("gate") * os.osc(hslider("freq", 440, 20, 2000, 1)) / 9'
+     ' / hslider("gain", 0.5, 0, 1, 0.01);', "safe", None),
     # The plugin plays this one (PF-101), so it is no fault, but it can't be checked here.
     ('process = _ * (7 % int(hslider("Div", 1, 0, 4, 1))), _;', "unchecked", "% by 0"),
     ("process = nonsense;", "unchecked", "did not compile"),
+    # A repair like these must not pass for a good patch. One needs its input, one is a constant.
+    ("process = _ * 0, _ * 0;", "unchecked", "no sound"),
+    ('process = !, ! : hslider("Level", 0.5, 0, 1, 0.01) <: _, _;', "unchecked", "no sound"),
+    ('process = _ * checkbox("On"), _;', "safe", None),
     # An echo that grows by 5% every 50 ms takes about four seconds to get loud.
     ('process = (+ ~ (@(2399) : *(hslider("Feedback", 0.5, 0, 1.05, 0.01)))), _;', "unsafe",
      'with "Feedback" at its highest (1.05)'),
@@ -112,6 +116,15 @@ CUT_SHORT = {"status": "unsafe", "why": ['with "Q" at its lowest (0), x', knob_e
 UNCHECKED = {"status": "unchecked", "why": ["?"]}
 
 
+@needs_faust
+def test_a_patch_that_swells_slowly_is_still_checked_to_its_last_knob():
+    knobs = " + ".join(f'hslider("K{i}", 0, 0, 0.001, 0.0001)' for i in range(20))
+    swell = 'import("stdfaust.lib"); process = _ * (1 + os.osc(0.05)) * 0.3 * (1 + ' + knobs + ")"
+    assert knob_ends.check(swell + ", _;")["status"] == "safe"
+    found = knob_ends.check(swell + ' / hslider("Last", 1, 0, 1, 0.1), _;')
+    assert [why[:27] for why in found["why"]] == ['with "Last" at its lowest (0'[:27]]
+
+
 def run(replies, checks, valid=(True, ""), **request):
     """replies: what the model writes each time (or raises). Returns (response, model calls)."""
     with patch.object(generate, "generate_faust", side_effect=replies) as model, \
@@ -157,7 +170,7 @@ def test_a_repair_has_to_be_certainly_better(first, repair, plays):
     (providers.BudgetExhausted("late"), [BAD], (True, "")),
     (providers.OutputTruncated("long"), [BAD], (True, "")),
     (RuntimeError("no network"), [BAD], (True, "")),
-    ("b", [BAD], (False, "syntax error")),
+    ("b", [BAD, SAFE], (False, "syntax error")),
     ("b", [BAD, OSError("disk full")], (True, "")),
 ])
 def test_whatever_goes_wrong_in_the_repair_the_user_keeps_the_first(second, checks, valid):

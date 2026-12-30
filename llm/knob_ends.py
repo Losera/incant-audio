@@ -18,6 +18,7 @@ import resource
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,8 @@ import voice_contract
 
 TIMEOUT_S = 10.0          # a normal patch takes well under one
 RATE, BLOCK, HALF_SECOND = 48000, 512, 47
-LISTEN, LONGEST = 4, 20   # half-seconds at each setting: two seconds, or ten if it keeps getting louder
+LISTEN, LONGEST = 4, 20   # half-seconds at each setting: two seconds, then ten if it was getting louder
+EXTRA_S = 2.0             # the most time all of that second listening may take
 TOO_LOUD = 15.8           # +24 dB over full scale, for an input at 0.25
 MAX_CHANNELS = 8
 
@@ -48,7 +50,7 @@ def is_better(new: dict[str, Any], old: dict[str, Any]) -> bool:
     """
     def how_bad(found: dict[str, Any]) -> int:
         return (0 if found["status"] == "safe" else 3 if crashes(found)
-                else 2 if found["why"][0].startswith(START) else 1)
+                else 2 if any(why.startswith(START) for why in found["why"]) else 1)
     return new["status"] != "unchecked" and CUT_SHORT not in new["why"] and how_bad(new) < how_bad(old)
 
 
@@ -170,13 +172,17 @@ def _play(source: str) -> None:
     out_pointers = (_Zone * MAX_CHANNELS)(*(C.cast(o, _Zone) for o in outputs))
     sources = [(_Zone * MAX_CHANNELS)(*[C.cast(x, _Zone)] * MAX_CHANNELS) for x in (*inputs, silent)]
 
-    def listen() -> str | None:
+    moves = False                                    # any output that isn't a constant
+    growing: list[tuple[str, Any, float]] = []       # settings to hear for longer
+
+    def listen(half_seconds: int, deadline: float = math.inf) -> tuple[str | None, bool]:
+        """(what is wrong, whether it was still getting louder)"""
+        nonlocal moves
         loud = []   # the loudest of each half-second
-        for block in range(LONGEST * HALF_SECOND):
+        for block in range(half_seconds * HALF_SECOND):
             if block % HALF_SECOND == 0:
-                # An echo that feeds back a little too much needs longer to show it.
-                if len(loud) >= LISTEN and not loud[-1] > 1.03 * loud[-3] > 0:
-                    return None
+                if time.monotonic() > deadline:
+                    break
                 loud.append(0.0)
             if is_instrument:
                 voice["gate"][1][0] = 1.0 if block < LISTEN * HALF_SECOND * 3 // 4 else 0.0
@@ -184,14 +190,15 @@ def _play(source: str) -> None:
             for out in outputs[:outs]:
                 loudest = max(max(out), -min(out))
                 # max() can pass over a NaN, and a sum can't.
-                if not math.isfinite(sum(out)) or not math.isfinite(loudest):
-                    return "the output is not a number"
+                if not math.isfinite(sum(out)):
+                    return "the output is not a number", False
                 if loudest > TOO_LOUD:
-                    return "the output goes far above full scale"
+                    return "the output goes far above full scale", False
+                moves = moves or max(out) - min(out) > 1e-5
                 loud[-1] = max(loud[-1], loudest)
-        return None
+        return None, len(loud) >= 3 and loud[-1] > 1.03 * loud[-3] > 0
 
-    def reset() -> None:
+    def put(control: Any = None, end: float = 0.0) -> None:
         lib.instanceClearCDSPInstance(dsp)
         for _label, zone, start, _low, _high in controls:
             zone[0] = start
@@ -200,25 +207,39 @@ def _play(source: str) -> None:
             # "vel" 0 to 127.
             voice["freq"][1][0] = 220.0 if voice["freq"][0] == "freq" else 57.0
             voice["gain"][1][0] = 0.8 if voice["gain"][0] == "gain" else 100.0
+        if control:
+            control[1][0] = end
 
-    def at(where: str) -> None:
+    def at(where: str, control: Any = None, end: float = 0.0) -> None:
         _say(at=where)
-        if found := listen():
+        put(control, end)
+        found, louder = listen(LISTEN)
+        if found:
             _say(found=found)
+        elif louder:
+            growing.append((where, control, end))
 
-    reset()
     at(START)
     for control in controls:
-        label, zone, start, low, high = control
+        label, _zone, start, low, high = control
         if any(control is note for note in notes):
             continue
         for end, name in ((low, "lowest"), (high, "highest")):
             if end == start:
                 continue   # already heard
-            reset()
-            zone[0] = end
-            at(f'with "{label}" at its {name} ({end:g})')
+            at(f'with "{label}" at its {name} ({end:g})', control, end)
+    if not moves:
+        return _say(skipped="it makes no sound at any setting")
     _say(end=True)
+
+    # An echo that feeds back a little too much needs longer to show it. Last, so that a
+    # patch that only swells slowly can't keep the other settings from being heard.
+    deadline = time.monotonic() + EXTRA_S
+    for where, control, end in growing:
+        _say(at=where)
+        put(control, end)
+        if found := listen(LONGEST, deadline)[0]:
+            _say(found=found)
 
 
 if __name__ == "__main__":
