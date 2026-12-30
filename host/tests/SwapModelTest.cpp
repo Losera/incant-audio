@@ -107,6 +107,8 @@ struct NoEditor : juce::AudioProcessorEditor
 #define PluginForgeEditor NoEditor
 #include "../Source/PluginProcessor.cpp"
 #undef PluginForgeEditor
+GenerationWorker::~GenerationWorker() = default;   // nothing is generated here, so it has no thread to join
+void GenerationWorker::projectOpened(int) {}
 
 #undef atomic
 #undef mutex

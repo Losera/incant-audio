@@ -328,6 +328,17 @@ inline juce::File writeTwoVersions(const juce::File& dir, const juce::String& na
     return script;
 }
 
+// Another script that waits for `<name>.open` to exist, and then runs `script`.
+inline juce::File writeGated(const juce::File& dir, const juce::String& name, const juce::File& script)
+{
+    dir.getChildFile(name + ".open").deleteFile();
+    auto gated = dir.getChildFile(name);
+    gated.replaceWithText("#!/bin/sh\nwhile [ ! -e '" + dir.getChildFile(name + ".open").getFullPathName()
+                              + "' ]; do sleep 0.05; done\nexec /bin/sh '" + script.getFullPathName() + "' \"$@\"\n",
+                          false, false, "\n");
+    return gated;
+}
+
 // The requests such a script has received for one action.
 inline juce::Array<juce::var> requestsFor(const juce::File& dir, const juce::String& name, const juce::String& action)
 {

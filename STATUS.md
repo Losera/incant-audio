@@ -6,7 +6,7 @@ How to change anything here: `registry/README.md`.
 
 ## Works — and how we know
 
-- **A patch that finishes compiling while the editor window is closed is there when it opens.** *(PF-083, medium, fixed; no check date)* [Details](registry/claims/compile-while-window-closed.md). Check: `tools/check.sh loops`
+- **A generation goes on when the window closes, and the patch is there when it opens.** *(PF-083, medium, fixed; no check date)* [Details](registry/claims/compile-while-window-closed.md). Check: `tools/check.sh loops`
 - **The grid also ran end to end on `groq` / `openai/gpt-oss-120b`.** *(checked 2026-09-08)* [Details](registry/claims/efficacy-grid-groq.md).
 - **The full 125-cell efficacy grid runs end to end on a local model.** *(checked 2026-08-28)* [Details](registry/claims/efficacy-grid-local.md).
 - **The beads task tracker works for this repository on one machine.** *(no check date)* [Details](registry/claims/local-task-tracker-pilot.md). Check: `python3 tools/check_beads_pilot.py`
@@ -54,7 +54,8 @@ How to change anything here: `registry/README.md`.
 - PF-053 (medium, open): No plugin exported by `tools/export_repo.py` has been built, loaded and heard, and MIDI is not wired.
 - PF-056 (medium, open): The configured Freesound API key is rejected (HTTP 403).
 - PF-086 (high, open): On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits.
-- PF-105 (low, open): A project opened during a compile is saved as the old patch until its own compile ends.
+- PF-105 (medium, open): A patch still compiling when another project is opened can take its place.
+- PF-106 (low, open): The window sets the compile callbacks while the compile thread may be calling them.
 
 ## Assumed, never checked
 

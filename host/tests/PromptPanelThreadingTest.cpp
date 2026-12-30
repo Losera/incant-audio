@@ -177,7 +177,7 @@ int main()
             Fixture fixture;
             fixture.panel.submitPromptForTest("a warm lowpass filter");
             pump(400);           // let the subprocess actually get going
-            check(fixture.panel.hasWorkerForTest(), "worker thread was started");
+            check(fixture.processor.generationWorker().hasThreadForTest(), "worker thread was started");
         }                        // ~PromptPanel runs here — must join, not hang
         const int tookMs = elapsedMs(started);
 
@@ -238,7 +238,7 @@ int main()
         auto started = Clock::now();
         {
             Fixture fixture;
-            check(! fixture.panel.hasWorkerForTest(), "no worker before first submit");
+            check(! fixture.processor.generationWorker().hasThreadForTest(), "no worker before first submit");
         }
         check(elapsedMs(started) < 1000, "destructor of an idle panel returns immediately");
     }

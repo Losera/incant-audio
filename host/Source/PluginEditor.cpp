@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "GenerationWorker.h"
 #include "Theme.h"
 #include "UiIr.h"
 
@@ -324,27 +325,8 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     {
         juce::MessageManager::callAsync([safeThis, error, attemptedSource, load = processor.loadReporting()]
         {
-            if (safeThis == nullptr) return;
-            auto& strip = safeThis->compareStrip;
-            // An earlier load than the switch says nothing about it: the picked version
-            // is still on its way.
-            if (strip.isVisible() && strip.isSwitching() && load >= safeThis->switchLoad)
-            {
-                const int tried = strip.pendingIndex();
-                strip.setPending(-1);   // the patch that was playing still is
-                if (load == safeThis->switchLoad)
-                {
-                    strip.markBroken(tried);
-                    safeThis->promptPanel.setStatus("That version didn't compile, so the other one is still playing.");
-                    return;
-                }
-            }
-            safeThis->promptPanel.setStatus("The new patch didn't compile.");
-            // What was ATTEMPTED, not the source of record: PF-022 keeps
-            // currentSource() at the last patch that compiled, and the marked line
-            // would point into unrelated code.
-            safeThis->codeEditorPanel.showFailedSource(attemptedSource, parseFaustErrorLine(error));
-            safeThis->promptPanel.setError(error);
+            if (safeThis != nullptr && safeThis->processor.heardOf(load))
+                safeThis->patchFailed(error, attemptedSource, load);
         });
     };
 
@@ -358,165 +340,8 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         // for the duration of this compile-thread call.
         juce::MessageManager::callAsync([safeThis, params, load = processor.loadReporting()]
         {
-            if (safeThis == nullptr) return;
-            // `params` is the PER-SLOT view: POOL_SIZE entries, most of them the
-            // unused-slot sentinel. Counting size() here would report "64 params
-            // mapped" for every patch. The occupied slots are the ones with a
-            // live zone -- the same discriminator the grid skips on.
-            int numParams = 0;
-            for (const auto& p : params)
-                if (p.zone != nullptr)
-                    ++numParams;
-            auto status = juce::String(juce::CharPointer_UTF8("Ready \xe2\x80\x94 DSP live, "))
-                          + juce::String(numParams)
-                          + (numParams == 1 ? " param mapped." : " params mapped.");
-            // Refine was asked for but generate.py had to drop the prior source
-            // (token-budget overflow, generate.py:381-386): this generation is a
-            // full regen, not a refinement, and the user deserves to know. The
-            // flag is published by PromptPanel's worker on the message thread
-            // before the JIT compile starts, so it is settled by the time this
-            // compile-success callback hops to the message thread.
-            if (safeThis->promptPanel.priorSourceDroppedForTest())
-                status += "  (prior source dropped — refine became a fresh generation)";
-            if (const auto warning = safeThis->promptPanel.knobWarning(safeThis->processor.currentSource());
-                warning.isNotEmpty())
-                status += "  Warning: " + warning + ".";
-            safeThis->promptPanel.setStatus(status);
-            const auto source = safeThis->processor.currentSource();
-            auto& strip = safeThis->compareStrip;
-            if (strip.isVisible())
-            {
-                // Anything but the version just picked is another project or a new patch.
-                if (strip.isSwitching() && load == safeThis->switchLoad && source == strip.version(strip.pendingIndex()).code)
-                    strip.setPlaying(strip.pendingIndex());
-                else
-                    safeThis->endComparison();
-            }
-
-            const auto rebuild = safeThis->rebuildGridAndFace(params);
-            const UiIr::Layout& layoutToApply = rebuild.layout;
-            const bool haveCachedFace = rebuild.usedCachedFace;
-
-            // ADR-035 §5/A3b: post-compile UI face request, queued on
-            // PromptPanel's own worker (requestUiFace() -- see its header
-            // comment for why this rides the SAME thread generate/recommend
-            // already use rather than a second one). Bounded, additive,
-            // non-blocking -- the deterministic layout above is ALREADY live
-            // on screen by this point; this call can only improve on it
-            // later (if/when a result arrives via onUiFaceResult below),
-            // never regress what is showing right now. Every failure path
-            // (no script resolved, timeout, malformed JSON, an explicit
-            // schema-0 decline) leaves it exactly as applied above -- see
-            // llm/ui_face.py's "never a broken face, never bad audio".
-            //
-            // Skipped entirely when a cached face was just restored (ADR-035
-            // A5): the accepted face is already on screen and re-requesting it
-            // would only spend quota to reproduce it.
-            // Switching back and forth asks once for each version.
-            const bool asked = strip.isVisible() && std::exchange(strip.current().faceAsked, true);
-            if (! haveCachedFace && ! asked)
-            {
-                juce::Array<juce::var> paramsJson;
-                for (const auto& p : params)
-                {
-                    if (p.zone == nullptr)
-                        continue;   // unoccupied slot, same skip as numParams above
-                    auto* obj = new juce::DynamicObject();
-                    obj->setProperty("label", juce::String(p.label));
-                    obj->setProperty("kind", kindToWireString(p.kind));
-                    obj->setProperty("group", juce::String(p.group));
-                    obj->setProperty("min", p.min);
-                    obj->setProperty("max", p.max);
-                    obj->setProperty("unit", juce::String(p.unit));
-                    paramsJson.add(juce::var(obj));
-                }
-
-                // Mirrors ui_face.py's own precondition (`not params` raises)
-                // and skips the call entirely rather than sending a request
-                // certain to be rejected -- a 6-param minimum-populated patch
-                // is also below MIN_SECTIONS=2's floor most of the time, but
-                // that judgment belongs to the producer/validator, not here.
-                // (Runtime resolution -- generate.py/python3 -- is now
-                // PromptPanel's own concern; requestUiFace() no-ops silently
-                // if it hasn't resolved, same as any other failure path.)
-                if (! paramsJson.isEmpty())
-                {
-                    auto* reqObj = new juce::DynamicObject();
-                    reqObj->setProperty("action", "ui_face");
-                    reqObj->setProperty("params", paramsJson);
-                    reqObj->setProperty("is_instrument", safeThis->processor.isInstrumentForTest());
-                    // The prompt that made this patch, not what is in the box now:
-                    // that may be a draft the user never sent.
-                    // Best-effort context for the LLM (archetype/tone cues),
-                    // not a validated or identity-bearing field -- ui_face.py
-                    // reads it as free text with a "" default and never
-                    // rejects on it, same treatment as generate.py's own
-                    // prompt field.
-                    reqObj->setProperty("prompt", safeThis->processor.livePrompt());
-                    const auto provider = safeThis->promptPanel.currentProvider();
-                    const auto model = safeThis->promptPanel.currentModel();
-                    // Omitted when empty -- an explicit "" would defeat
-                    // generate.py's request.get("provider", DEFAULT_PROVIDER)
-                    // fallback, same reasoning as PromptPanel.cpp:1021-1028.
-                    if (provider.isNotEmpty()) reqObj->setProperty("provider", provider);
-                    if (model.isNotEmpty())    reqObj->setProperty("model", model);
-
-                    // Read back by onUiFaceResult (set once in the
-                    // constructor) once the request completes -- see
-                    // lastDerivedComponentsForUiFace's header comment.
-                    safeThis->lastDerivedComponentsForUiFace = rebuild.derivedComponents;
-                    safeThis->promptPanel.requestUiFace(juce::var(reqObj), sourceKey(source));
-                }
-            }
-            // After the face request above, so the worker takes that one first. A second
-            // version can take minutes.
-            safeThis->promptPanel.patchIsLive(source, load);
-            // The source of record is committed in the same success branch that
-            // fires this callback (PluginProcessor.cpp:180-181), so by the time
-            // this message-thread hop runs, currentSource() is the patch that
-            // just went live. Pushed unconditionally, even while the view is
-            // hidden, so revealing it is instant and never shows a stale patch.
-            safeThis->codeEditorPanel.showSource(safeThis->processor.currentSource());
-            safeThis->promptPanel.clearError();
-            // Same "source of record already committed" reasoning as showSource()
-            // above: a patch just went live, so Add/Redo now have something to
-            // add to or redo from. The panel's OWN constructor already seeds this
-            // from processor.currentSource() (covers a DAW project load, which
-            // completes before this callback is even wired up) — this call is
-            // what unlocks the modes within a session, after the FIRST generation.
-            safeThis->promptPanel.setRefineModesAvailable(
-                safeThis->processor.currentSource().isNotEmpty());
-            safeThis->updateWindowSizeForParams();
-            // Belt-and-suspenders with the line above, same reason
-            // setCodeViewVisible() pairs the two calls: JUCE's setSize() only
-            // triggers resized() when width or height actually CHANGE, and an
-            // instrument <-> effect transition does not guarantee that -- the
-            // grid's own height can coincidentally absorb the keyboard band's
-            // 80px. Found live: recompiling an instrument straight after
-            // another compile could leave keyboardPanel invisible (stale from
-            // the previous resized() call) even though this patch IS an
-            // instrument, and focusForPlaying() below would then grab focus on
-            // a non-showing component -- a real jassert in
-            // juce_Component.cpp's grabKeyboardFocus(), not a hypothetical
-            // one. An explicit call makes keyboardPanel's visibility and
-            // bounds authoritative regardless of whether setSize() no-opped.
-            safeThis->resized();
-
-            // Run setPlayable() HERE rather than waiting for the next 30Hz
-            // timerCallback tick: focusForPlaying() below needs the widget
-            // already enabled, since JUCE does not grant keyboard focus to a
-            // disabled component, and the timer could still be a frame away.
-            // Idempotent (KeyboardPanel::setPlayable's own guard), so this
-            // and the timer's regular poll never fight each other.
-            const bool instrument = safeThis->processor.isInstrumentForTest();
-            safeThis->keyboardPanel.setPlayable(instrument);
-            if (instrument)
-                // "Click the piano first" for the single most common case --
-                // a synth just finished generating -- rather than only via
-                // the general keyStateChanged forwarding below, which still
-                // depends on where focus already happens to be (see that
-                // override's own comment for the fuller story).
-                safeThis->keyboardPanel.focusForPlaying();
+            if (safeThis != nullptr && safeThis->processor.heardOf(load))
+                safeThis->patchWentLive(params, load);
         });
     };
 
@@ -541,6 +366,7 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // plugin's entire appearance. Guarded on a non-empty snapshot so a
     // brand-new project (nothing has ever compiled) takes none of this path
     // and stays exactly as before: an empty grid is correct there.
+    const auto atOpen = processor.unheardReport();   // before the patch, which can only be newer
     if (const auto replay = processor.lastPublishedParamsForReplay(); ! replay.empty())
     {
         rebuildGridAndFace(replay);
@@ -552,6 +378,217 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
 
     if (processor.holdsNewerProject())
         promptPanel.setStatus("This project needs a newer Incant Audio. Saving keeps it unchanged.");
+
+    // Later, so that what the prompt bar picked up is shown first (GenerationWorker::attach).
+    juce::MessageManager::callAsync([safeThis, atOpen = atOpen ? atOpen->load : 0]
+    {
+        if (safeThis != nullptr)
+            safeThis->catchUp(atOpen);
+    });
+}
+
+void PluginForgeEditor::catchUp(int atOpen)
+{
+    const auto report = processor.unheardReport();
+    if (! report || ! processor.heardOf(report->load))
+        return;
+    if (report->error.isNotEmpty())
+        patchFailed(report->error, report->source, report->load);
+    // The constructor has shown the patch, unless it came after that. A generated one has
+    // more to come: a face, a warning, a second version. Not another, or opening a window
+    // could cost a model call.
+    else if (report->load != atOpen || report->load == processor.generationWorker().lastLoad())
+        patchWentLive(processor.lastPublishedParamsForReplay(), report->load);
+    else if (promptPanel.saysCompiling())
+        promptPanel.setStatus("Ready.");   // what was generated has been replaced since
+}
+
+void PluginForgeEditor::patchFailed(const juce::String& error, const juce::String& attemptedSource, int load)
+{
+    auto& strip = compareStrip;
+    // An earlier load than the switch says nothing about it: the picked version
+    // is still on its way.
+    if (strip.isVisible() && strip.isSwitching() && load >= switchLoad)
+    {
+        const int tried = strip.pendingIndex();
+        strip.setPending(-1);   // the patch that was playing still is
+        if (load == switchLoad)
+        {
+            strip.markBroken(tried);
+            promptPanel.setStatus("That version didn't compile, so the other one is still playing.");
+            return;
+        }
+    }
+    promptPanel.setStatus("The new patch didn't compile.");
+    // What was ATTEMPTED, not the source of record: PF-022 keeps
+    // currentSource() at the last patch that compiled, and the marked line
+    // would point into unrelated code.
+    codeEditorPanel.showFailedSource(attemptedSource, parseFaustErrorLine(error));
+    promptPanel.setError(error);
+}
+
+void PluginForgeEditor::patchWentLive(const FaustEngine::ParamList& params, int load)
+{
+    // `params` is the PER-SLOT view: POOL_SIZE entries, most of them the
+    // unused-slot sentinel. Counting size() here would report "64 params
+    // mapped" for every patch. The occupied slots are the ones with a
+    // live zone -- the same discriminator the grid skips on.
+    int numParams = 0;
+    for (const auto& p : params)
+        if (p.zone != nullptr)
+            ++numParams;
+    auto status = juce::String(juce::CharPointer_UTF8("Ready \xe2\x80\x94 DSP live, "))
+                  + juce::String(numParams)
+                  + (numParams == 1 ? " param mapped." : " params mapped.");
+    // Refine was asked for but generate.py had to drop the prior source
+    // (token-budget overflow, generate.py:381-386): this generation is a
+    // full regen, not a refinement, and the user deserves to know. The
+    // flag is published by PromptPanel's worker on the message thread
+    // before the JIT compile starts, so it is settled by the time this
+    // compile-success callback hops to the message thread.
+    if (promptPanel.priorSourceDroppedForTest())
+        status += "  (prior source dropped — refine became a fresh generation)";
+    if (const auto warning = promptPanel.knobWarning(processor.currentSource());
+        warning.isNotEmpty())
+        status += "  Warning: " + warning + ".";
+    if (promptPanel.stoppedFor(load))
+        status = "Stopped generating, because another project was opened.  " + status;
+    promptPanel.setStatus(status);
+    const auto source = processor.currentSource();
+    auto& strip = compareStrip;
+    if (strip.isVisible())
+    {
+        // Anything but the version just picked is another project or a new patch.
+        if (strip.isSwitching() && load == switchLoad && source == strip.version(strip.pendingIndex()).code)
+            strip.setPlaying(strip.pendingIndex());
+        else
+            endComparison();
+    }
+
+    const auto rebuild = rebuildGridAndFace(params);
+    const UiIr::Layout& layoutToApply = rebuild.layout;
+    const bool haveCachedFace = rebuild.usedCachedFace;
+
+    // ADR-035 §5/A3b: post-compile UI face request, queued on
+    // PromptPanel's own worker (requestUiFace() -- see its header
+    // comment for why this rides the SAME thread generate/recommend
+    // already use rather than a second one). Bounded, additive,
+    // non-blocking -- the deterministic layout above is ALREADY live
+    // on screen by this point; this call can only improve on it
+    // later (if/when a result arrives via onUiFaceResult below),
+    // never regress what is showing right now. Every failure path
+    // (no script resolved, timeout, malformed JSON, an explicit
+    // schema-0 decline) leaves it exactly as applied above -- see
+    // llm/ui_face.py's "never a broken face, never bad audio".
+    //
+    // Skipped entirely when a cached face was just restored (ADR-035
+    // A5): the accepted face is already on screen and re-requesting it
+    // would only spend quota to reproduce it.
+    // Switching back and forth asks once for each version.
+    const bool asked = strip.isVisible() && std::exchange(strip.current().faceAsked, true);
+    if (! haveCachedFace && ! asked)
+    {
+        juce::Array<juce::var> paramsJson;
+        for (const auto& p : params)
+        {
+            if (p.zone == nullptr)
+                continue;   // unoccupied slot, same skip as numParams above
+            auto* obj = new juce::DynamicObject();
+            obj->setProperty("label", juce::String(p.label));
+            obj->setProperty("kind", kindToWireString(p.kind));
+            obj->setProperty("group", juce::String(p.group));
+            obj->setProperty("min", p.min);
+            obj->setProperty("max", p.max);
+            obj->setProperty("unit", juce::String(p.unit));
+            paramsJson.add(juce::var(obj));
+        }
+
+        // Mirrors ui_face.py's own precondition (`not params` raises)
+        // and skips the call entirely rather than sending a request
+        // certain to be rejected -- a 6-param minimum-populated patch
+        // is also below MIN_SECTIONS=2's floor most of the time, but
+        // that judgment belongs to the producer/validator, not here.
+        // (Runtime resolution -- generate.py/python3 -- is now
+        // PromptPanel's own concern; requestUiFace() no-ops silently
+        // if it hasn't resolved, same as any other failure path.)
+        if (! paramsJson.isEmpty())
+        {
+            auto* reqObj = new juce::DynamicObject();
+            reqObj->setProperty("action", "ui_face");
+            reqObj->setProperty("params", paramsJson);
+            reqObj->setProperty("is_instrument", processor.isInstrumentForTest());
+            // The prompt that made this patch, not what is in the box now:
+            // that may be a draft the user never sent.
+            // Best-effort context for the LLM (archetype/tone cues),
+            // not a validated or identity-bearing field -- ui_face.py
+            // reads it as free text with a "" default and never
+            // rejects on it, same treatment as generate.py's own
+            // prompt field.
+            reqObj->setProperty("prompt", processor.livePrompt());
+            const auto provider = promptPanel.currentProvider();
+            const auto model = promptPanel.currentModel();
+            // Omitted when empty -- an explicit "" would defeat
+            // generate.py's request.get("provider", DEFAULT_PROVIDER)
+            // fallback, same reasoning as PromptPanel.cpp:1021-1028.
+            if (provider.isNotEmpty()) reqObj->setProperty("provider", provider);
+            if (model.isNotEmpty())    reqObj->setProperty("model", model);
+
+            // Read back by onUiFaceResult (set once in the
+            // constructor) once the request completes -- see
+            // lastDerivedComponentsForUiFace's header comment.
+            lastDerivedComponentsForUiFace = rebuild.derivedComponents;
+            promptPanel.requestUiFace(juce::var(reqObj), sourceKey(source));
+        }
+    }
+    // After the face request above, so the worker takes that one first. A second
+    // version can take minutes.
+    promptPanel.patchIsLive(source, load);
+    // The source of record is committed in the same success branch that
+    // fires this callback (PluginProcessor.cpp:180-181), so by the time
+    // this message-thread hop runs, currentSource() is the patch that
+    // just went live. Pushed unconditionally, even while the view is
+    // hidden, so revealing it is instant and never shows a stale patch.
+    codeEditorPanel.showSource(processor.currentSource());
+    promptPanel.clearError();
+    // Same "source of record already committed" reasoning as showSource()
+    // above: a patch just went live, so Add/Redo now have something to
+    // add to or redo from. The panel's OWN constructor already seeds this
+    // from processor.currentSource() (covers a DAW project load, which
+    // completes before this callback is even wired up) — this call is
+    // what unlocks the modes within a session, after the FIRST generation.
+    promptPanel.setRefineModesAvailable(
+        processor.currentSource().isNotEmpty());
+    updateWindowSizeForParams();
+    // Belt-and-suspenders with the line above, same reason
+    // setCodeViewVisible() pairs the two calls: JUCE's setSize() only
+    // triggers resized() when width or height actually CHANGE, and an
+    // instrument <-> effect transition does not guarantee that -- the
+    // grid's own height can coincidentally absorb the keyboard band's
+    // 80px. Found live: recompiling an instrument straight after
+    // another compile could leave keyboardPanel invisible (stale from
+    // the previous resized() call) even though this patch IS an
+    // instrument, and focusForPlaying() below would then grab focus on
+    // a non-showing component -- a real jassert in
+    // juce_Component.cpp's grabKeyboardFocus(), not a hypothetical
+    // one. An explicit call makes keyboardPanel's visibility and
+    // bounds authoritative regardless of whether setSize() no-opped.
+    resized();
+
+    // Run setPlayable() HERE rather than waiting for the next 30Hz
+    // timerCallback tick: focusForPlaying() below needs the widget
+    // already enabled, since JUCE does not grant keyboard focus to a
+    // disabled component, and the timer could still be a frame away.
+    // Idempotent (KeyboardPanel::setPlayable's own guard), so this
+    // and the timer's regular poll never fight each other.
+    const bool instrument = processor.isInstrumentForTest();
+    keyboardPanel.setPlayable(instrument);
+    if (instrument)
+        // "Click the piano first" for the single most common case --
+        // a synth just finished generating -- rather than only via
+        // the general keyStateChanged forwarding below, which still
+        // depends on where focus already happens to be (see that
+        // override's own comment for the fuller story).
+        keyboardPanel.focusForPlaying();
 }
 
 PluginForgeEditor::FaceRebuildResult

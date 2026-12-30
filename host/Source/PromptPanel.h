@@ -2,14 +2,10 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "GenerationProfiles.generated.h"
-#include "Subprocess.h"
+#include "GenerationWorker.h"
 #include <array>
-#include <atomic>
-#include <condition_variable>
 #include <map>
-#include <mutex>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -64,28 +60,8 @@ private:
 //     not a real 1-of-3 counter)
 //   • the full text of the last failure, which the shell shows
 //
-// Threading contract (PF-006, fixed 2026-07-25 — was a detached thread):
-//
-//   * ONE persistent worker thread, OWNED by this panel and JOINED in the
-//     destructor. Mirrors FaustEngine's compile worker (PF-003, commit d10f59e),
-//     including its single-pending-slot supersede policy.
-//   * A single pending job slot. A new Generate REPLACES an un-started request
-//     and KILLS the in-flight subprocess, rather than stacking another detached
-//     thread on top of it. The old code had no supersede at all: N rapid clicks
-//     meant N detached threads, each able to call loadFaustCode() through a raw
-//     processor reference, which is what produced the "Segmentation fault (core
-//     dumped)" during the 2026-07-24 P6 battery (prompt #7).
-//   * Every UI touch still hops to the message thread via
-//     SafePointer<PromptPanel> + MessageManager::callAsync. That is still
-//     required even with a joined worker: callAsync posted just before the join
-//     runs AFTER ~PromptPanel returns, and SafePointer is what makes that safe.
-//
-// Why the raw PluginForgeProcessor& is now sound. juce_AudioProcessor.cpp:51-57
-// asserts the editor is destroyed before its AudioProcessor
-// (jassert(activeEditor == nullptr) in ~AudioProcessor). This panel is owned by
-// the editor, and the worker cannot outlive this panel because the destructor
-// joins it. So processor outlives the worker by construction — which is exactly
-// what a DETACHED thread could not guarantee, since it outlived both.
+// The processor's GenerationWorker runs generate.py. This panel asks, and hears how it
+// went; a generation goes on when the panel closes, and the next panel picks it up.
 class PromptPanel : public juce::Component,
                     private juce::Timer
 {
@@ -151,28 +127,9 @@ public:
     std::function<void(const juce::String&, bool, bool)> onRecommendationFailure;
     std::function<void()> onRecommendationInvalidated;
 
-    // ADR-035 §5/A3b. Queue a post-compile ui_face request on the SAME owned
-    // worker generate/recommend already use, rather than a second
-    // independent thread. `requestBody` must already carry action="ui_face"
-    // and everything generate.py's ui_face dispatch needs (params,
-    // is_instrument, prompt, provider/model). A no-op if generate.py hasn't
-    // resolved.
-    //
-    // Priority, relative to a real generate/recommend job:
-    //   - A ui_face job is NEVER queued ahead of, or run instead of, a real
-    //     job — workerLoop() always drains a pending real job first and, in
-    //     doing so, drops a merely-PENDING ui_face job outright (it would be
-    //     stale by the time it ran: a fresh generate is about to produce its
-    //     own newer compile and its own newer ui_face request anyway).
-    //   - A real job ALWAYS preempts a ui_face job that is ALREADY RUNNING —
-    //     queueRequest()'s existing unconditional activeChild->kill() covers
-    //     this for free, since `activeChild` names whichever subprocess is
-    //     actually running, regardless of which kind of job started it.
-    //   - Two ui_face requests never preempt each other; a newer one simply
-    //     overwrites the pending body (coalescing, same as pendingPrompt) and
-    //     runs once the worker is next free. Compiles are seconds apart in
-    //     practice, so this is not a real queueing delay.
-    // `key` comes back with the answer, so the shell can tell which patch it is for.
+    // ADR-035 §5. Asks for a face after a compile, behind any generation (see
+    // GenerationWorker.h). `requestBody` carries action="ui_face" and what that needs. `key`
+    // comes back with the answer, so the shell can tell which patch it is for.
     void requestUiFace(const juce::var& requestBody, const juce::String& key);
 
     // Delivered on the message thread with the parsed ui_face response `var`
@@ -195,9 +152,12 @@ public:
     // answer. Nothing is delivered once the request has been cancelled.
     std::function<void(juce::var first, juce::var second)> onSecondVersion;
 
-    // Test-only. True while the worker thread exists — lets a test assert that a
-    // panel which never generated also never spawned a thread.
-    bool hasWorkerForTest() const { return worker.joinable(); }
+    // How a request of this window or an earlier one ended. The worker calls this.
+    void generationEnded(const GenerationWorker::Outcome&);
+    // The status line says that a generated patch is compiling.
+    bool saysCompiling() const { return compiling; }
+    // Whether this load is the project that stopped a generation.
+    bool stoppedFor(int load) const { return load != 0 && load == stoppedLoad; }
 
     // Test-only. Current error-region text, for asserting PF-021's clear-on-submit.
     juce::String errorTextForTest() const { return errorText; }
@@ -488,18 +448,6 @@ private:
     // -1 the moment the user edits the recalled text (promptInput.onTextChange).
     int historyBrowseIndex = -1;
 
-    // Backstop for a WEDGED interpreter, not the normal timeout path (PF-019).
-    // generate.py owns a self-enforced wall-clock budget (_DEFAULT_GENERATION_BUDGET_S
-    // = 100s) sized to finish inside this cap and report a typed reason. Before
-    // PF-019 both numbers were 120s, so whichever fired first was a race and the
-    // host won four times running in the 2026-07-24 battery — killing the child
-    // before it could say why it failed.
-    //
-    // Keep the invariant: this must stay comfortably ABOVE generate.py's budget
-    // plus one faust compile plus interpreter startup (~117s). If you lower it,
-    // lower PLUGINFORGE_GENERATION_BUDGET first.
-    static constexpr int kSubprocessTimeoutMs = 180 * 1000;
-
     // Progress-animation state (message thread only).
     bool        isWorking   = false;
     juce::int64 workStartMs = 0;
@@ -520,122 +468,14 @@ private:
     // Reset on every new generation.
     bool        lastPriorSourceRefused = false;
 
-    // ── Generation worker (PF-006) ──────────────────────────────────────────
-    // Mirrors FaustEngine's compile worker (FaustEngine.h "Compile worker",
-    // commit d10f59e): persistent thread, single pending slot, joined on
-    // teardown. Started lazily on first submit so a panel that never generates
-    // never spawns a thread.
-    void workerLoop();
-    void runGeneration(const juce::String& prompt, juce::uint64 myGeneration,
-                       PluginForgeProcessor::LoadMode mode,
-                       const juce::String& priorSource,
-                       const juce::String& kind,
-                       const juce::String& family,
-                       const juce::String& refineMode,
-                       const juce::String& action,
-                       const juce::var& designPlan,
-                       const juce::String& provider,
-                       const juce::String& model);
-    // ADR-035 §5/A3b. Same subprocess shape as runGeneration (request-file,
-    // bounded wait+kill, "last line starting with {" scan) but no UI touch
-    // (no statusLabel/generateButton) and no per-job stamp: see
-    // requestUiFace()'s header comment for why sequencing alone (this worker
-    // processes exactly one thing at a time) already makes a generation
-    // counter unnecessary here.
-    void runUiFace(const juce::var& requestBody, const juce::String& key);
-    void runSecondVersion(const juce::var& requestBody, juce::uint64 stamp);
-
-    // One background request: the parsed answer, or a non-object on any failure. Ends
-    // early once `unwanted` says so.
-    juce::var runQuietly(const juce::var& requestBody, int timeoutMs,
-                         const std::function<bool()>& unwanted);
-    void shutdownWorker();
-
-    std::thread             worker;
-    std::mutex              jobMutex;
-    std::condition_variable jobCv;
-    juce::String            pendingPrompt;
-    juce::uint64            pendingGeneration = 0;   // guarded by jobMutex
-    // The load mode AS OF SUBMIT, published under jobMutex with the prompt and
-    // the stamp. Deliberately NOT re-read from refineToggle on the worker: the
-    // toggle is a message-thread component, reading it from the worker would be a
-    // data race, and a user who ticks Refine while a run is in flight means it for
-    // the NEXT run, not the one already going. Same reasoning as the `generation`
-    // stamp below, which was a real race caught by the PF-006 test.
-    PluginForgeProcessor::LoadMode pendingMode
-        = PluginForgeProcessor::LoadMode::Fresh;      // guarded by jobMutex
-    // A4: processor.currentSource() AS OF SUBMIT, read on the message thread
-    // (submitPrompt) before jobMutex is taken -- currentSource() has its own
-    // metaMutex and doesn't need to nest with jobMutex, so there is no reason to
-    // invent a lock order. Empty when Refine is off, or on for a first
-    // generation (nothing to refine yet) -- runGeneration's empty check is what
-    // degrades that case to a plain --prompt request rather than sending a
-    // hollow prior_source.
-    juce::String            pendingPriorSource;       // guarded by jobMutex
-    // Kind (instrument/effect) AS OF SUBMIT, same thread/mutex reasoning as
-    // pendingPriorSource: read on message thread, published with the job.
-    juce::String            pendingKind;              // guarded by jobMutex
-    juce::String            pendingFamily;            // guarded by jobMutex
-    juce::String            pendingRefineMode;        // guarded by jobMutex
-    juce::String            pendingAction { "generate" }; // guarded by jobMutex
-    juce::var               pendingDesignPlan;        // guarded by jobMutex
-    // provider/model AS OF SUBMIT, published with the job (same thread/mutex
-    // reasoning as pendingKind). Precedence (ADR-033): an echoed pin from a
-    // `recommend` response overrides the config default; absent a pin, the
-    // config's active_provider/active_model (ADR-032 v1) applies; empty ==
-    // "not configured" and the request omits the field.
-    juce::String            pendingProvider;          // guarded by jobMutex
-    juce::String            pendingModel;             // guarded by jobMutex
-    bool                    hasJob   = false;
-    bool                    stopping = false;   // guarded by jobMutex
-
-    // ADR-035 §5/A3b. A SECOND, lower-priority job kind on this SAME worker
-    // (see requestUiFace()'s header comment for the priority rules).
-    // Deliberately no pendingUiFaceGeneration stamp: unlike pendingGeneration
-    // above, which discriminates ONE `generation` atomic checked mid-flight
-    // by runGeneration's stale(), a ui_face job needs no such check —
-    // workerLoop() runs at most one job at a time, so by the time a ui_face
-    // job is even picked up, any newer one is either what got coalesced into
-    // pendingUiFaceBody (nothing stale to detect) or is still sitting
-    // pending behind it (hasn't started, nothing to invalidate yet).
-    bool                    hasUiFaceJob = false;      // guarded by jobMutex
-    juce::var               pendingUiFaceBody;         // guarded by jobMutex
-    juce::String            pendingUiFaceKey;          // guarded by jobMutex
+    // What this window finds when it opens: a generation that runs, or one that ended.
+    void pickUpGeneration();
 
     // The patch the last Generate wrote, as the request a second version would need.
-    // Message thread. Not an object when there is nothing to ask for.
-    juce::var               firstPatch;
-    std::mutex              firstMutex;                // held while the worker loads a patch
-    int                     firstLoad = 0;             // which load that was; guarded by firstMutex
-
-    // The second version waits behind both other kinds. Every submit and
-    // teardown bumps the stamp, and a request whose stamp is old stops within a moment.
-    bool                    hasSecondJob = false;      // guarded by jobMutex
-    juce::var               pendingSecondBody;         // guarded by jobMutex
-    std::atomic<juce::uint64> secondStamp { 0 };
-
-    // The subprocess currently in flight. Registered by runGeneration for exactly
-    // as long as the Subprocess lives on the worker's stack, so submit and
-    // teardown can KILL it instead of waiting out its 180s cap.
-    //
-    // kill() is safe from another thread: Subprocess guards the pid with its own
-    // lock and never touches the output stream.
-    std::mutex          childMutex;
-    Subprocess* activeChild = nullptr;
-
-    // Bumped on every submit and on teardown. A run whose stamp no longer matches
-    // is superseded and publishes nothing — that is what stops a stale patch
-    // overwriting a newer one.
-    //
-    // SUBTLE: the bump happens INSIDE jobMutex, and the resulting stamp is handed
-    // to the worker through pendingGeneration rather than re-read from here at
-    // pickup. Re-reading was wrong and the PF-006 test caught it: the worker could
-    // wake on hasJob and load `generation` BEFORE submitPrompt's bump landed, so a
-    // run compared its own pre-bump stamp against the post-bump value and
-    // discarded ITSELF. Publishing the job and its stamp under one lock removes
-    // the window. The atomic remains because runGeneration re-reads it to detect
-    // *later* supersedes while it is running.
-    std::atomic<juce::uint64> generation { 0 };
+    // Not an object when there is nothing to ask for.
+    juce::var firstPatch;
+    bool compiling = false;
+    int stoppedLoad = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PromptPanel)
 };

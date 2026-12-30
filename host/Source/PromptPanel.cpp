@@ -2,7 +2,6 @@
 #include "Theme.h"
 #include "ForgeLookAndFeel.h"   // resolveThemeFont -- see its header comment
 #include "PluginConfig.h"       // ADR-032 v1: provider/model + generate.py path
-#include <thread>
 #include <cmath>
 #include <optional>
 
@@ -33,44 +32,6 @@ bool PromptTextEditor::keyPressed(const juce::KeyPress& key)
     }
 
     return juce::TextEditor::keyPressed(key);
-}
-
-// ── ADR-011 `reason` → status line ──────────────────────────────────────────
-// PF-019. During the 2026-07-24 P6 battery every failure read the same to the
-// user ("LLM error"), so a rate limit that would clear in ten seconds was
-// indistinguishable from a wedged run. The reason field makes them distinct, and
-// each string here says what to DO, not just what happened.
-//
-// An unknown or absent reason falls back to the generic text — a newer host must
-// keep working against an older generate.py.
-//
-// retryAfterSeconds (added 2026-08-13, additive per ADR-011's "existing
-// consumers are unaffected by an extra key" precedent): the provider's own
-// stated wait, from providers.RateLimited.retry_after via generate.py's
-// failure dict. 0.0 (absent, or an older generate.py) falls back to the
-// original generic wording -- "wait a moment" is honest when there is
-// nothing more specific to say.
-static juce::String statusForReason(const juce::String& reason, double retryAfterSeconds = 0.0)
-{
-    if (reason == "rate_limited")
-    {
-        if (retryAfterSeconds > 0.0)
-            return "Rate limited by the provider — try again in "
-                 + juce::String(juce::roundToInt(retryAfterSeconds)) + "s.";
-        return "Rate limited by the provider — wait a moment and try again.";
-    }
-    if (reason == "timeout")
-        return "Timed out before a valid patch — try a simpler prompt.";
-    if (reason == "invalid_faust")
-        return "The model's Faust did not compile after 3 attempts (details above).";
-    // Deliberately NOT folded into invalid_faust: a truncated program never
-    // reached the compiler, the model did nothing wrong, and the useful advice is
-    // "ask for something simpler" rather than "the generator produced bad Faust".
-    if (reason == "truncated")
-        return "The plugin was too large to finish — try asking for something simpler.";
-    if (reason == "no_credentials")
-        return "No API key for the selected provider (details above).";
-    return "LLM error (details above).";
 }
 
 // ── generate.py resolution (PF-065) ─────────────────────────────────────────
@@ -443,6 +404,8 @@ PromptPanel::PromptPanel(PluginForgeProcessor& p)
     addChildComponent(progressLabel);
     progressLabel.setJustificationType(juce::Justification::centredLeft);
     progressLabel.setColour(juce::Label::textColourId, Theme::progress);
+
+    pickUpGeneration();
 }
 
 // ── ADR-032 v1 items 2 & 7 ──────────────────────────────────────────────────
@@ -654,52 +617,12 @@ juce::String PromptPanel::runtimeTooltip() const
 
 PromptPanel::~PromptPanel()
 {
-    // ORDER MATTERS. Join the generate worker FIRST (PF-006): it holds a raw
-    // reference to the processor and calls loadFaustCode() through it. Until this
-    // returns, `this` and every member below are still live for the worker.
-    shutdownWorker();
-
-    // juce::Timer stops itself on destruction, but be explicit — this panel is
-    // owned by the shell and destroyed on the message thread.
+    // What is being generated goes on without this window (GenerationWorker.h).
+    processor.generationWorker().detach(*this);
     stopTimer();
 }
 
-void PromptPanel::shutdownWorker()
-{
-    {
-        std::lock_guard<std::mutex> lock(jobMutex);
-        if (stopping)
-            return;                     // idempotent
-        stopping = true;
-        hasJob   = false;               // drop anything queued but not started
-        hasUiFaceJob = false;           // ditto for a pending ui_face job
-        hasSecondJob = false;
-    }
-
-    // Bump first, so a run that is mid-flight discards its result rather than
-    // touching the processor on the way out.
-    generation.fetch_add(1, std::memory_order_acq_rel);
-    secondStamp.fetch_add(1, std::memory_order_acq_rel);
-
-    // Don't wait out a 180s subprocess cap on plugin teardown — the DAW is
-    // closing. SIGKILL makes waitForProcessToFinish return promptly.
-    {
-        std::lock_guard<std::mutex> lock(childMutex);
-        if (activeChild != nullptr)
-            activeChild->kill();
-    }
-
-    jobCv.notify_all();
-
-    // SUBTLE: this join runs on the message thread, and the worker posts UI
-    // updates with MessageManager::callAsync — which QUEUES rather than blocks,
-    // so it cannot deadlock against us here. A callSync or a MessageManagerLock
-    // on the worker would deadlock; do not add one.
-    if (worker.joinable())
-        worker.join();
-}
-
-// ── Submit / worker thread ──────────────────────────────────────────────────
+// ── Submit ──────────────────────────────────────────────────
 void PromptPanel::submitPrompt()
 {
     // ADR-033: "Plan" (id 4) is the only mode that opts into the recommend
@@ -747,6 +670,7 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
     lastPriorSourceDropped = false;
     lastPriorSourceRefused = false;
 
+    stoppedLoad = 0;
     firstPatch = juce::var();   // a new prompt: no second version of the old one
 
     // Prevent double-submit. Re-enabled once the subprocess returns.
@@ -768,122 +692,123 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
         return;
     }
 
-    // PF-006: hand the prompt to the owned worker instead of detaching a thread.
-    // A run already in flight is SUPERSEDED — its subprocess is killed and its
-    // result discarded — rather than left to race the new one to loadFaustCode().
+    // Everything is read here and goes with the request: a choice made while it runs is for
+    // the next one, and the worker can't read a component.
+    GenerationWorker::Request request;
+    request.prompt = text;
+    request.action = action;
+    request.kind   = PF_IS_SYNTH != 0 ? "instrument" : "effect";
+    request.family = selectedFamilyId();
+    request.designPlan = designPlan;
+    request.script = generateScript;
+    request.python = pythonExe;
+    request.startedMs = workStartMs;
+    if (const int refine = refineSelector.getSelectedId(); refine == 2 || refine == 3)
     {
-        std::lock_guard<std::mutex> lock(jobMutex);
-        if (stopping)
-            return;                     // tearing down: drop the request
-
-        pendingPrompt = text;
-        // The load mode and refine mode are read HERE, on the message thread, from
-        // the ComboBox, and published with the job. Reading refineSelector on the
-        // worker instead would be a data race on a Component, and would also mean a
-        // selection made mid-run retroactively changed a generation the user had
-        // already started.
-        const int refineSel = refineSelector.getSelectedId();
-        if (refineSel == 2 || refineSel == 3) { // Add (surgical) or Redo (context)
-            pendingMode = PluginForgeProcessor::LoadMode::Iterate;
-            pendingPriorSource = processor.currentSource().trim();
-        } else { // New (1) or Plan (4) — fresh, no prior source
-            pendingMode = PluginForgeProcessor::LoadMode::Fresh;
-            pendingPriorSource = juce::String();
-        }
-        pendingKind = PF_IS_SYNTH != 0 ? "instrument" : "effect";
-        pendingFamily = selectedFamilyId();
-        pendingRefineMode = refineSel == 2 ? "surgical" : (refineSel == 3 ? "context" : "");
-        pendingAction = action;
-        pendingDesignPlan = designPlan;
-        // Provider/model precedence (ADR-033): an echoed pin from a `recommend`
-        // response (`provider`/`model` args, non-empty) overrides the config
-        // default; absent a pin, the config's active_provider/active_model
-        // (ADR-032 v1) applies. Empty == not configured -> the request omits the
-        // key so generate.py's DEFAULT_PROVIDER decides.
-        pendingProvider = provider.isNotEmpty() ? provider : activeProvider;
-        pendingModel    = model.isNotEmpty()    ? model    : activeModel;
-        // Stamp and job published under ONE lock — see the SUBTLE note on
-        // `generation` in the header for why re-reading the atomic at pickup was
-        // a race that made a run discard itself.
-        pendingGeneration = generation.fetch_add(1, std::memory_order_acq_rel) + 1;
-        hasJob            = true;
-        // ADR-035 §5/A3b: a real job always wins over a merely-pending
-        // (not yet started) ui_face job -- see requestUiFace()'s header
-        // comment. It would be stale by the time it ran: THIS job is about
-        // to produce its own newer compile and its own newer ui_face
-        // request anyway.
-        hasUiFaceJob      = false;
-        hasSecondJob      = false;
-        secondStamp.fetch_add(1, std::memory_order_acq_rel);
-
-        if (! worker.joinable())        // started lazily, on first use
-            worker = std::thread([this] { workerLoop(); });
+        // Add or Redo. Without a patch to start from, it is a new one.
+        request.mode        = PluginForgeProcessor::LoadMode::Iterate;
+        request.priorSource = processor.currentSource().trim();
+        request.refineMode  = refine == 2 ? "surgical" : "context";
     }
-
-    {
-        std::lock_guard<std::mutex> lock(childMutex);
-        if (activeChild != nullptr)
-            activeChild->kill();
-    }
-
-    jobCv.notify_one();
+    // ADR-033: a plan's own provider and model come before the ones chosen here. Empty
+    // leaves it to generate.py.
+    request.provider = provider.isNotEmpty() ? provider : activeProvider;
+    request.model    = model.isNotEmpty()    ? model    : activeModel;
+    processor.generationWorker().submit(std::move(request));
 }
 
-// ADR-035 §5/A3b. See the header comment for the priority rules against a
-// real generate/recommend job. Deliberately does NOT touch statusLabel,
-// generateButton, startWorking()/stopWorking(), or clearError() — none of
-// PromptPanel's user-facing "a generation is in flight" state, which is the
-// whole point of this being invisible when it works and silent when it
-// doesn't.
-void PromptPanel::requestUiFace(const juce::var& requestBody, const juce::String& key)
+void PromptPanel::generationEnded(const GenerationWorker::Outcome& outcome)
 {
-    if (uiFaceSuppressed)
-        return;   // PF-078: env-disabled (the snapshot harness). Same
-                  // silent-fallback contract as a missing script below.
+    stopWorking();
+    generateButton.setEnabled(true);
+    if (! outcome.ok)
+        setError(outcome.error);
+    setStatus(outcome.status);
+    stoppedLoad = outcome.stoppedFor;
+    compiling = outcome.ok && outcome.request.action != "recommend";
 
-    if (! generateScript.existsAsFile())
-        return;   // same silent-fallback contract as any other failure path
-
+    const auto& response = outcome.response;
+    if (outcome.request.action == "recommend")
     {
-        std::lock_guard<std::mutex> lock(jobMutex);
-        if (stopping)
-            return;                     // tearing down: drop the request
-        pendingUiFaceBody = requestBody;
-        pendingUiFaceKey  = key;
-        hasUiFaceJob      = true;
-
-        if (! worker.joinable())        // started lazily, same as queueRequest
-            worker = std::thread([this] { workerLoop(); });
+        if (outcome.ok && onRecommendationReady)
+            onRecommendationReady(response.getProperty("recommendation", {}),
+                                  response.getProperty("provider", {}).toString(),
+                                  response.getProperty("model", {}).toString());
+        if (! outcome.ok && response.isObject() && onRecommendationFailure)
+        {
+            const bool mismatch = response.getProperty("reason", {}).toString() == "target_mismatch";
+            onRecommendationFailure(outcome.error, ! mismatch, mismatch);
+        }
+        return;
     }
 
-    // Deliberately NO activeChild->kill() here. Unlike queueRequest() above,
-    // a ui_face request must never preempt whatever is currently running —
-    // if that is a real generate/recommend job, it always wins (nothing to
-    // do); if it is an OLDER ui_face job, letting it finish naturally
-    // (bounded by its own timeout) is simpler than adding a second kill path
-    // and costs nothing observable, since only the LATEST pendingUiFaceBody
-    // survives to run next regardless.
-    jobCv.notify_one();
+    lastPriorSourceRefused = ! outcome.ok && static_cast<bool>(response.getProperty("prior_source_refused", false));
+    if (! outcome.ok)
+        return;
+    lastPriorSourceDropped = response.getProperty("prior_source_dropped", false);
+    noteKnobCheck(response);
+    if (outcome.request.number == processor.generationWorker().lastNumber())
+        firstPatch = outcome.firstPatch;
+}
+
+void PromptPanel::pickUpGeneration()
+{
+    auto& worker = processor.generationWorker();
+    if (const auto* request = worker.current())
+    {
+        // As it was left, so that a plan can be generated and a failure tried again.
+        promptInput.setText(request->prompt, juce::dontSendNotification);
+        setFamilyForTest(request->family);
+        updateAutoFamilyLabel();
+        const int refine = request->action == "recommend" ? 4 : request->refineMode == "surgical" ? 2
+                                                            : request->refineMode == "context"  ? 3 : 1;
+        if (refineSelector.isItemEnabled(refine))
+            refineSelector.setSelectedId(refine, juce::dontSendNotification);
+        updateActionButton();
+
+        if (worker.isRunning())
+        {
+            generateButton.setEnabled(false);
+            startWorking();
+            workStartMs = request->startedMs;
+            setStatus(request->action == "recommend" ? "Planning..." : "Generating...");
+        }
+    }
+    worker.attach(*this);
+}
+
+void PromptPanel::requestUiFace(const juce::var& requestBody, const juce::String& key)
+{
+    // PF-078: the snapshot harness turns this off. Like a missing script, that is no face
+    // and no message.
+    if (uiFaceSuppressed || ! generateScript.existsAsFile())
+        return;
+
+    processor.generationWorker().askForFace(requestBody, generateScript, pythonExe,
+        [safeThis = juce::Component::SafePointer<PromptPanel>(this), key](const juce::var& result)
+        {
+            if (safeThis != nullptr && safeThis->onUiFaceResult)
+                safeThis->onUiFaceResult(key, result);
+        });
 }
 
 void PromptPanel::patchIsLive(const juce::String& source, int load)
 {
-    const bool earlier = [&] { std::lock_guard<std::mutex> lock(firstMutex); return load < firstLoad; }();
-    const auto body = earlier ? juce::var() : std::exchange(firstPatch, juce::var());
-    const bool ask  = body.getProperty("faust_code", {}).toString() == source && source.isNotEmpty();
+    auto& worker = processor.generationWorker();
+    const bool earlier = load < worker.lastLoad();
+    auto body = earlier ? juce::var() : std::exchange(firstPatch, juce::var());
+    if (source.isEmpty() || body.getProperty("faust_code", {}).toString() != source)
+        body = juce::var();   // only cancels
     // Read now and not when the window opened: turning this off has to work at once.
-    if (ask)
-        if (const auto second = PluginConfig::load().secondProvider; second.isNotEmpty())
-            body.getDynamicObject()->setProperty("second_provider", second);
-    {
-        std::lock_guard<std::mutex> lock(jobMutex);
-        secondStamp.fetch_add(1, std::memory_order_acq_rel);
-        hasSecondJob = ask && ! stopping;
-        pendingSecondBody = hasSecondJob ? body : juce::var();
-    }
-    // The worker exists: it wrote the patch. A second version already being written
-    // sees the new stamp and stops.
-    jobCv.notify_one();
+    else if (const auto second = PluginConfig::load().secondProvider; second.isNotEmpty())
+        body.getDynamicObject()->setProperty("second_provider", second);
+
+    worker.askForSecondVersion(body, generateScript, pythonExe,
+        [safeThis = juce::Component::SafePointer<PromptPanel>(this), body](const juce::var& result)
+        {
+            if (safeThis != nullptr && safeThis->onSecondVersion)
+                safeThis->onSecondVersion(body, result);
+        });
 }
 
 void PromptPanel::submitPromptForTest(const juce::String& text)
@@ -988,692 +913,6 @@ void PromptPanel::updateAutoFamilyLabel()
     updateOptionsLabel();
 }
 
-// ── Generation worker ───────────────────────────────────────────────────────
-void PromptPanel::workerLoop()
-{
-    for (;;)
-    {
-        juce::String prompt;
-        juce::uint64 myGeneration = 0;
-        auto mode = PluginForgeProcessor::LoadMode::Fresh;
-        juce::String priorSource;
-        juce::String kind;
-        juce::String family;
-        juce::String refineMode, action, provider, model;
-        juce::var designPlan;
-        juce::var uiFaceBody, secondBody;
-        juce::String uiFaceKey;
-        juce::uint64 stamp = 0;
-        bool runReal = false, runSecond = false;
-        {
-            std::unique_lock<std::mutex> lock(jobMutex);
-            // ADR-035 §5/A3b: a ui_face job alone is also enough to wake this
-            // loop, but a real job (checked first below) always takes
-            // priority — see requestUiFace()'s header comment.
-            jobCv.wait(lock, [this] { return hasJob || hasUiFaceJob || hasSecondJob || stopping; });
-            if (stopping)
-                return;
-
-            if (hasJob)
-            {
-                prompt       = pendingPrompt;
-                myGeneration = pendingGeneration;
-                mode         = pendingMode;
-                priorSource  = pendingPriorSource;
-                kind         = pendingKind;
-                family       = pendingFamily;
-                refineMode   = pendingRefineMode;
-                action       = pendingAction;
-                designPlan   = pendingDesignPlan;
-                provider     = pendingProvider;
-                model        = pendingModel;
-                hasJob       = false;
-                runReal      = true;
-            }
-            else if (hasUiFaceJob)
-            {
-                uiFaceBody   = pendingUiFaceBody;
-                uiFaceKey    = pendingUiFaceKey;
-                hasUiFaceJob = false;
-            }
-            else
-            {
-                secondBody   = pendingSecondBody;
-                stamp        = secondStamp.load(std::memory_order_acquire);
-                hasSecondJob = false;
-                runSecond    = true;
-            }
-        }
-
-        if (runReal)
-            runGeneration(prompt, myGeneration, mode, priorSource, kind, family,
-                          refineMode, action, designPlan, provider, model);
-        else if (runSecond)
-            runSecondVersion(secondBody, stamp);
-        else
-            runUiFace(uiFaceBody, uiFaceKey);
-    }
-}
-
-// ADR-035 §5/A3b. Same subprocess mechanics as runGeneration below —
-// request-file encoding, register-before-start, bounded wait+kill, "last
-// line starting with {" extraction — deliberately kept on THIS worker
-// instead of a second independent thread: a second thread calling
-// juce::ChildProcess::start() concurrently with this one wedged EditorSessionTest
-// under `check.sh full`'s ASAN/UBSAN build (JUCE Assertion failures in
-// juce_TemporaryFile.cpp and juce_Component.cpp, then a hang) — reproduced,
-// then confirmed gone by routing here instead, where this worker is now the
-// ONLY thread in the process that ever forks a subprocess, full stop.
-//
-// No staleness stamp (contrast runGeneration's `generation`/stale()): this
-// worker runs at most one job at a time, so by the time ANY ui_face job is
-// picked up here, a newer one is either what got coalesced into
-// pendingUiFaceBody (nothing to invalidate — it hasn't run yet) or is still
-// queued behind it. The one case that matters — a real generate/recommend
-// job preempting a RUNNING ui_face subprocess — is handled by
-// queueRequest()'s existing unconditional activeChild->kill(), which this
-// function's own bounded wait already treats as an ordinary early return
-// (empty/partial output -> onUiFaceResult delivers a harmless non-object
-// var, same as any other failure).
-void PromptPanel::runUiFace(const juce::var& requestBody, const juce::String& key)
-{
-    // One bounded LLM call (llm/ui_face.py: max_tokens=1100, no compile-retry loop), so
-    // a shorter wait than a generation's.
-    static constexpr int kUiFaceTimeoutMs = 45 * 1000;
-    const auto result = runQuietly(requestBody, kUiFaceTimeoutMs, [this]
-    {
-        std::lock_guard<std::mutex> lock(jobMutex);
-        return hasJob || stopping;
-    });
-
-    juce::Component::SafePointer<PromptPanel> safeThis(this);
-    juce::MessageManager::callAsync([safeThis, key, result]
-    {
-        if (safeThis != nullptr && safeThis->onUiFaceResult)
-            safeThis->onUiFaceResult(key, result);
-    });
-}
-
-void PromptPanel::runSecondVersion(const juce::var& requestBody, juce::uint64 stamp)
-{
-    static constexpr int kSecondVersionTimeoutMs = 300 * 1000;   // llm/CONTRACT.md
-    const auto cancelled = [this, stamp]
-    { return secondStamp.load(std::memory_order_acquire) != stamp; };
-    const auto result = runQuietly(requestBody, kSecondVersionTimeoutMs, cancelled);
-
-    juce::Component::SafePointer<PromptPanel> safeThis(this);
-    juce::MessageManager::callAsync([safeThis, requestBody, result, stamp]
-    {
-        // Checked here as well: a submit can land while this message is queued.
-        if (safeThis != nullptr && safeThis->onSecondVersion
-            && safeThis->secondStamp.load(std::memory_order_acquire) == stamp)
-            safeThis->onSecondVersion(requestBody, result);
-    });
-}
-
-juce::var PromptPanel::runQuietly(const juce::var& requestBody, int timeoutMs,
-                                  const std::function<bool()>& unwanted)
-{
-    // A4-style request file (see runGeneration below): one JSON escaping
-    // layer via juce::JSON::toString, not a hand-assembled payload — the
-    // params array can contain arbitrary Faust label text.
-    juce::TemporaryFile requestFile(".json");
-    // Forced "\n" — juce_File.h:781-784's replaceWithText defaults to
-    // "\r\n"; every write in this codebase avoids it (PromptPanelThreadingTest
-    // paid for this trap once, host/tests/FakeGenerator.h's header comment).
-    const bool wroteRequest = requestFile.getFile().replaceWithText(
-        juce::JSON::toString(requestBody, /* allOnOneLine */ true), false, false, "\n");
-
-    if (! wroteRequest)
-        return {};
-
-    Subprocess child;
-
-    // Same RAII shape as runGeneration's ChildRegistration below — a stale
-    // activeChild pointer would be a use-after-free of its own once `child`
-    // leaves scope.
-    struct ChildRegistration
-    {
-        PromptPanel& panel;
-        ~ChildRegistration()
-        {
-            std::lock_guard<std::mutex> lock(panel.childMutex);
-            panel.activeChild = nullptr;
-        }
-    } registration { *this };
-
-    {
-        std::lock_guard<std::mutex> lock(childMutex);
-        activeChild = &child;
-    }
-
-    // FOUND THE HARD WAY (a real, reproduced bug, not a hypothetical): a real
-    // generate/recommend job that arrives WHILE this function is still
-    // between "picked up by workerLoop" and "activeChild registered above"
-    // is invisible to queueRequest()'s activeChild->kill() -- killing a
-    // null activeChild does nothing.
-    // Without this check, the ui_face subprocess starts anyway and the real
-    // job sits behind it for as long as this one takes to finish -- caught by EditorSessionTest scenario 9's 30s-sleep
-    // teardown probe timing out at ~30s instead of returning promptly.
-    // runGeneration below closes the exact same window the exact same way:
-    // register activeChild FIRST (so a kill reaching it once it registers
-    // can still succeed), THEN check "am I still wanted" before start().
-    // hasJob is the read that matters (a real job always wins -- see
-    // requestUiFace()'s header comment); `stopping` covers teardown.
-    if (unwanted())
-        return {};
-
-    const auto pythonExeCopy = this->pythonExe;
-    juce::StringArray argv { pythonExeCopy, generateScript.getFullPathName(),
-                             "--request-file", requestFile.getFile().getFullPathName() };
-
-    const bool started = child.start(
-        argv, Subprocess::wantStdOut | Subprocess::wantStdErr);
-
-    if (! started)
-        return {};
-
-    // Bounded wait, kill on expiry. In short steps, because a kill() that lands between
-    // the check above and start() reaches nothing, and this wait can be minutes long.
-    const auto deadline = juce::Time::getMillisecondCounterHiRes() + timeoutMs;
-    while (! child.waitForProcessToFinish(100))
-    {
-        if (unwanted() || juce::Time::getMillisecondCounterHiRes() >= deadline)
-        {
-            child.kill();
-            return {};
-        }
-    }
-
-    // FOUND THE HARD WAY, same investigation as the pre-start() check above:
-    // a real job's queueRequest() may have killed THIS child while we were
-    // waiting — waitForProcessToFinish() then returns true (a killed process
-    // is not running) and this looks like an ordinary fast exit. But
-    // Subprocess::kill() is SIGKILL to the direct child ONLY; it does not reach a
-    // grandchild the direct child had not yet reaped — e.g. `/bin/sh`
-    // running `sleep 30; cat …` forks `sleep` as a separate process, and
-    // killing `/bin/sh` orphans it. The orphan keeps its inherited copy of
-    // the pipe's write end open for however long IT still has left, so
-    // readAllProcessOutput() below would block on it regardless of the
-    // direct child already being dead. runGeneration below hits this exact
-    // shape (EditorSessionTest scenario 9's 30s-sleep teardown probe) and
-    // avoids it with the identical check, in the identical place, for the
-    // identical reason — confirmed by reproducing scenario 9's ~30s teardown
-    // stall with this check absent, and a clean, prompt teardown with it
-    // present (full EditorSessionTest run: 428/0 in ~60s, down from
-    // 4-5 minutes with recurring stalls before this and the pre-start()
-    // check above both existed).
-    if (unwanted())
-        return {};
-
-    const auto raw = child.readAllProcessOutput();
-
-    juce::String jsonLine;
-    for (auto& line : juce::StringArray::fromLines(raw))
-    {
-        auto trimmed = line.trim();
-        if (trimmed.startsWith("{"))
-            jsonLine = trimmed;
-    }
-
-    if (jsonLine.isEmpty())
-        return {};
-
-    return juce::JSON::parse(jsonLine);
-}
-
-void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myGeneration,
-                                PluginForgeProcessor::LoadMode mode,
-                                const juce::String& priorSource,
-                                const juce::String& kind,
-                                const juce::String& family,
-                                const juce::String& refineMode,
-                                const juce::String& action,
-                                const juce::var& designPlan,
-                                const juce::String& provider,
-                                const juce::String& model)
-{
-    // Superseded, or shutting down: nothing this run produces is wanted any more.
-    // Checked before touching the processor and again before publishing.
-    auto stale = [this, myGeneration]
-    {
-        return generation.load(std::memory_order_acquire) != myGeneration;
-    };
-
-    // SUBTLE: SafePointer's underlying WeakReference is NOT atomic on the pointer
-    // it guards (verified against juce_WeakReference.h: SharedPointer::owner is a
-    // plain pointer, written by clearPointer() / read by get() with no atomic or
-    // mutex — only the wrapper's ref-count is atomic). This capture is safe only
-    // because safeThis is ever dereferenced (== nullptr, ->) inside callAsync
-    // lambdas below, which run on the message thread — the same thread that runs
-    // the panel's destructor (clearPointer()). The worker itself only copies
-    // safeThis (ref-count-atomic-safe); it never dereferences it.
-    //
-    // Still required even though the worker is now joined: a callAsync posted
-    // just before the join runs AFTER ~PromptPanel returns.
-    juce::Component::SafePointer<PromptPanel> safeThis(this);
-    auto scriptPath = generateScript.getFullPathName();
-
-    // Interpreter resolved once in the constructor (resolvePythonExe): env
-    // PLUGINFORGE_PYTHON → config.json python_path → "python3". Copied here so
-    // the worker thread never re-reads the environment.
-    const auto pythonExe = this->pythonExe;
-
-    // Sound because this worker is owned and joined by ~PromptPanel, and
-    // juce_AudioProcessor.cpp:51-57 asserts the editor (hence this panel) is
-    // destroyed before the processor. The DETACHED thread this replaced could
-    // outlive both, which is what made the same expression a use-after-free.
-    auto& proc = processor;
-
-    const auto prompt = promptText.toStdString();
-
-    {
-        // A4: declared BEFORE `child` so it outlives every exit path through this
-        // function — every branch below is a plain `return`, nothing skips a
-        // destructor, and ~TemporaryFile deletes the file it wrote
-        // (juce_TemporaryFile.h:116-122). std::optional rather than a
-        // default-constructed TemporaryFile because it is only needed when
-        // there is a prior source to send; the file itself isn't created until
-        // written to either way (juce_TemporaryFile.h:78-83).
-        std::optional<juce::TemporaryFile> requestFile;
-        Subprocess child;
-
-        // Register for the lifetime of `child` so submit/teardown can kill it.
-        // Deregistered by the RAII guard below BEFORE `child` leaves scope —
-        // a stale activeChild pointer would be a use-after-free of its own.
-        struct ChildRegistration
-        {
-            PromptPanel& panel;
-            ~ChildRegistration()
-            {
-                std::lock_guard<std::mutex> lock(panel.childMutex);
-                panel.activeChild = nullptr;
-            }
-        } childRegistration { *this };
-
-        {
-            std::lock_guard<std::mutex> lock(childMutex);
-            activeChild = &child;
-        }
-
-        // Registering BEFORE start() is deliberate and safe: Subprocess::kill()
-        // on a not-yet-started child is a no-op returning true. Registering after start() would leave a window in
-        // which a supersede or a teardown could not reach the process.
-        //
-        // If a supersede/shutdown already fired, don't even start the subprocess.
-        if (stale())
-            return;
-
-        // A4: refine carries the prior Faust source via a request file, not argv
-        // — juce::JSON::toString gives one clean escaping layer for source that
-        // can contain quotes, newlines, anything (see host/tests/FakeGenerator.h's
-        // note on why a hand-assembled payload isn't safe here).
-        juce::StringArray argv { pythonExe, scriptPath };
-        bool usedRequestFile = false;
-
-        // Use --request-file whenever structured fields are needed (prior_source,
-        // kind, refine_mode). generate.py:331 already consumes `kind` from the
-        // request; this wires it to the UI. The old --prompt path (argv fallback)
-        // cannot carry structured fields, so it is now reserved for the trivial
-        // case: no kind override AND no prior source AND no refine_mode override.
-        // refineMode is the job snapshot (submitPrompt), not a worker-thread read
-        // of refineSelector — reading the ComboBox here would be a data race.
-        const bool needsRequestFile = action == "recommend" || designPlan.isObject()
-                                   || priorSource.isNotEmpty() || kind.isNotEmpty()
-                                   || refineMode.isNotEmpty()
-                                   || provider.isNotEmpty() || model.isNotEmpty();
-        juce::var request;
-        if (needsRequestFile)
-        {
-            requestFile.emplace(".json");
-            auto* obj = new juce::DynamicObject();
-            request = juce::var(obj);
-            obj->setProperty("prompt", promptText);
-            obj->setProperty("action", action);
-            obj->setProperty("prior_source", priorSource);
-            obj->setProperty("kind", kind);
-            obj->setProperty("family", family);
-            obj->setProperty("refine_mode", refineMode);
-            if (designPlan.isObject()) obj->setProperty("design_plan", designPlan);
-            // ADR-032 v1 / ADR-033: provider/model are OPTIONAL. Omitted when
-            // empty — an explicit "" would defeat generate.py's
-            // request.get("provider", DEFAULT_PROVIDER) fallback (the key would
-            // exist, so the default never applies). The value here already
-            // reflects ADR-033 precedence (echoed pin > config default), set in
-            // submitPrompt().
-            if (provider.isNotEmpty()) obj->setProperty("provider", provider);
-            if (model.isNotEmpty())    obj->setProperty("model", model);
-            // Forced "\n": juce_File.h:781-784's replaceWithText defaults
-            // lineEndings to "\r\n", a trap host/tests/FakeGenerator.h already
-            // paid for once (PromptPanelThreadingTest). generate.py's json.loads
-            // doesn't care about a stray CR the way a POSIX shell does, but every
-            // other write in this codebase already avoids it, for no reason to
-            // be the one exception.
-            usedRequestFile = requestFile->getFile().replaceWithText(
-                juce::JSON::toString(request, /* allOnOneLine */ true),
-                false, false, "\n");
-        }
-
-        if (usedRequestFile)
-        {
-            argv.add("--request-file");
-            argv.add(requestFile->getFile().getFullPathName());
-        }
-        else
-        {
-            // Degrades the PAYLOAD only, never pendingMode (captured at submit,
-            // see submitPrompt) — a first generation with Refine ticked (nothing
-            // to refine yet) or a temp-file write failure both fall back to a
-            // plain, from-scratch request rather than sending an empty or
-            // half-written prior_source.
-            argv.add("--prompt");
-            argv.add(promptText);
-        }
-
-        // execvp with an argv array — no shell interpretation of the prompt text.
-        bool started = child.start(
-            argv, Subprocess::wantStdOut | Subprocess::wantStdErr);
-
-        if (! started)
-        {
-            juce::MessageManager::callAsync([safeThis, pythonExe]
-            {
-                if (safeThis == nullptr) return;
-                safeThis->stopWorking();
-                safeThis->setError("Failed to start interpreter: " + pythonExe);
-                safeThis->statusLabel.setText("Error: failed to start " + pythonExe + ".",
-                                              juce::dontSendNotification);
-                safeThis->generateButton.setEnabled(true);
-            });
-            return;
-        }
-
-        // Bound the wait before reading: readAllProcessOutput() alone blocks until
-        // EOF, so a hung generate.py (network stall, interactive pdb, ...) would
-        // wedge this thread forever with the button stuck disabled. Wait with a
-        // cap, kill on expiry. SUBTLE: the child could in principle fill the 64KB
-        // pipe buffer and block writing before exiting — but the payload is one
-        // JSON line (small), and even then this degrades to a bounded timeout+kill,
-        // never an unbounded hang.
-        if (! child.waitForProcessToFinish(kSubprocessTimeoutMs))
-        {
-            child.kill();
-
-            // A supersede or a teardown is the OTHER reason this wait ends early —
-            // both kill the child, which makes waitForProcessToFinish return. That
-            // is not a timeout and must not be reported as one.
-            if (stale())
-                return;
-
-            juce::MessageManager::callAsync([safeThis]
-            {
-                if (safeThis == nullptr) return;
-                safeThis->stopWorking();
-                safeThis->setError(
-                    "The generator did not exit within "
-                    + juce::String(kSubprocessTimeoutMs / 1000) + "s and was killed.\n\n"
-                    "This is the backstop, not the normal timeout path — generate.py "
-                    "budgets itself to finish well inside this window and report why. "
-                    "Reaching here means the interpreter itself is wedged: check that "
-                    "PLUGINFORGE_PYTHON points at a working python3, and that "
-                    "llm/generate.py is not waiting on stdin.");
-                safeThis->statusLabel.setText("Error: generator wedged (killed at "
-                                              + juce::String(kSubprocessTimeoutMs / 1000)
-                                              + "s).", juce::dontSendNotification);
-                safeThis->generateButton.setEnabled(true);
-            });
-            return;
-        }
-
-        const int exitCode = child.getExitCode();
-
-        // SUBTLE: a killed child makes waitForProcessToFinish return TRUE, not
-        // false — it polls isRunning(), and a SIGKILLed process is not running.
-        // So the supersede/teardown path arrives HERE, on the success branch,
-        // with a truncated or empty pipe. Without this check that would surface
-        // as "generator produced no result", i.e. a superseded run would report a
-        // spurious error over the top of the run that replaced it.
-        if (stale())
-            return;
-
-        // Verified: readAllProcessOutput() blocks until EOF; stdout and stderr are
-        // merged into one pipe on Linux when both want flags are set. The process
-        // has exited by here, so this returns promptly. generate.py's --prompt path
-        // (generate_json()) is confirmed silent on stdout, so the only way stray
-        // text mixes in is a startup crash (e.g. missing ANTHROPIC_API_KEY)
-        // dumping a traceback — handled below by the "no JSON in output" branch.
-        auto raw = child.readAllProcessOutput();
-
-        // generate.py --prompt outputs exactly one JSON line to stdout.
-        // Find the last line that starts with '{' in case stderr text is mixed in.
-        juce::String jsonLine;
-        for (auto& line : juce::StringArray::fromLines(raw))
-        {
-            auto trimmed = line.trim();
-            if (trimmed.startsWith("{"))
-                jsonLine = trimmed;
-        }
-
-        if (jsonLine.isEmpty())
-        {
-            // The child says 255 when it can't run the program at all (Subprocess::start).
-            const auto status = exitCode == 255 && raw.isEmpty()
-                ? "Can't run " + pythonExe + ". Install Python 3.11 or newer, then run install.sh again."
-                : raw.contains("ModuleNotFoundError")
-                    ? juce::String("Python is missing packages that generation needs. Run install.sh again.")
-                    : "Error: generator produced no result (exit " + juce::String(exitCode) + ").";
-            juce::MessageManager::callAsync([safeThis, raw, exitCode, status]
-            {
-                if (safeThis == nullptr) return;
-                safeThis->stopWorking();
-                safeThis->setError("No JSON in generator output (exit code " + juce::String(exitCode) + ") — full output:\n\n" + raw);
-                safeThis->statusLabel.setText(status,
-                                              juce::dontSendNotification);
-                safeThis->generateButton.setEnabled(true);
-            });
-            return;
-        }
-
-        // Verified against juce_JSON.h / juce_Variant.h: JSON::parse(const String&)
-        // returns a var; getProperty(Identifier, default) gives typed access.
-        auto parsed = juce::JSON::parse(jsonLine);
-
-        if (! parsed.isObject())
-        {
-            juce::MessageManager::callAsync([safeThis, raw, exitCode]
-            {
-                if (safeThis == nullptr) return;
-                safeThis->stopWorking();
-                safeThis->setError("Malformed JSON object from generator (exit code " + juce::String(exitCode) + ") — raw output:\n\n" + raw);
-                safeThis->statusLabel.setText("Error: malformed generator payload.",
-                                              juce::dontSendNotification);
-                safeThis->generateButton.setEnabled(true);
-            });
-            return;
-        }
-
-        bool success = parsed.getProperty("success", false);
-        auto faustCode = parsed.getProperty("faust_code", juce::String()).toString();
-        auto errorMsg  = parsed.getProperty("error", juce::String()).toString();
-        // ADR-011 `reason` (added with PF-019): ok | invalid_faust | timeout |
-        // rate_limited | no_credentials | error. Absent on responses from an older
-        // generate.py, which is why the default is empty and statusForReason()
-        // falls back to the generic text rather than asserting.
-        auto reason = parsed.getProperty("reason", juce::String()).toString();
-        // The setup is at fault, and this is the one thing to do (llm/setup_check.py).
-        const auto fix = parsed.getProperty("fix", {}).toString();
-        // Additive (2026-08-13): present only when reason == "rate_limited",
-        // per generate.py's _failure(). 0.0 on any older generate.py or any
-        // other reason -- statusForReason() falls back to generic wording.
-        const double retryAfterSeconds = parsed.getProperty("retry_after", 0.0);
-        auto resolvedFamily = parsed.getProperty("family", family).toString();
-        auto familySource = parsed.getProperty("family_source", "explicit").toString();
-        // generate.py:381-386: the user asked to carry the prior source (Refine on)
-        // but the request overflowed the token budget, so this is a plain regen
-        // from scratch. The shell surfaces it as a warning on the status line; the
-        // user deserves to know "refine" silently became "start over". Absent on
-        // older generate.py — default false, no warning.
-        const bool priorSourceDropped = parsed.getProperty("prior_source_dropped", false);
-
-        // generate.py surgical (Add) mode hard-fail (llm/generate.py's
-        // _prior_source_refused_response): the prior source was too large for
-        // the token budget, and — unlike priorSourceDropped's soft degrade in
-        // "Redo"/legacy mode — Add mode refuses rather than silently regenerate
-        // from scratch, because that would break the "minimal, surgical change"
-        // contract the user picked Add for. It is a HARD ERROR: `success` is
-        // false, `reason` is "error" (the ADR-011 enum stays closed; this flag is
-        // the discriminator, not a new reason value), so this belongs in the
-        // `! success` branch below, not the success path above.
-        const bool priorSourceRefused = parsed.getProperty("prior_source_refused", false);
-
-        if (action == "recommend")
-        {
-            auto recommendation = parsed.getProperty("recommendation", {});
-            auto resolvedProvider = parsed.getProperty("provider", {}).toString();
-            auto resolvedModel = parsed.getProperty("model", {}).toString();
-            const bool targetMismatch = reason == "target_mismatch";
-            juce::MessageManager::callAsync(
-                [safeThis, success, recommendation, resolvedProvider, resolvedModel,
-                 errorMsg, targetMismatch, fix]
-                {
-                    if (safeThis == nullptr) return;
-                    safeThis->stopWorking();
-                    safeThis->generateButton.setEnabled(true);
-                    if (success && recommendation.isObject())
-                    {
-                        safeThis->statusLabel.setText("Recommendation ready - review below.",
-                                                      juce::dontSendNotification);
-                        if (safeThis->onRecommendationReady)
-                            safeThis->onRecommendationReady(recommendation, resolvedProvider,
-                                                            resolvedModel);
-                    }
-                    else
-                    {
-                        const auto message = errorMsg.isNotEmpty()
-                                                 ? errorMsg
-                                                 : juce::String("Recommendation failed with no error text.");
-                        safeThis->setError(message);
-                        safeThis->statusLabel.setText(targetMismatch
-                                                          ? "Wrong Incant Audio target."
-                                                          : fix.isNotEmpty() ? fix : juce::String("Recommendation failed."),
-                                                      juce::dontSendNotification);
-                        if (safeThis->onRecommendationFailure)
-                            safeThis->onRecommendationFailure(message, ! targetMismatch,
-                                                              targetMismatch);
-                    }
-                });
-            return;
-        }
-
-        if (! success || faustCode.isEmpty())
-        {
-            juce::MessageManager::callAsync([safeThis, errorMsg, reason, exitCode, priorSourceRefused, retryAfterSeconds, fix]
-            {
-                if (safeThis == nullptr) return;
-                safeThis->stopWorking();
-                juce::String fullErr = errorMsg.isNotEmpty()
-                                           ? errorMsg
-                                           : juce::String("Generation failed with no error text.");
-                if (exitCode != 0)
-                    fullErr += "\n\n(Process exited with status code " + juce::String(exitCode) + ")";
-                safeThis->setError(fullErr);
-                // lastPriorSourceRefused is a message-thread member, same
-                // discipline as lastPriorSourceDropped below: written here, read
-                // by the shell on the same thread (priorSourceRefusedForTest()).
-                safeThis->lastPriorSourceRefused = priorSourceRefused;
-                // statusForReason(reason) would say "LLM error (see errors
-                // below)" here -- true (reason IS "error") but useless: a
-                // refusal has one specific, actionable fix, and
-                // statusForReason's own header comment promises "what to DO,
-                // not just what happened". reason stays "error" deliberately
-                // (see the flag's declaration above), so the discriminator has
-                // to be the flag, not a new reason branch inside
-                // statusForReason -- that function's whole contract is reading
-                // `reason` alone.
-                // ASCII only -- juce::String(const char*) asserts on any byte
-                // above 127 (juce_String.cpp:315; see this file's promptInput
-                // setup for where that bit the project once already). Plain
-                // hyphen, not an em dash.
-                safeThis->statusLabel.setText(
-                    priorSourceRefused
-                        ? "Prior patch too large for Add - choose Redo, or simplify the patch."
-                        : fix.isNotEmpty() ? fix : statusForReason(reason, retryAfterSeconds),
-                    juce::dontSendNotification);
-                safeThis->generateButton.setEnabled(true);
-                // No target_mismatch handling here: ADR-033 condition 2 scoped
-                // detect_target_mismatch to the `recommend` action only, so the
-                // legacy `generate` path this branch serves never sees that
-                // reason. The recommend path returns earlier (action == "recommend").
-            });
-            return;
-        }
-
-        // THE check PF-006 exists for. Last gate before touching the processor:
-        // if this run has been superseded, or the panel is tearing down, do not
-        // publish. A superseded run reaching here would race the run that
-        // replaced it into loadFaustCode() and could install the OLDER patch.
-        if (stale())
-            return;
-
-        // proc outlives this worker: the worker is joined by ~PromptPanel, and
-        // juce_AudioProcessor.cpp:51-57 asserts the editor is destroyed before the
-        // processor. loadFaustCode() posts the actual JIT compile to FaustEngine's
-        // own background thread and returns immediately — it does not block or
-        // touch the audio thread. Pass the originating prompt (FLEET req #4) so a
-        // DAW-saved session persists what was asked for, not just the code.
-        // `mode` is the one captured at submit (see submitPrompt), not a fresh
-        // read of the toggle.
-
-        // Posted before the compile starts. After it, a quick compile could report first, and
-        // this would then overwrite "DSP live" and arrive too late with the warnings.
-        //
-        // UI components must only be touched on the message thread. lastPriorSourceDropped
-        // is also a message-thread member: it is written HERE, inside the callAsync, and
-        // read by the shell on the same thread (priorSourceDroppedForTest()).
-        juce::MessageManager::callAsync([safeThis, faustCode, priorSourceDropped, parsed]
-        {
-            if (safeThis == nullptr) return;
-            // generateButton re-enables here, when the subprocess returns; the JIT
-            // compile is still running on FaustEngine's compile thread. True ready
-            // status arrives via onFaustCompileSuccess, routed to setStatus() by the
-            // shell. The progress animation belongs to the subprocess phase, so it
-            // stops now even though the JIT swap has not landed yet.
-            safeThis->stopWorking();
-            safeThis->generateButton.setEnabled(true);
-            safeThis->lastPriorSourceDropped = priorSourceDropped;
-            safeThis->noteKnobCheck(parsed);
-            safeThis->statusLabel.setText("JIT compiling: " +
-                faustCode.substring(0, 40) + "...", juce::dontSendNotification);
-        });
-
-        // A new patch can have a second version, so its request is kept, with what the
-        // answer added. Add and Redo change a patch the user already has: those get none.
-        // Posted first, so it is there before the compile reports back.
-        // Under the lock from here, so that by then the number of the load is there too.
-        std::unique_lock<std::mutex> first(firstMutex);
-        const auto author = parsed.getProperty("provider", {}).toString();
-        if (mode == PluginForgeProcessor::LoadMode::Fresh && author.isNotEmpty() && request.isObject())
-        {
-            auto* body = request.getDynamicObject();
-            body->setProperty("action", "alternate");
-            body->setProperty("faust_code", faustCode);
-            body->setProperty("provider", author);
-            body->setProperty("model", parsed.getProperty("model", {}).toString());
-            juce::MessageManager::callAsync([safeThis, request, myGeneration]
-            {
-                if (safeThis == nullptr
-                    || safeThis->generation.load(std::memory_order_acquire) != myGeneration)
-                    return;
-                safeThis->firstPatch = request;
-            });
-        }
-
-        firstLoad = proc.loadFaustCode(faustCode, juce::String(prompt), mode,
-                                       resolvedFamily, familySource);
-        first.unlock();
-    }   // `child` (and its registration) go out of scope here
-}
-
 // ── Status / error surfaces ─────────────────────────────────────────────────
 void PromptPanel::noteKnobCheck(const juce::var& response)
 {
@@ -1696,6 +935,7 @@ juce::String PromptPanel::knobWarning(const juce::String& source) const
 
 void PromptPanel::setStatus(const juce::String& text)
 {
+    compiling = false;
     statusLabel.setText(text, juce::dontSendNotification);
 }
 
@@ -1737,14 +977,7 @@ void PromptPanel::startWorking()
     progressLabel.setVisible(true);
     startTimerHz(30);   // pulse the "Working…" label
 
-    // Lock the "Paths…" affordance for the duration of a run. reresolveRuntime()
-    // reassigns generateScript / pythonExe on the message thread; runGeneration()
-    // reads both on the worker thread at pickup. They used to be immutable after
-    // construction, so the worker read was race-free by construction -- the
-    // callout is the only thing that can now mutate them, so gating it here keeps
-    // that guarantee, and also stops a mid-run path change from silently applying
-    // to a generation the user already started (same reasoning as the job-field
-    // snapshot in submitPrompt()).
+    // A new path is for the next run, so it can't be changed during this one.
     pathsButton.setEnabled(false);
 }
 

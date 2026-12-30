@@ -77,7 +77,10 @@ LOOPS: dict[str, list[tuple[str, ...]]] = {
     "In a DAW": [
         ("the host stops and starts", SWAP, "the host restarts mid-swap"),
         ("the sample rate changes", SWAP, "the rate changes mid-swap"),
-        ("the window closes while generating", EDITOR, "teardown returned promptly"),
+        ("the window closes while generating", EDITOR, "the new patch goes live with no window",
+         "a new window shows its knob", "the next window says why"),
+        ("another project is opened while generating", EDITOR, "and its patch stays"),
+        ("the plugin is removed while generating", EDITOR, "teardown returned promptly", "the plugin is removed at once"),
         ("the window closes during a compile", EDITOR, "the compile is still running when the window closes",
          "a new window shows its two knobs"),
     ],
@@ -86,7 +89,6 @@ LOOPS: dict[str, list[tuple[str, ...]]] = {
 # Known gaps, said out loud on every run. The step is in issue #151.
 OPEN = [
     ("In a DAW", "a compile that never ends, and closing the plugin during it", "step 5"),
-    ("In a DAW", "a generation goes on with the window closed (today it is cancelled)", "step 7"),
     ("In a DAW", "two windows of one plugin", "PF-084"),
 ]
 

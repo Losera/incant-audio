@@ -47,7 +47,7 @@ import providers  # noqa: E402
 
 FAUST = 'import("stdfaust.lib");\nprocess = _;'
 
-# The host's backstop, host/Source/PromptPanel.h kSubprocessTimeoutMs. If you
+# The host's backstop, host/Source/GenerationWorker.h kSubprocessTimeoutMs. If you
 # change that constant, change this one and watch test_finishes_under_host_cap.
 HOST_SUBPROCESS_CAP_S = 180.0
 

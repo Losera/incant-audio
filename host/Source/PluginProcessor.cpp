@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "GenerationWorker.h"
 #include "PluginEditor.h"
 #include "ParamMap.h"        // mapZoneToSlot, for LoadMode::Fresh (PF-020)
 #include "ParamIdentity.h"   // kSchemeVersion, stamped into the state blob
@@ -175,7 +176,8 @@ PluginForgeProcessor::PluginForgeProcessor()
           .withInput ("Input",  juce::AudioChannelSet::stereo(), PF_IS_SYNTH == 0)
           .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "STATE", createParameterLayout()),
-      paramPool(apvts)
+      paramPool(apvts),
+      generator(std::make_unique<GenerationWorker>(*this))
 {
 #if JucePlugin_Build_VST3 || JucePlugin_Build_Standalone
     acquireFileLogger();
@@ -189,6 +191,8 @@ PluginForgeProcessor::~PluginForgeProcessor()
     // destroyed in reverse declaration order and faustEngine is declared before
     // paramPool, so ~FaustEngine would otherwise run after ~ParamPool — with a
     // compile potentially still in flight calling remap() on a destroyed pool.
+    // The generation before that: it loads what it made.
+    generator.reset();
     faustEngine.shutdown();
 
 #if JucePlugin_Build_VST3 || JucePlugin_Build_Standalone
@@ -884,6 +888,7 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
                 newerProject.reset();
                 failedSource.clear();
                 loadsFinished = load;
+                lastReport = { load, {}, faustCode };
                 if (waitingProject && load > waitingProject->loadsBefore)
                     waitingProject.reset();
                 currentFaustSource = faustCode;
@@ -1010,6 +1015,7 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
                 loadsFinished = load;
                 if (waitingProject && load == waitingProject->load)
                     waitingProject.reset();   // it was the project that failed
+                lastReport = { load, errStr, faustCode };
             }
             if (onFaustCompileFailure)
                 onFaustCompileFailure(errStr, faustCode);
@@ -1183,6 +1189,18 @@ juce::String PluginForgeProcessor::uiIrSourceKeyForTest() const
     return currentUiIrSourceKey;
 }
 
+std::optional<PluginForgeProcessor::LoadReport> PluginForgeProcessor::unheardReport() const
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return lastReport.load > lastHeard ? std::optional(lastReport) : std::nullopt;
+}
+
+bool PluginForgeProcessor::heardOf(int load)
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return load > lastHeard ? (lastHeard = load, true) : false;
+}
+
 FaustEngine::ParamList PluginForgeProcessor::lastPublishedParamsForReplay() const
 {
     std::lock_guard<std::mutex> lock(metaMutex);
@@ -1300,13 +1318,43 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         // Saved by a newer build. The host will ask for the state back when it saves, so
         // keep this to give back, or that save would replace the project with an empty
         // one (PF-100). A patch that is already here is not given up for it.
-        std::lock_guard<std::mutex> lock(metaMutex);
-        if (currentFaustSource.isEmpty())
+        {
+            std::lock_guard<std::mutex> lock(metaMutex);
+            if (! currentFaustSource.isEmpty())
+                return;
             newerProject.replaceAll(data, static_cast<size_t>(sizeInBytes));
+        }
+        generator->projectOpened(0);
         return;
     }
     if (version < 1)
         return;   // unknown version: refuse rather than guess at the layout.
+
+    // Before anything changes: a patch that is being generated would replace this project.
+    // Some hosts hand back the project that is already here, and that is no reason to stop.
+    // While something compiles, what is here can still change (PF-105), so that doesn't count.
+    const bool settled = [&]
+    {
+        std::lock_guard<std::mutex> lock(metaMutex);
+        return loadsFinished == loadsAsked.load() && ! waitingProject;
+    }();
+    // All of it, since a preset can be the same patch with other knobs. Only the prompt
+    // history may differ: the generation that is running has added to it.
+    const auto alreadyHere = [&]
+    {
+        juce::MemoryBlock block;
+        writeState(block);
+        const auto mineXml = getXmlFromBinary(block.getData(), (int) block.getSize());
+        if (mineXml == nullptr)
+            return false;
+        auto mine = juce::ValueTree::fromXml(*mineXml), theirs = root.createCopy();
+        for (auto* tree : { &mine, &theirs })
+            tree->removeChild(tree->getChildWithName(kHistoryTag), nullptr);
+        return mine.isEquivalentTo(theirs);
+    };
+    if (! settled || ! alreadyHere())
+        generator->projectOpened(root.getProperty(kFaustSourceId, juce::String()).toString().isEmpty()
+                                     ? 0 : loadsAsked.load() + 1);
 
     // Restore the 64 macro values. replaceState() updates the APVTS tree in a
     // thread-safe way (juce_AudioProcessorValueTreeState.h:384-395); it swaps the

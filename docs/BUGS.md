@@ -3,7 +3,7 @@
 
 How to add or close one: `registry/README.md`.
 
-## Open (17)
+## Open (18)
 
 | ID | Title | Severity | Status | Lane | Where | Found | Closed by or note | Detail |
 |---|---|---|---|---|---|---|---|---|
@@ -23,7 +23,8 @@ How to add or close one: `registry/README.md`.
 | PF-084 | Two editors open on one processor race for the same compile callbacks | low | open | S3 Plugin UX | `PluginProcessor.h:284-288`, `PluginEditor.cpp` (callback assignments) | 2026-10-09 | — | [PF-084.md](../registry/bugs/PF-084.md) |
 | PF-086 | On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits | high | open | S4 Testing | `.github/workflows/test.yml:85`, `host/tools/pf_cpu_shim.cpp`, `host/tests/JitTargetTest.cpp` | 2026-10-29 | — | [PF-086.md](../registry/bugs/PF-086.md) |
 | PF-087 | The groq efficacy grid has one run per cell, and the reporting rule needs three | medium | open | S1 Backend | `bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` + its `.PROVENANCE.md`, `bench/run_efficacy_study.py`, `docs/BUGS.md` PF-031 (the closed noise-floor defect this was conflated with) | 2026-11-02 | — | [PF-087.md](../registry/bugs/PF-087.md) |
-| PF-105 | A project opened during a compile is saved as the old patch until its own compile ends | low | open | S1 Backend | `PluginProcessor.cpp` (`loadFaustCode`, where a compile that succeeds sets `currentFaustSource`) | 2026-12-30 | a patch asked for before the project was opened still commits itself as the source of record. The project replaces it a moment later, or when audio starts. Only a save in between is wrong. Found in the review of #168, and there before it |  |
+| PF-105 | A patch still compiling when another project is opened can take its place | medium | open | S1 Backend | `PluginProcessor.cpp` (`loadFaustCode`, where a compile that succeeds sets `currentFaustSource`) | 2026-12-30 | a patch asked for before the project was opened still commits itself as the source of record. The project replaces it a moment later, or when audio starts. Until then a save keeps the old patch. If the project opened is empty, nothing replaces it: the old patch plays on and is saved. Found in the review of #168, and there before it |  |
+| PF-106 | The window sets the compile callbacks while the compile thread may be calling them | low | open | S3 Plugin UX | `PluginEditor.cpp` (constructor and destructor), `PluginProcessor.h` (`onFaustCompileSuccess` and the others) | 2026-12-30 | opening or closing a window writes a `std::function` without a lock, and a compile that ends at that moment reads it. By reading only, nobody has seen it happen. Found in a review, there for longer. Goes well with PF-084, which needs more than one listener |  |
 
 ## Resolved (87)
 
