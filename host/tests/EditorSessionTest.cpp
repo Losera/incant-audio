@@ -6644,6 +6644,22 @@ void scenario78_generateWithTheWindowClosed(const juce::File& tmp)
             pump(300);
             check(s.editor.statusTextForTest().startsWith("Stopped"), "and an open window says so too");
 
+            // The same patch with another knob value is another project.
+            s.processor.apvts.getParameter(ParamPool::slotId(0))->setValueNotifyingHost(0.9f);
+            pump(100);
+            juce::MemoryBlock preset;
+            s.processor.getStateInformation(preset);
+            s.processor.setStateInformation(same.getData(), (int) same.getSize());
+            pump(500);
+            check(s.editor.statusTextForTest().startsWith("Ready"), "the next project is just ready");
+            s.editor.submitPromptForTest("stopped by a preset");
+            pump(300);
+            s.processor.setStateInformation(preset.getData(), (int) preset.getSize());
+            check(pumpUntil([&] { return ! s.processor.generationWorker().isRunning(); }, 5000),
+                  "a preset of the same patch stops one");
+            check(s.processor.currentSource() == kFourParamPatch, "and the preset's patch stays");
+            pump(300);
+
             // Nothing is settled while a patch compiles, so then every project stops one.
             s.processor.loadFaustCode(kTinyPatch, "still compiling");
             s.editor.submitPromptForTest("stopped again");

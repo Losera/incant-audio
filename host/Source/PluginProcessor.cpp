@@ -1324,7 +1324,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
                 return;
             newerProject.replaceAll(data, static_cast<size_t>(sizeInBytes));
         }
-        generator->projectOpened();
+        generator->projectOpened(0);
         return;
     }
     if (version < 1)
@@ -1333,15 +1333,28 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
     // Before anything changes: a patch that is being generated would replace this project.
     // Some hosts hand back the project that is already here, and that is no reason to stop.
     // While something compiles, what is here can still change (PF-105), so that doesn't count.
-    const bool alreadyHere = [&]
+    const bool settled = [&]
     {
         std::lock_guard<std::mutex> lock(metaMutex);
-        return loadsFinished == loadsAsked.load()
-            && root.getProperty(kFaustSourceId, juce::String()).toString()
-                   == (waitingProject ? waitingProject->source : currentFaustSource);
+        return loadsFinished == loadsAsked.load() && ! waitingProject;
     }();
-    if (! alreadyHere)
-        generator->projectOpened();
+    // All of it, since a preset can be the same patch with other knobs. Only the prompt
+    // history may differ: the generation that is running has added to it.
+    const auto alreadyHere = [&]
+    {
+        juce::MemoryBlock block;
+        writeState(block);
+        const auto mineXml = getXmlFromBinary(block.getData(), (int) block.getSize());
+        if (mineXml == nullptr)
+            return false;
+        auto mine = juce::ValueTree::fromXml(*mineXml), theirs = root.createCopy();
+        for (auto* tree : { &mine, &theirs })
+            tree->removeChild(tree->getChildWithName(kHistoryTag), nullptr);
+        return mine.isEquivalentTo(theirs);
+    };
+    if (! settled || ! alreadyHere())
+        generator->projectOpened(root.getProperty(kFaustSourceId, juce::String()).toString().isEmpty()
+                                     ? 0 : loadsAsked.load() + 1);
 
     // Restore the 64 macro values. replaceState() updates the APVTS tree in a
     // thread-safe way (juce_AudioProcessorValueTreeState.h:384-395); it swaps the

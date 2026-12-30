@@ -90,7 +90,7 @@ void GenerationWorker::submit(Request request)
     wake.notify_one();
 }
 
-void GenerationWorker::projectOpened()
+void GenerationWorker::projectOpened(int load)
 {
     std::optional<Request> stopped;
     {
@@ -104,12 +104,12 @@ void GenerationWorker::projectOpened()
         nextRequest.reset();
         newest.fetch_add(1, std::memory_order_acq_rel);   // the run sees this within a moment
     }
-    juce::MessageManager::callAsync([box = mailbox, request = *stopped]
+    juce::MessageManager::callAsync([box = mailbox, request = *stopped, load]
     {
         if (! box->running || box->running->number != request.number)
             return;     // it had just failed by itself, or there is a newer one
         box->running.reset();
-        box->waiting = Outcome { request, false, "Stopped generating, because another project was opened.", {}, {}, {} };
+        box->waiting = Outcome { request, false, "Stopped generating, because another project was opened.", {}, {}, {}, load };
         box->hand();
     });
 }

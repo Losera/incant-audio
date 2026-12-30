@@ -48,13 +48,15 @@ public:
         juce::String status, error;  // for the status line, and in full
         juce::var response;          // what generate.py said; not an object if it said nothing
         juce::var firstPatch;        // the request a second version would need, if there can be one
+        int stoppedFor = 0;          // the load of the project that stopped it
     };
 
     void submit(Request);
 
     // Any thread. Another project was opened: a patch that is still being generated would
     // replace it, so that stops. A plan goes on, since it changes nothing.
-    void projectOpened();
+    // `load` is the number the project's own patch will have, 0 if it has none.
+    void projectOpened(int load);
 
     // The window that hears the outcome, from now on. If one was missed, it hears that.
     void attach(PromptPanel&);
