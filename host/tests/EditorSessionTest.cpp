@@ -4391,6 +4391,26 @@ void scenario59_destructorClearsProcessorCallbacks()
           "it is what would have refreshed the grid/status on a late compile");
 }
 
+void scenario74_newerProjectSaysWhy()
+{
+    scenario("74. a project from a newer version says why it is silent",
+             "PF-100: it can't play here, and an empty window would look like a lost project.");
+
+    PluginForgeProcessor processor;
+    juce::MemoryBlock blob;
+    processor.getStateInformation(blob);
+    auto xml = juce::AudioProcessor::getXmlFromBinary(blob.getData(), (int) blob.getSize());
+    xml->setAttribute("schemaVersion", 99);
+    juce::AudioProcessor::copyXmlToBinary(*xml, blob);
+    {
+        PluginForgeEditor e { processor };
+        check(! e.statusTextForTest().contains("newer"), "nothing is said about an ordinary project");
+    }
+    processor.setStateInformation(blob.getData(), (int) blob.getSize());
+    PluginForgeEditor e { processor };
+    check(e.statusTextForTest().contains("needs a newer Incant Audio"), "the window says what to do");
+}
+
 // Every part of the window has a size, stays inside it, and overlaps nothing.
 void checkBands(Session& s, const juce::String& state)
 {
@@ -5627,8 +5647,10 @@ bool switchTo(Session& s, int i)
 {
     auto& strip = s.editor.compareForTest();
     strip.pickButton(i).onClick();
+    // The strip hears of the new patch just before the engine lets audio into it.
     return pumpUntil([&] { return ! strip.isSwitching() && strip.playingIndex() == i
-                                  && s.processor.currentSource() == strip.version(i).code; });
+                                  && s.processor.currentSource() == strip.version(i).code
+                                  && s.processor.isDspReadyForTest(); });
 }
 
 void scenario68_twoVersions(const juce::File& tmp)
@@ -6395,6 +6417,7 @@ int main()
     scenario71_theRestOfTheComparison(tmp);
     scenario72_whatIsSentAndMeasured(tmp);
     scenario73_whenAnotherPatchCutsIn(tmp);
+    scenario74_newerProjectSaysWhy();
     scenario67c_approvedPictures(tmp);
 
     tmp.deleteRecursively();

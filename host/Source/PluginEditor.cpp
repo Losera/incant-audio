@@ -538,6 +538,9 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         const bool instrument = processor.isInstrumentForTest();
         keyboardPanel.setPlayable(instrument);
     }
+
+    if (processor.holdsNewerProject())
+        promptPanel.setStatus("This project needs a newer Incant Audio. Saving keeps it unchanged.");
 }
 
 PluginForgeEditor::FaceRebuildResult

@@ -1,0 +1,9 @@
+title = "Saving a project before its patch had compiled scrambled the knobs"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginForgeProcessor::setStateInformation`"
+found = 2026-12-29
+closed = 2026-12-30
+closed_by = ["test:host/tests/StatePersistenceTest.cpp::PF-099"]
+note = "the list saying which knob is which was put back only when the patch compiled, so a save before that, or with a patch that no longer compiles, lost it"
