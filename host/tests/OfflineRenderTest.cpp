@@ -1306,6 +1306,92 @@ void checkAudioThreadPaths()
     std::printf("\n");
 }
 
+// Two copies of the plugin in one project, as in any DAW session.
+void checkTwoCopies()
+{
+    std::printf("\nTwo copies at once\n");
+    const juce::String code = "import(\"stdfaust.lib\");\nf = hslider(\"Cutoff\", 800, 20, 20000, 1);\n"
+                              "process = fi.lowpass(2, f), fi.lowpass(2, f);\n";
+    const auto play = [](PluginForgeProcessor& p, int blocks)
+    {
+        std::vector<float> heard;
+        juce::AudioBuffer<float> buffer(2, 512);
+        juce::MidiBuffer midi;
+        unsigned seed = 1;
+        for (int b = 0; b < blocks; ++b)
+        {
+            for (int i = 0; i < 512; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    buffer.setSample(ch, i, static_cast<float>(static_cast<int>(seed = seed * 1664525u + 1013904223u)) / 8.6e9f);
+            p.processBlock(buffer, midi);
+            heard.insert(heard.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + 512);
+        }
+        return heard;
+    };
+    PluginForgeProcessor alone, first, second;
+    for (auto* p : { &alone, &first, &second })
+    {
+        p->prepareToPlay(48000.0, 512);
+        check(loadAndAwait(*p, code), "a copy is ready");
+    }
+    const auto expected = play(alone, 400);
+
+    // The other copy plays, turns its knob and loads patches all the while.
+    std::atomic<bool> stop { false };
+    std::atomic<int> loads { 0 };
+    std::thread other([&]
+    {
+        while (! stop)
+        {
+            second.apvts.getParameter(ParamPool::slotId(0))->setValueNotifyingHost(static_cast<float>(loads % 10) / 10.0f);
+            loadAndAwait(second, "process = _ * hslider(\"G" + juce::String(++loads) + "\", 0.5, 0, 1, 0.01), _;");
+            play(second, 20);
+        }
+    });
+    while (loads < 3) std::this_thread::yield();
+    const auto heard = play(first, 400);
+    stop = true;
+    other.join();
+    check(heard == expected, "one copy sounds exactly as it does alone, while the other changes patch "
+                                 + juce::String(loads.load()) + " times");
+    check(first.currentSource() == code, "and keeps its own patch");
+}
+
+// A key held down while a new instrument arrives must not sound for ever.
+void checkNoteHeldAcrossASwap()
+{
+    std::printf("\nA note held across a patch swap\n");
+    const auto instrument = [](const char* wave)
+    {
+        return juce::String("import(\"stdfaust.lib\");\nprocess = ") + wave
+             + "(hslider(\"freq\", 440, 20, 20000, 1)) * button(\"gate\") * hslider(\"gain\", 0.5, 0, 1, 0.01) <: _, _;\n";
+    };
+    PluginForgeProcessor p;
+    p.prepareToPlay(48000.0, 512);
+    const auto loudness = [&](const juce::MidiMessage* message, int blocks)
+    {
+        juce::AudioBuffer<float> buffer(2, 512);
+        float last = 0.0f;
+        for (int b = 0; b < blocks; ++b)
+        {
+            juce::MidiBuffer midi;
+            if (b == 0 && message != nullptr) midi.addEvent(*message, 0);
+            buffer.clear();
+            p.processBlock(buffer, midi);
+            last = buffer.getMagnitude(0, 512);
+        }
+        return last;
+    };
+    const auto on = juce::MidiMessage::noteOn(1, 60, 0.8f), off = juce::MidiMessage::noteOff(1, 60);
+    check(loadAndAwait(p, instrument("os.osc")), "an instrument is ready");
+    check(loudness(&on, 20) > 0.02f, "a held note sounds");
+    check(loadAndAwait(p, instrument("os.sawtooth")), "another instrument takes its place");
+    loudness(nullptr, 20);
+    check(loudness(&off, 40) < 1.0e-4f, "once the key is up, nothing sounds");
+    check(loudness(&on, 20) > 0.02f, "the next note plays");
+    check(loudness(&off, 40) < 1.0e-4f, "and stops");
+}
+
 int main(int argc, char** argv)
 {
     if (argc >= 4 && juce::String(argv[1]) == "--capture")
@@ -1360,6 +1446,8 @@ int main(int argc, char** argv)
 #endif
     checkAudioThreadPaths();
     checkRemainderByZero();
+    checkTwoCopies();
+    checkNoteHeldAcrossASwap();
 
     // ── Build-time plugin traits ─────────────────────────────────────────────
     // The ONLY assertions that differ between OfflineRenderTest (PF_IS_SYNTH=0)

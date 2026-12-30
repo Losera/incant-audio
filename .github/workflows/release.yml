@@ -10,7 +10,26 @@ permissions:
   contents: write
 
 jobs:
+  # A tag used to publish without a single test having run.
+  green-ci:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Wait for a green CI run on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: tools/wait_for_ci.sh "$(git rev-parse HEAD)" 60
+
   linux-package:
+    needs: green-ci
+    # A build started by hand publishes nothing, so it doesn't wait.
+    if: ${{ !cancelled() && (needs.green-ci.result == 'success' || !startsWith(github.ref, 'refs/tags/')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

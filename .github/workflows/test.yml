@@ -583,6 +583,11 @@ jobs:
           fi
           timeout 300 xvfb-run -a env LD_PRELOAD="$PF_LD_PRELOAD" "$BIN"
 
+      # The same programs once more, read the other way round: does every row of the table of
+      # what a user does still have its check? About 3 minutes.
+      - name: Run the six loops, with things going wrong
+        run: python tools/check_loops.py build-ci
+
       - name: Upload editor snapshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
