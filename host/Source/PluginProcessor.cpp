@@ -786,6 +786,8 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
     faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, resume, asked, load]
                                    (const FaustEngine::ParamList& params,
                                     const std::string& error) {
+        if (! error.empty() && ! wantedAfterProject(load, faustCode))
+            return;     // the project is what matters now, not what was wrong with this one
         reporting = load;
         if (error.empty())
         {
@@ -885,21 +887,26 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
             // getStateInformation() on the message thread.
             {
                 std::lock_guard<std::mutex> lock(metaMutex);
-                newerProject.reset();
                 failedSource.clear();
                 loadsFinished = load;
                 lastReport = { load, {}, faustCode };
                 if (waitingProject && load > waitingProject->loadsBefore)
                     waitingProject.reset();
-                currentFaustSource = faustCode;
-                currentPrompt      = prompt;
-                currentGenerationFamily = resolvedFamily;
-                currentGenerationFamilySource = resolvedFamilySource;
+                // A project opened since wantedAfterProject() was asked is what gets saved.
+                const bool older = load <= loadsBeforeProject;
+                if (! older)
+                {
+                    newerProject.reset();
+                    currentFaustSource = faustCode;
+                    currentPrompt      = prompt;
+                    currentGenerationFamily = resolvedFamily;
+                    currentGenerationFamilySource = resolvedFamilySource;
+                }
                 // A project always brings its own face, or none. Except that one saved
                 // without can have had one made since it was read.
                 const bool madeSince = resume.face.schema != 3 && currentUiIr.schema == 3
                                        && currentUiIrSourceKey == juce::String(faustCode.hashCode64());
-                if (resume.saved != nullptr ? ! madeSince : resume.face.schema != 0)
+                if (! older && (resume.saved != nullptr ? ! madeSince : resume.face.schema != 0))
                 {
                     currentUiIr          = resume.face;
                     currentUiIrSourceKey = resume.faceKey;
@@ -912,7 +919,8 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
                 // labels and the source so a getStateInformation() on the message
                 // thread can never observe a blob whose values, labels and
                 // assignment came from different compiles.
-                currentSlotIds = remapResult.slotIds;
+                if (! older)
+                    currentSlotIds = remapResult.slotIds;
 
                 // PF-082: a zone-stripped replay copy, captured in the same
                 // critical section for the same reason as currentSlotIds above.
@@ -1023,8 +1031,34 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
                 onFaustCompileError(errStr);
             loadWaitingProject();
         }
-    });
+    }, [this, faustCode, load] { return wantedAfterProject(load, faustCode); });
     return load;
+}
+
+bool PluginForgeProcessor::projectOpenedSince(int load) const
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return load <= loadsBeforeProject;
+}
+
+// PF-105. False for a patch that was asked for before the project was opened: the project is
+// newer, also if it is empty.
+bool PluginForgeProcessor::wantedAfterProject(int load, const juce::String& source)
+{
+    {
+        std::lock_guard<std::mutex> lock(metaMutex);
+        if (load > loadsBeforeProject)
+            return true;
+        loadsFinished = load;
+        events.add("load " + juce::String(load) + " was dropped for the project");
+        if (currentFaustSource.isNotEmpty())
+            return false;    // the project's own patch comes next, and reports for itself
+        lastReport = { load, kDroppedForProject, source };
+    }
+    reporting = load;
+    if (onFaustCompileFailure)
+        onFaustCompileFailure(kDroppedForProject, source);
+    return false;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1323,6 +1357,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
             if (! currentFaustSource.isEmpty())
                 return;
             newerProject.replaceAll(data, static_cast<size_t>(sizeInBytes));
+            loadsBeforeProject = loadsAsked.load();
         }
         generator->projectOpened(0);
         return;
@@ -1332,7 +1367,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
 
     // Before anything changes: a patch that is being generated would replace this project.
     // Some hosts hand back the project that is already here, and that is no reason to stop.
-    // While something compiles, what is here can still change (PF-105), so that doesn't count.
+    // While something compiles, what is here can still change, so that doesn't count.
     const bool settled = [&]
     {
         std::lock_guard<std::mutex> lock(metaMutex);
@@ -1494,6 +1529,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         currentUiIr        = uiIrLayout;
         currentUiIrSourceKey = uiIrSourceKey;
         waitingProject.reset();   // this project replaces it, also if it is empty
+        loadsBeforeProject = loadsAsked.load();
     }
 
     // Tell any open editor before the restore recompile below: the compile will

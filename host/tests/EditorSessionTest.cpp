@@ -6367,9 +6367,25 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     check(pumpUntil([&] { return asked() == before + 1; }), "and a second version of it is asked for");
     check(pumpUntil([&] { return strip.isVisible() && strip.version(0).code == kTinyPatch; }), "and offered");
 
-    // A project loaded while B compiles. B goes live between the project's knobs being
-    // set and its patch compiling, the worst moment. In this project Tone was there
-    // first, so it has slot 0; in B it has slot 1.
+    // A project opened while B is going live, the worst moment: B has set its first knob when
+    // the project comes, and sets the others after it. (One that is still compiling then is
+    // dropped, PF-105.) In this project Tone was there first, so it has slot 0; in B it has
+    // slot 1.
+    struct Pause : juce::AudioProcessorParameter::Listener
+    {
+        void parameterValueChanged(int, float) override
+        {
+            if (! juce::MessageManager::getInstance()->isThisTheMessageThread() && armed.exchange(false))
+            {
+                reached = true;
+                timedOut = ! resume.wait(10000) || timedOut;
+            }
+        }
+        void parameterGestureChanged(int, bool) override {}
+        std::atomic<bool> armed { false }, reached { false }, timedOut { false };
+        juce::WaitableEvent resume;
+    } pause;
+    auto* firstKnob = s.processor.apvts.getParameter(ParamPool::slotId(0));
     PluginForgeProcessor made;
     made.prepareToPlay(48000.0, 512);
     const char* toneFirst = "import(\"stdfaust.lib\");\nt = hslider(\"Tone\", 2, 0, 5, 0.01);\nprocess = _ * t, _ * t;";
@@ -6378,7 +6394,7 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     made.loadFaustCode(kLoudVersion, "a project", PluginForgeProcessor::LoadMode::Iterate);
     check(waitFor([&] { return made.currentSource() == kLoudVersion && made.mappedSlotCountForTest() == 2; }), "then two");
     juce::Thread::sleep(100);
-    made.apvts.getParameter(ParamPool::slotId(0))->setValueNotifyingHost(0.7f);
+    made.apvts.getParameter(ParamPool::slotId(0))->setValueNotifyingHost(1.0f);   // as B's, or the lock on it would block
     made.apvts.getParameter(ParamPool::slotId(1))->setValueNotifyingHost(0.3f);
     auto look = UiIr::empty();
     look.schema = 3;
@@ -6397,42 +6413,50 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     s.processor.loadFaustCode(kFourParamPatch, "another patch");
     check(waitFor([&] { return held.load(); }), "another patch is compiling");
     strip.pickButton(1).onClick();
-    s.processor.onUiStyleChanged = [&](const juce::String&)   // called after the knobs are set
-    {
-        go.signal();
-        check(waitFor([&] { return s.processor.currentSource() == other; }), "B goes live under the project");
-    };
-    s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
-    check(waitFor([&] { return s.processor.currentSource() == kLoudVersion; }), "then the project does");
-    juce::Thread::sleep(100);
-    check(s.processor.currentSlotValues() == knobs, "with its own knobs, where the user left them");
-    check(s.processor.slotIdsForTest() == made.slotIdsForTest(), "in their own slots, which the host automates");
-    check(s.processor.uiIrSourceKeyForTest() == "the project's" && juce::String(s.processor.uiIr().theme.accent) == "#123456",
-          "and its own face");
-    s.processor.onUiStyleChanged = nullptr;
-
-    // A project without a face, loaded while one with a face compiles.
+    // Pausing holds this knob's lock, and opening a project only leaves the knob alone if it
+    // has the project's value already.
+    firstKnob->setValueNotifyingHost(1.0f);
+    firstKnob->addListener(&pause);
+    pause.armed = true;
+    go.signal();
+    check(waitFor([&] { return pause.reached.load(); }), "B goes live under the project");
     std::atomic<int> finished { 0 };
     s.processor.onFaustCompileSuccess = [&, before73 = s.processor.onFaustCompileSuccess](const FaustEngine::ParamList& params)
     {
         ++finished;
         before73(params);
     };
+    s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
+    pause.resume.signal();
+    check(waitFor([&] { return finished == 2; }) && s.processor.currentSource() == kLoudVersion,
+          "then the project does");
+    juce::Thread::sleep(100);
+    check(s.processor.currentSlotValues() == knobs, "with its own knobs, where the user left them");
+    check(s.processor.slotIdsForTest() == made.slotIdsForTest(), "in their own slots, which the host automates");
+    check(s.processor.uiIrSourceKeyForTest() == "the project's" && juce::String(s.processor.uiIr().theme.accent) == "#123456",
+          "and its own face");
+
+    // A project without a face, opened while one with a face goes live. That one sets the knobs
+    // only if a patch changed them after it was read, so it comes in the middle of one too.
+    finished = 0;
     juce::MemoryBlock plain;
     made.setUiIr(UiIr::empty(), "");
     made.getStateInformation(plain);
-    hold = true;
-    s.processor.loadFaustCode(kFourParamPatch, "another patch");
-    check(waitFor([&] { return held.load(); }), "another patch is compiling");
+    firstKnob->setValueNotifyingHost(1.0f);
+    pause.reached = false;
+    pause.armed = true;
+    s.processor.loadFaustCode(other, "another patch");
+    check(waitFor([&] { return pause.reached.load(); }), "another patch is going live");
     s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
-    s.processor.onUiStyleChanged = [&](const juce::String&)
-    {
-        go.signal();
-        check(waitFor([&] { return finished == 2; }), "the project with a face goes live under the other one");
-    };
+    pause.reached = false;
+    pause.armed = true;
+    pause.resume.signal();
+    check(waitFor([&] { return pause.reached.load(); }) && finished == 1, "the project with a face goes live under the other one");
     s.processor.setStateInformation(plain.getData(), (int) plain.getSize());
-    s.processor.onUiStyleChanged = nullptr;
+    pause.resume.signal();
     check(waitFor([&] { return finished == 3; }), "which goes live too");
+    firstKnob->removeListener(&pause);
+    check(! pause.timedOut, "and each came exactly where it was meant to");
     check(s.processor.uiIrSourceKeyForTest().isEmpty() && s.processor.uiIr().schema == 0, "and has no face, as it was saved");
 
     // A face made for a project can arrive before its patch goes live.
@@ -6447,10 +6471,15 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     hold = true;
     s.processor.loadFaustCode(kFourParamPatch, "another patch");
     check(waitFor([&] { return held.load(); }), "another patch is compiling");
+    const auto asksBefore = FakeGenerator::requestsFor(tmp, "gen73", "ui_face").size();
     s.processor.onUiStyleChanged = [&](const juce::String&)
     {
         go.signal();
-        check(pumpUntil([&] { return s.processor.uiIr().schema == 2; }), "and is drawn over a project with a face");
+        pump(500);
+        check(s.processor.uiIr().schema == 3 && s.processor.uiIrSourceKeyForTest() == "the project's",
+              "and isn't drawn over a project with a face");
+        check(FakeGenerator::requestsFor(tmp, "gen73", "ui_face").size() == asksBefore, "nor is a face asked for it");
+        check(s.editor.gridControlCountForTest() == 4, "but its knobs are shown, since it plays");
     };
     s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
     s.processor.onUiStyleChanged = nullptr;
@@ -6458,6 +6487,27 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     check(s.processor.uiIrSourceKeyForTest() == "the project's" && s.processor.uiIr().schema == 3, "with its own face");
     pump(200);
     pump(200);
+
+    // If the project doesn't compile, the older patch plays on. The window has to show that one.
+    const auto brokenBlob = [&]
+    {
+        juce::MemoryBlock b;
+        made.getStateInformation(b);
+        auto xml = juce::AudioProcessor::getXmlFromBinary(b.getData(), (int) b.getSize());
+        xml->setAttribute("faustSource", broken);
+        juce::AudioProcessor::copyXmlToBinary(*xml, b);
+        return b;
+    }();
+    hold = true;
+    s.processor.loadFaustCode(kFourParamPatch, "another patch");
+    check(waitFor([&] { return held.load(); }), "another patch is compiling");
+    s.processor.setStateInformation(brokenBlob.getData(), (int) brokenBlob.getSize());
+    go.signal();
+    check(pumpUntil([&] { return s.editor.errorTextForTest().isNotEmpty(); }), "a project that doesn't compile says so");
+    int live = 0;
+    for (const auto& param : s.processor.lastPublishedParamsForReplay())
+        live += param.zone != nullptr ? 1 : 0;
+    check(live == 4 && s.editor.gridControlCountForTest() == live, "and the knobs are those of what plays");
 
     // A project with B's very code takes B's place behind a patch that fails.
     installTwo(tmp, "gen73", { kQuietVersion, other });
@@ -6511,8 +6561,12 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
         s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
         overlapped = finished == 0;
         knob->setValueNotifyingHost(0.9f);
-        waitFor([&] { return finished == 2; });
-        overlapped = overlapped && finished == 2;
+        waitFor([&] { return finished > 0; });
+        // The first was being compiled if it was dropped: one that is only replaced says nothing.
+        const auto lines = s.processor.events.lines();
+        const int size = lines.size();
+        overlapped = overlapped && finished == 1 && size > 1 && lines[size - 2].contains("was dropped")
+                     && lines[size - 1].contains("is playing");
     }
     check(overlapped, "a project is loaded twice, the second time while the first compiles");
     check(std::abs(knob->getValue() - 0.9f) < 0.001f, "and a knob moved since is left alone");

@@ -670,11 +670,96 @@ int main()
             for (int i = 0, quiet = 0; i < 1500 && quiet < 20; ++i)
             {
                 const int asked = said(p, ": a new patch") + said(p, ": a patch from a project");
-                quiet = said(p, " is playing") + said(p, " didn't compile") == asked ? quiet + 1 : 0;
+                quiet = said(p, " is playing") + said(p, " didn't compile") + said(p, " was dropped") == asked ? quiet + 1 : 0;
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
         };
 
+        // PF-105: a patch asked for before the project was opened is older than it. The wait
+        // gives the engine time to start on it, so that it isn't just replaced in the queue.
+        juce::MemoryBlock future;
+        {
+            const auto xml = juce::AudioProcessor::getXmlFromBinary(project.getData(), (int) project.getSize());
+            xml->setAttribute("schemaVersion", 99);
+            juce::AudioProcessor::copyXmlToBinary(*xml, future);
+        }
+        for (const auto* opened : { &project, &empty, &future })
+            for (const bool audio : { true, false })
+            {
+                PluginForgeProcessor p;
+                if (audio)
+                    p.prepareToPlay(48000.0, 512);
+                juce::String told;
+                p.onFaustCompileFailure = [&](const juce::String& error, const juce::String&) { told = error; };
+                p.loadFaustCode(newer, "older than the project");
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                open(p, *opened);
+                const auto here = p.currentSourceForTest();
+                bool changed = false;
+                for (int i = 0; i < 1000 && said(p, " was dropped") == 0 && ! changed; ++i)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                    changed = p.currentSourceForTest() != here;
+                }
+                settle(p);
+                const juce::String name = juce::String(opened == &project ? "a project" : opened == &empty ? "an empty project" : "a newer version's project")
+                                        + (audio ? ", audio running" : ", before audio");
+                check(! changed && said(p, " was dropped") == 1 && p.currentSourceForTest() == here,
+                      ("an older patch never takes its place: " + name).toRawUTF8());
+                if (opened == &project)
+                    check(p.isDspReadyForTest() == audio && told.isEmpty(), "only the project's patch plays");
+                else
+                    check(! p.isDspReadyForTest() && told == PluginForgeProcessor::kDroppedForProject,
+                          "nothing plays, and the reason is told");
+                if (opened == &future)
+                    check(p.holdsNewerProject(), "and it is still kept for that version");
+            }
+        for (const auto* opened : { &project, &empty })
+        {
+            // One that fails is as old, and says nothing about the project.
+            juce::String slowBroken = "import(\"stdfaust.lib\"); process = _";
+            for (int i = 0; i < 40; ++i) slowBroken << " : fi.lowpass(5, " << 9000 + i << ")";
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 512);
+            juce::StringArray told;
+            p.onFaustCompileFailure = [&](const juce::String& error, const juce::String&) { told.add(error); };
+            p.loadFaustCode(slowBroken + " : no.such;", "older and broken");
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            open(p, *opened);
+            settle(p);
+            check(said(p, " didn't compile") == 0 && p.lastFailedSource().isEmpty() && said(p, " was dropped") == 1
+                      && told == (opened == &empty ? juce::StringArray(PluginForgeProcessor::kDroppedForProject) : juce::StringArray()),
+                  opened == &empty ? "an older broken patch isn't blamed on an empty project" : "nor on one with a patch");
+        }
+        {
+            // The project comes when the older patch is already going live. The log line about
+            // too many knobs is the last thing that happens before it becomes the patch to save.
+            struct Hold : juce::Logger
+            {
+                void logMessage(const juce::String& m) override
+                {
+                    if (m.contains("Unreachable"))
+                    {
+                        reached.signal();
+                        resume.wait(10000);
+                    }
+                }
+                juce::WaitableEvent reached, resume;
+            } hold;
+            juce::String many = "process = _";
+            for (int i = 0; i < 70; ++i) many << "*hslider(\"K" << i << "\",1,0,1,0.01)";
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 512);
+            juce::Logger::setCurrentLogger(&hold);
+            p.loadFaustCode(many + ";", "many");
+            const bool reached = hold.reached.wait(20000);
+            open(p, empty);
+            hold.resume.signal();
+            settle(p);
+            juce::Logger::setCurrentLogger(nullptr);
+            check(reached && said(p, " is playing") == 1, "a project is opened while an older patch goes live");
+            check(p.currentSourceForTest().isEmpty(), "and the older patch isn't saved in it");
+        }
         {
             PluginForgeProcessor p;
             open(p, project);
@@ -714,7 +799,8 @@ int main()
         }
         {
             // The project is asked for, but waits behind a slow compile, and the broken
-            // patch takes its place in the queue.
+            // patch takes its place in the queue. The slow patch is older than the project,
+            // so it never plays (PF-105).
             juce::String slow = "import(\"stdfaust.lib\"); process = _";
             for (int i = 0; i < 8; ++i) slow << " : fi.lowpass(5, " << 15000 + i << ")";
             PluginForgeProcessor p;
@@ -723,9 +809,9 @@ int main()
             p.prepareToPlay(44100.0, 512);   // another rate would wait for the compile
             p.loadFaustCode(broken, "broken");
             check(said(p, " is playing") == 0, "a broken patch comes while the project is in the queue");
-            for (int i = 0; i < 800 && said(p, " is playing") < 2; ++i)
+            for (int i = 0; i < 800 && said(p, " is playing") < 1; ++i)
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            check(p.currentSourceForTest() == projectPatch && said(p, " is playing") == 2,
+            check(p.currentSourceForTest() == projectPatch && said(p, " is playing") == 1 && said(p, " was dropped") == 1,
                   "the project plays after it, too");
         }
         {

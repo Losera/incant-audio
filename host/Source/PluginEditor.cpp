@@ -419,6 +419,11 @@ void PluginForgeEditor::patchFailed(const juce::String& error, const juce::Strin
             return;
         }
     }
+    if (error == PluginForgeProcessor::kDroppedForProject)
+    {
+        promptPanel.setStatus(error);
+        return;
+    }
     promptPanel.setStatus("The new patch didn't compile.");
     // What was ATTEMPTED, not the source of record: PF-022 keeps
     // currentSource() at the last patch that compiled, and the marked line
@@ -429,6 +434,21 @@ void PluginForgeEditor::patchFailed(const juce::String& error, const juce::Strin
 
 void PluginForgeEditor::patchWentLive(const FaustEngine::ParamList& params, int load)
 {
+    // A project came while this patch went live (PF-105). This one plays until the project's
+    // own does, or on, if there is none or it fails. So its knobs are shown, but nothing is
+    // kept or asked for, since that would be under the project's name.
+    if (processor.projectOpenedSince(load))
+    {
+        if (compareStrip.isVisible())
+            endComparison();
+        rebuildGridAndFace(params, false);
+        updateWindowSizeForParams();
+        resized();
+        if (processor.currentSource().isEmpty())
+            promptPanel.setStatus("An empty project was opened. The patch from before it is still playing.");
+        return;
+    }
+
     // `params` is the PER-SLOT view: POOL_SIZE entries, most of them the
     // unused-slot sentinel. Counting size() here would report "64 params
     // mapped" for every patch. The occupied slots are the ones with a
@@ -592,7 +612,7 @@ void PluginForgeEditor::patchWentLive(const FaustEngine::ParamList& params, int 
 }
 
 PluginForgeEditor::FaceRebuildResult
-PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
+PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params, bool ofProject)
 {
     paramGridPanel.refreshParamKnobs(params);
     // ADR-022 Track 1.2: derive a sectioned layout purely from Faust group
@@ -613,7 +633,7 @@ PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
     // source, if anything is.
     const juce::String key = sourceKey(processor.currentSource());
     const UiIr::Layout cachedFace = processor.uiIrForRestoredSource(key);
-    const bool haveCachedFace = (cachedFace.schema == 3);
+    const bool haveCachedFace = ofProject && cachedFace.schema == 3;
 
     const UiIr::Layout& layoutToApply = haveCachedFace ? cachedFace : derivedLayout;
     paramGridPanel.applyUiIr(layoutToApply);
@@ -626,7 +646,8 @@ PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
     // Hand the layout back to the processor so it rides the state blob,
     // stamped with the key of the source it describes (ADR-035 A5). Also
     // correct on a reopen: re-stamping what was already stored is a no-op.
-    processor.setUiIr(layoutToApply, key);
+    if (ofProject)
+        processor.setUiIr(layoutToApply, key);
 
     return { layoutToApply, haveCachedFace, derivedLayout.components };
 }
