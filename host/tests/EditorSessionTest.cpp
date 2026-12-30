@@ -298,6 +298,10 @@ bool loadAndSettle(Session& s, const juce::String& source, int expectedControls,
 // what it would see in a DAW.
 void render(PluginForgeProcessor& p, int blocks)
 {
+    // The editor hears about a compile just before the patch goes live. Until then blocks
+    // pass through unchanged, and on a busy computer that was what got measured.
+    for (int waited = 0; waited < 2000 && p.currentSourceForTest().isNotEmpty() && ! p.isDspReadyForTest(); ++waited)
+        juce::Thread::sleep(1);
     juce::AudioBuffer<float> buf(2, 512);
     juce::MidiBuffer midi;
     for (int b = 0; b < blocks; ++b)

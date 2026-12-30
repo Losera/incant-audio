@@ -113,10 +113,10 @@ def run(name: str, build: Path) -> tuple[bool, Checks, str]:
     except subprocess.TimeoutExpired:
         return False, [], f"{name} didn't finish in 10 minutes"
     if name == PYTHON:
-        found = re.finditer(r"^(\S+?)(?:\[.*\])? (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", done.stdout, re.M)
+        found = re.finditer(r"^(\S+?::\S+?)(?:\[.*\])? (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", done.stdout, re.M)
         checks = [(m[1], m[2] == "PASSED") for m in found]
     else:
-        found = re.finditer(r"^\s*\[ ?(OK|FAIL) ?\] (.*)$", done.stdout, re.M)
+        found = re.finditer(r"\[ ?(OK|FAIL) ?\] (.*)$", done.stdout, re.M)
         checks = [(m[2].strip(), m[1] == "OK") for m in found]
     if done.returncode == 0:
         return True, checks, ""
