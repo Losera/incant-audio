@@ -300,6 +300,12 @@ except Exception as exc:
     print()
 PY
 
+# -------------------------------------------------------------------- CATCH-UP
+# What merged since the human was last caught up. It prints its own UNKNOWN, and its exit
+# code is ignored because a non-zero exit from this script means "a record can't be read".
+python3 tools/catch_up.py || true
+echo
+
 # -------------------------------------------------------------- DECISION QUEUE
 # Also a separate interpreter. Reuses tools/health_report.py's ADR scanner
 # (added 2026-10-20, workflow audit) rather than reading registry/adr/

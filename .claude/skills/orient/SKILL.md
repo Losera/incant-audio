@@ -1,7 +1,7 @@
 ---
 name: orient
 description: Session-start orientation for PluginForge — injects live repo state plus the open half of STATUS.md (Broken, Assumed, Next three, Waiting on you) instead of reading the whole file. Run this at the start of any non-trivial session, before planning work, or when returning after time away. Trigger on "where are we", "what's the status", "what needs my attention", "catch me up", "/orient".
-allowed-tools: Bash(${CLAUDE_SKILL_DIR}/../../../tools/status_digest.sh)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/../../../tools/status_digest.sh), Bash(${CLAUDE_SKILL_DIR}/../../../tools/catch_up.py --mark)
 ---
 
 # Orient
@@ -34,6 +34,34 @@ documentation, which is the entire reason it is the number.
 **A staleness banner is a warning, not a blocker.** If it says commits have landed since
 the claims were last reviewed, the gap is the risk: work landed that nobody wrote down. Ask
 what happened in those commits before trusting the Broken list to be complete.
+
+## Catching the human up
+
+**Only when the human typed `/orient` or asked to be caught up.** If you ran this yourself at
+the start of a session, skip this section and don't mention it. Never start it in the middle
+of work, before a merge, or while you were asked to work on your own.
+
+The *Catch-up* section lists what merged since last time, by part of the app. If it says 0,
+say so in one line and go on. Otherwise, before the open items:
+
+1. **Tell them what is different now,** part by part, in plain words: what the part does, and
+   what behaves differently. Read the pull requests and the code first; a title is not
+   enough. Lead with what they would notice. Keep it to one screen, and leave out *Checks*
+   unless something there needs them.
+2. **Give them one thing to try** on their own machine, with the exact commands.
+3. **Offer once:** "Want to test yourself on this?" If they don't take it up, drop it.
+4. Run `${CLAUDE_SKILL_DIR}/../../../tools/catch_up.py --mark`.
+
+If they do want to test themselves, do one of these at a time, and wait for each answer:
+
+- **Predict, then see.** Ask one question about behaviour, "what will happen if ...?",
+  without hinting. Then show the real result, and explain any gap.
+- **Explain it.** They describe a part in their own words. Check that against the code.
+- **Break it.** Agree on one small break and guess which test catches it. Make it in a
+  separate worktree, never push it, and run the test. If nothing catches it, that is a
+  finding.
+
+A wrong answer blocks nothing. It shows what to explain better.
 
 ## When to read more
 
