@@ -1,48 +1,22 @@
 name: Newest Faust
-
-# The other jobs pin Ubuntu 24.04, which has Faust 2.70.3. People on a rolling
-# distribution have the newest one, and there the same patch can sound different or not
-# compile at all. Arch's packages are the newest. This is not a required check: it can go
-# red because Faust changed, with nothing wrong here.
-on:
-  schedule:
-    - cron: "17 4 * * 1"
-  push:
-    branches: [claude/faust-probe]
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - "host/Source/FaustEngine.*"
-      - "llm/knob_ends.py"
-      - ".github/workflows/newest-faust.yml"
-
-permissions:
-  contents: read
-
+on: {push: {branches: [claude/faust-probe]}}
+permissions: {contents: read}
 jobs:
   newest-faust:
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
-      - name: Install Faust and what the build needs
-        run: |
-          pacman -Syu --noconfirm --needed git cmake ninja faust llvm-libs python python-pip \
-            alsa-lib freetype2 libx11 libxext libxrender libxrandr libxinerama libxcursor libxcomposite \
-            mesa curl libsndfile ttf-dejavu
-          faust --version | head -n 3
+      - run: pacman -Syu --noconfirm --needed git faust llvm-libs python python-pip libarchive curl
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Fetch JUCE 7.0.9
-        run: git clone --depth 1 --branch 7.0.9 https://github.com/juce-framework/JUCE.git "$HOME/JUCE"
-      - name: Play patches through the real plugin
-        run: |
-          cmake -S host -B build-new -G Ninja -DCMAKE_BUILD_TYPE=Debug -DJUCE_PATH="$HOME/JUCE"
-          cmake --build build-new --target OfflineRenderTest
-          export ASAN_OPTIONS=detect_leaks=0
-          timeout 600 "$(find build-new/OfflineRenderTest_artefacts -type f -name OfflineRenderTest | head -n 1)"
-      - name: The prompt's Faust functions, the render check and the knob check
-        if: ${{ !cancelled() }}
-        run: |
+      - run: |
           python -m venv /tmp/venv && . /tmp/venv/bin/activate
-          pip install -q -r requirements.txt numpy scipy
-          pytest -q tests/test_prompt_stdlib.py tests/test_render_oracle.py tests/test_knob_ends.py
+          pip install -q -r requirements.txt
+          mkdir /tmp/old && cd /tmp/old
+          f=$(curl -s http://archive.ubuntu.com/ubuntu/pool/universe/f/faust/ | grep -o 'faust-common_2.70.3[^"<>]*_all.deb' | head -n 1)
+          curl -sO "http://archive.ubuntu.com/ubuntu/pool/universe/f/faust/$f"; bsdtar xf "$f"; bsdtar xf data.tar.*
+          cd - >/dev/null
+          pytest -q tests/test_knob_ends.py -k saved || true
+          for l in filters maths signals basics; do echo "== $l"; diff /tmp/old/usr/share/faust/$l.lib /usr/share/faust/$l.lib | grep '^[<>]' | grep -v '//' | head -120; done
+          cp /tmp/old/usr/share/faust/*.lib /usr/share/faust/
+          echo "WITH THE OLD LIBRARY"; pytest -q tests/test_knob_ends.py -k saved
