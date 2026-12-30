@@ -86,6 +86,7 @@ OPEN = [
     ("In a DAW", "a compile that never ends, and closing the plugin during it", "step 5"),
     ("In a DAW", "a generation goes on with the window closed (today it is cancelled)", "step 7"),
     ("In a DAW", "two windows of one plugin", "PF-084"),
+    ("Keep", "a project opened before audio starts, then a new patch", "PF-103"),
 ]
 
 

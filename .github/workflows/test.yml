@@ -55,6 +55,14 @@ jobs:
           # render-oracle job below installs for itself.
           pip install numpy scipy
 
+      - name: Install the sandbox that tools/replay_report.sh needs
+        timeout-minutes: 3
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y -qq --no-install-recommends install bubblewrap
+          # Ubuntu 24.04 stops ordinary programs from making a sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Run unit tests (no API key or faust compiler required)
         run: pytest tests/ -m "not integration" -v
         # NOTE: tests/test_prompt_stdlib.py self-skips here — it needs the Faust

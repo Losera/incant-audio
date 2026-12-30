@@ -1395,8 +1395,117 @@ void checkNoteHeldAcrossASwap()
     check(loudness(&off, 40) < 1.0e-4f, "and stops");
 }
 
+#include "ReportReplay.h"
+
+namespace
+{
+// A report is only worth its name if the replay finds the same problem, and finds none in
+// a healthy patch. Each report goes through its text, as the user's file does.
+void checkReportReplay()
+{
+    std::printf("\nA problem report plays back\n");
+    const auto report = [](const juce::String& code, std::map<int, float> knobs = {}, const juce::String& failed = {})
+    {
+        PluginForgeProcessor p;
+        p.setRateAndBufferSizeDetails(44100.0, 256);   // as every host does first
+        p.prepareToPlay(44100.0, 256);
+        if (! loadAndAwait(p, code))
+            check(false, "the patch for the report compiled");
+        for (const auto& [slot, value] : knobs)
+            p.apvts.getParameter(ParamPool::slotId(slot))->setValueNotifyingHost(value);
+        p.setPromptHistory({ "an older request" });
+        if (failed.isNotEmpty())
+            loadAndAwait(p, failed);
+        return juce::JSON::parse(juce::JSON::toString(ProblemReport::collect(p, "it \"broke\"\nbadly", {})));
+    };
+    const auto said = [](const ReportReplay::Result& r) { return r.problems.joinIntoString(" | "); };
+
+    // Quotes, a backslash, a tab, an accent, an empty line and a trailing newline.
+    const auto healthyCode = juce::String::fromUTF8(
+        "// \"caf\xc3\xa9\" \\ \t <&>\n\ndb = hslider(\"Level[unit:dB]\", 0, -60, 0, 0.1) : ba.db2linear;\n"
+        "import(\"stdfaust.lib\");\nprocess = _ * db, _ * db;\n");
+    const auto healthy = report(healthyCode, { { 0, 0.75f } });
+    check(ProblemReport::fromLines(healthy["code"]) == healthyCode, "the code comes back exactly");
+    check(ProblemReport::fromLines(healthy["what_happened"]) == "it \"broke\"\nbadly", "so do the user's words");
+    check(static_cast<double>(healthy["audio"]["sample_rate"]) == 44100.0, "the sample rate is in it");
+    check(healthy["app"]["version"].toString().isNotEmpty() && healthy["app"]["faust"].toString().isNotEmpty(),
+          "it names the app's version and Faust's: " + healthy["app"]["version"].toString() + ", " + healthy["app"]["faust"].toString());
+    check(healthy["recent"].toString().isNotEmpty() || healthy["recent"].size() > 0, "it says what happened lately");
+    check(! juce::JSON::toString(healthy).contains("an older request"), "earlier requests stay out of it");
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(44100.0, 256);
+        const auto state = ProblemReport::projectState(healthy);
+        juce::String error;
+        check(ReportReplay::awaitLoad(p, [&] { p.setStateInformation(state.getData(), (int) state.getSize()); }, error),
+              "its project opens");
+        check(std::abs(p.apvts.getParameter(ParamPool::slotId(0))->getValue() - 0.75f) < 1.0e-4f, "with the knob where it was");
+    }
+    const auto quiet = ReportReplay::replay(healthy);
+    check(quiet.problems.isEmpty(), "a healthy patch has no problems: " + said(quiet));
+
+    // 1/x is only broken with the knob at 0.
+    const juce::String divides = "process = _ / hslider(\"Size\", 1, 0, 1, 0.01), _;";
+    const auto atEnd = ReportReplay::replay(report(divides));
+    check(atEnd.problems.size() == 1 && said(atEnd).startsWith("\"Size\" at its lowest: the sound was muted"),
+          "a patch that breaks at one end of a knob is caught there, and only there: " + said(atEnd));
+    const auto asItWas = ReportReplay::replay(report(divides, { { 0, 0.0f } }));
+    check(said(asItWas).contains("as it was: the sound was muted"), "with the knob saved there, it is caught at once: " + said(asItWas));
+
+    const auto refused = ReportReplay::replay(report(healthyCode, {}, "process = nonsense;"));
+    check(refused.problems.size() == 1 && said(refused).contains("still doesn't compile"), "so is a patch that doesn't compile: " + said(refused));
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(44100.0, 256);
+        loadAndAwait(p, "process = nonsense;");
+        check(p.lastFailedSource().isNotEmpty() && loadAndAwait(p, healthyCode) && p.lastFailedSource().isEmpty(),
+              "a failed patch is forgotten once another plays");
+    }
+    check(said(ReportReplay::replay(report("process = _ * 0, _ * 0;"))).contains("as it was: silent"), "and one that is silent");
+    check(ReportReplay::replay(juce::JSON::parse("{}")).problems.size() == 1, "another file is refused");
+
+    // What it hears must not depend on the size of the report's blocks.
+    for (const int block : { 16, 512 })
+    {
+        const auto with = [&](const juce::String& code)
+        {
+            const auto r = report(code);
+            r["audio"].getDynamicObject()->setProperty("block_size", block);
+            return ReportReplay::replay(r);
+        };
+        const auto at = ", in blocks of " + juce::String(block);
+        const auto slow = with("process = (+ ~ *(1.02)), _;");
+        check(said(slow).contains("as it was: the sound was muted"), "a slow runaway is caught" + at + ": " + said(slow));
+        const auto late = with("process = @(35280), @(35280);");
+        check(late.problems.isEmpty(), "a delay of 0.8 s isn't silence" + at + ": " + said(late));
+    }
+
+    const auto newer = report(healthyCode);
+    newer.getDynamicObject()->setProperty("project", ProblemReport::toLines("<PluginForgeState schemaVersion=\"99\"/>"));
+    check(said(ReportReplay::replay(newer)) == "the project was saved by a newer version of the plugin",
+          "a project from a newer version is named as one");
+
+    const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName();
+    const auto cleaned = ProblemReport::withoutPrivateParts(home + "/x: bad key gsk_abcdefghijklmnopqrstuv, task-one, AIzaSyA1234567890123456789012");
+    check(cleaned == "~/x: bad key [key removed], task-one, [key removed]", "an error loses the home folder and keys: " + cleaned);
+
+    EventLog log;
+    for (int i = 0; i < 3; ++i) log.add("saved");
+    for (int i = 0; i < 60; ++i) log.add("load " + juce::String(i));
+    log.add("saved"); log.add("saved");
+    const auto lines = log.lines();
+    check(lines.size() == (int) EventLog::kKept && lines[lines.size() - 1].endsWith("saved (2 times)"),
+          "the log keeps the last 50 events and counts repeats: " + lines[lines.size() - 1]);
+}
+}
+
 int main(int argc, char** argv)
 {
+    if (argc == 3 && juce::String(argv[1]) == "--replay")
+    {
+        juce::ScopedJuceInitialiser_GUI juceInit;
+        return ReportReplay::run(juce::File(juce::String::fromUTF8(argv[2])));
+    }
     if (argc >= 4 && juce::String(argv[1]) == "--capture")
     {
         int note = kCaptureNote;
@@ -1448,6 +1557,7 @@ int main(int argc, char** argv)
     checkCanaries();
 #endif
     checkAudioThreadPaths();
+    checkReportReplay();
     checkRemainderByZero();
     checkTwoCopies();
     checkNoteHeldAcrossASwap();
