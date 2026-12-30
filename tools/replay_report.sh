@@ -44,12 +44,13 @@ timeout --kill-after=5 "${PLUGINFORGE_REPLAY_TIMEOUT:-300}" "${box[@]}" "$@" 2>&
   | tr -d '\000-\010\013-\037\177' | tee "$log"   # a stranger's text must not steer the terminal
 code=${PIPESTATUS[0]}
 during="$(grep -a '^  trying: ' "$log" | tail -n1 | cut -c11-)"
-# A patch can end the program itself, so an exit code counts only with its verdict.
+# A patch can end the program itself, so an exit code counts only with its verdict. (One
+# written to deceive could print that too. It would still be in the sandbox.)
 case $code in
   0) grep -aqx 'Nothing went wrong here.' "$log" && exit 0 ;;&
   1) grep -aq '^It goes wrong here: ' "$log" && exit 1 ;;&
-  2) exit 2 ;;
-  0|1) echo "  PROBLEM: it stopped without a verdict while: ${during:-starting}"; exit 3 ;;
+  2) grep -aq "^Can't read a report from " "$log" && exit 2 ;;&
+  0|1|2) echo "  PROBLEM: it stopped without a verdict while: ${during:-starting}"; exit 3 ;;
   124|137) echo "  PROBLEM: it never finished. It hung while: ${during:-starting}"; exit 3 ;;
   *) echo "  PROBLEM: the plugin crashed (exit $code) while: ${during:-starting}"; exit 3 ;;
 esac

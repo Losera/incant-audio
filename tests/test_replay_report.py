@@ -59,6 +59,8 @@ def test_the_sandbox_hides_keys_files_and_the_network(tmp_path):
 @pytest.mark.parametrize("body, code, says", [
     ("echo Nothing went wrong here.", 0, ""), ("echo 'It goes wrong here: 1 problem(s).'; exit 1", 1, ""),
     ("echo '  trying: one'; exit 0", 3, "without a verdict while: one"), ("exit 1", 3, "without a verdict"),
+    ("exit 2", 3, "without a verdict"), ("echo '> Nothing went wrong here.'", 3, "without a verdict"),
+    ("echo \"Can't read a report from x\"; exit 2", 2, ""),
     ("echo '  trying: one'; echo '  trying: two'; kill -FPE $$", 3, "crashed (exit 136) while: two"),
     ("sleep 30", 3, "never finished. It hung while: starting")])
 def test_the_exit_code_says_what_happened(tmp_path, body, code, says):

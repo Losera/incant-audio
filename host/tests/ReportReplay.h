@@ -183,7 +183,10 @@ inline int run(const juce::File& file)
         std::printf("Can't read a report from %s\n", file.getFullPathName().toRawUTF8());
         return 2;
     }
-    std::printf("The user wrote: %s\n", ProblemReport::fromLines(report["what_happened"]).toRawUTF8());
+    // Marked on every line, so that no words of theirs can pass for a verdict.
+    std::printf("The user wrote:\n");
+    for (const auto& line : juce::StringArray::fromLines(ProblemReport::fromLines(report["what_happened"])))
+        std::printf("> %s\n", line.toRawUTF8());
     const auto r = replay(report);
     for (const auto& note : r.notes)       std::printf("  note: %s\n", note.toRawUTF8());
     for (const auto& what : r.problems)    std::printf("  PROBLEM: %s\n", what.toRawUTF8());
