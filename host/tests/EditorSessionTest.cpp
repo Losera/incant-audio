@@ -4442,6 +4442,50 @@ void scenario74_newerProjectSaysWhy()
     check(e.statusTextForTest().contains("needs a newer Incant Audio"), "the window says what to do");
 }
 
+void scenario75_reportAProblem(const juce::File& tmp)
+{
+    scenario("75. a problem report shows all it holds, and saves exactly that",
+             "the user has to know what they hand over, and nothing may be sent");
+
+    Session s;
+    check(loadAndSettle(s, kFourParamPatch, 4), "the patch compiled");
+    auto& sheet = s.editor.reportForTest();
+    sheet.folder = tmp.getChildFile("reports");
+    check(! sheet.isVisible(), "the sheet starts closed");
+    s.editor.clickReportForTest();
+    pump(50);
+    check(sheet.isVisible() && sheet.getWidth() > 0, "Report opens it");
+    sheet.typeForTest("the echo \"clicks\"");
+    pump(50);
+    snapshot(s.editor, "75_report");
+    const auto shown = sheet.textForTest();
+    check(shown.contains("the echo \\\"clicks\\\"") && shown.contains("hslider"), "it shows the user's words and the patch");
+    check(sheet.noteForTest().contains("nothing is sent"), "and says that nothing is sent: " + sheet.noteForTest());
+    check(! sheet.folder.exists(), "nothing is written before Save");
+
+    sheet.clickSaveForTest();
+    pump(50);
+    check(sheet.savedForTest().loadFileAsString() == shown, "the file is exactly what was shown");
+    check(sheet.noteForTest().contains(sheet.savedForTest().getFullPathName()), "and the sheet says where it is: " + sheet.noteForTest());
+
+    sheet.typeForTest("more words");
+    pump(50);
+    check(sheet.savedForTest() == juce::File(), "after more words it can be saved again");
+    sheet.folder = tmp.getChildFile("not_a_folder");
+    sheet.folder.replaceWithText("x");
+    sheet.clickSaveForTest();
+    pump(50);
+    check(sheet.noteForTest().contains("could not be saved"), "a folder that can't be written to is reported: " + sheet.noteForTest());
+
+    s.editor.setCodeVisibleForTest(true);
+    check(! sheet.isVisible(), "opening the code closes it");
+    s.editor.clickReportForTest();
+    pump(50);
+    check(sheet.textForTest().contains("more words"), "the words are still there when it opens again");
+    s.editor.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+    check(! sheet.isVisible(), "Escape closes it");
+}
+
 // Every part of the window has a size, stays inside it, and overlaps nothing.
 void checkBands(Session& s, const juce::String& state)
 {
@@ -4757,7 +4801,7 @@ void scenario65_theShellsOwnButtons(const juce::File& tmp)
             if (name == band) return r.getHeight();
         return 0;
     };
-    check(s.editor.switchButtonsForTest() == 6, "every on/off button tells a screen reader its state");
+    check(s.editor.switchButtonsForTest() == 7, "every on/off button tells a screen reader its state");
 
     s.editor.clickOptionsButtonForTest();
     check(heightOf("provider") > 0, "Options opens the options");
@@ -6478,6 +6522,7 @@ int main()
     scenario72_whatIsSentAndMeasured(tmp);
     scenario73_whenAnotherPatchCutsIn(tmp);
     scenario74_newerProjectSaysWhy();
+    scenario75_reportAProblem(tmp);
     scenario67c_approvedPictures(tmp);
 
     tmp.deleteRecursively();
