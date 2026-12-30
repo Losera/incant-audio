@@ -272,7 +272,7 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 void PluginForgeProcessor::loadWaitingProject()
 {
     // From looking to asking, so that no newer patch can be asked for in between.
-    const std::lock_guard<std::recursive_mutex> order(loadOrder);
+    const std::lock_guard<std::mutex> order(loadOrder);
     std::optional<WaitingProject> project;
     {
         std::lock_guard<std::mutex> lock(metaMutex);
@@ -296,8 +296,8 @@ void PluginForgeProcessor::loadWaitingProject()
     // scheme), so Iterate would helpfully overwrite the entire restored session
     // with patch defaults. Restore seeds nothing at all, because on this path the
     // APVTS tree is the source of truth by construction.
-    loadFaustCode(project->source, project->prompt, LoadMode::Restore,
-                  project->family, project->familySource, project->resume);
+    loadInOrder(project->source, project->prompt, LoadMode::Restore,
+                project->family, project->familySource, project->resume);
 }
 
 void PluginForgeProcessor::releaseResources()
@@ -745,6 +745,14 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                                         const juce::String& familySource,
                                         const Resume& resume)
 {
+    const std::lock_guard<std::mutex> order(loadOrder);
+    return loadInOrder(faustCode, prompt, mode, family, familySource, resume);
+}
+
+int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce::String& prompt, LoadMode mode,
+                                      const juce::String& family, const juce::String& familySource,
+                                      const Resume& resume)
+{
     // PF-022: currentFaustSource/currentPrompt are NOT set here. They used to be
     // written unconditionally before the compile was even queued, so a failed
     // generate overwrote the source-of-record with non-compiling code while
@@ -767,7 +775,6 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
     const auto resolvedFamily = family.isNotEmpty() ? family : juce::String(PF_IS_SYNTH ? "synth" : "effect");
     const auto resolvedFamilySource = familySource.isNotEmpty() ? familySource : juce::String("legacy_default");
     const int asked = comparison.load();
-    const std::lock_guard<std::recursive_mutex> order(loadOrder);
     const int load = ++loadsAsked;
     events.add("load " + juce::String(load)
                + (mode == LoadMode::Fresh ? ": a new patch" : mode == LoadMode::Iterate ? ": a changed patch"

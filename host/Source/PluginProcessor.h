@@ -627,8 +627,10 @@ private:
     void loadWaitingProject();          // if there is one and it's its turn
 
     // Numbering a load and queueing it are one step under loadOrder, because the editor
-    // and the generation worker both load. Recursive for loadWaitingProject.
-    std::recursive_mutex loadOrder;
+    // and the generation worker both load. loadInOrder is loadFaustCode for who holds it.
+    int  loadInOrder(const juce::String& faustCode, const juce::String& prompt, LoadMode mode,
+                     const juce::String& family, const juce::String& familySource, const Resume& resume);
+    std::mutex       loadOrder;
     std::atomic<int> loadsAsked { 0 };
     std::atomic<int> reporting  { 0 };
     std::atomic<int> knobWrites { 0 };   // loads that have changed the knobs
