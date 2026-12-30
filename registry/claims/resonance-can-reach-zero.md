@@ -13,8 +13,10 @@ certainly better. Otherwise the first patch plays, and the status line says whic
 it. A patch that still crashes isn't loaded.
 
 On the 212 different patches in the two saved efficacy archives (Faust 2.70.3), it finds all
-seven that are fine at the start and break at one end. It finds nothing in 193, 11 already
-break where they start, and one has too many channels to check. It takes about half a second.
+seven that are fine at the start and break at one end. It finds nothing in 191, 11 already
+break where they start, two make no sound at any setting, and one has too many channels to
+check. It takes about half a second. A silent patch counts as unchecked: it never replaces
+another one, and the user isn't warned about it.
 On Faust 2.95.5 three of the seven are fine, because its filter library was repaired.
 
 It says nothing about two knobs moved together, a knob halfway, code typed by hand, or how a
