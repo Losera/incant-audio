@@ -48,7 +48,7 @@ Q_AT_ZERO = ('import("stdfaust.lib"); q = hslider("Squelch", 0.5, 0, 1, 0.01);'
     ('process = (+ ~ (@(2399) : *(hslider("Feedback", 0.5, 0, 1.05, 0.01)))), _;', "unsafe",
      'with "Feedback" at its highest (1.05)'),
     # One bad sample in the middle of a block. A NaN is easy to pass over with max().
-    ('process = _, sqrt(((+(1) ~ _) == 100) * hslider("K", 0, 0, 1, 1) * -1.0);', "unsafe",
+    ('process = _, sqrt(0.5 - ((+(1) ~ _) == 100) * hslider("K", 0, 0, 1, 1));', "unsafe",
      'with "K" at its highest (1), the output is not a number'),
     # "key" is a note number and "vel" goes to 127: 220 would be far off the keyboard.
     ('import("stdfaust.lib"); process = os.sawtooth(ba.midikey2hz(hslider("key", 60, 0, 127, 1)))'
