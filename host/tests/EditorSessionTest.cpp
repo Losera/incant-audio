@@ -4467,8 +4467,8 @@ void scenario77_compileWhileTheWindowIsClosed()
 {
     scenario("77. a patch that compiles while the window is closed is there when it opens",
              "the host may close the window at any moment, and nothing is told when the compile ends");
-    const juce::String late = "a = hslider(\"Late77\", 0.5, 0, 1, 0.01);\nb = hslider(\"Other77\", 0.5, 0, 1, 0.01);\n"
-                              "process = _ * a, _ * b;\n";
+    const juce::String late = "import(\"stdfaust.lib\");\na = hslider(\"Late77\", 0.5, 0, 1, 0.01);\nb = hslider(\"Other77\", 0.5, 0, 1, 0.01);\n"
+                              "slow = seq(i, 8, fi.lowpass(5, 15000 + i));\nprocess = (_ * a : slow), (_ * b : slow);\n";   // about half a second to compile
     PluginForgeProcessor processor;
     processor.prepareToPlay(48000.0, 512);
     {
@@ -4476,7 +4476,8 @@ void scenario77_compileWhileTheWindowIsClosed()
         processor.loadFaustCode(kTinyPatch, "first");
         check(pumpUntil([&] { return first.gridControlCountForTest() == 1; }), "one patch is showing");
         processor.loadFaustCode(late, "second");
-    }   // the window closes before the second compile can end
+    }
+    check(processor.currentSourceForTest() != late, "the compile is still running when the window closes");
     // Without the message loop, which a host may not run either.
     for (int waited = 0; waited < 20000 && processor.currentSourceForTest() != late; waited += 10)
         juce::Thread::sleep(10);
@@ -4493,9 +4494,11 @@ void scenario77_compileWhileTheWindowIsClosed()
     // The same with a patch that doesn't compile: the old one plays on.
     std::optional<PluginForgeEditor> third;
     third.emplace(processor);
-    processor.loadFaustCode("process = nonsense;", "third");
+    const int broken = processor.loadFaustCode("process = nonsense;", "third");
     third.reset();
-    juce::Thread::sleep(500);
+    for (int waited = 0; waited < 20000 && processor.loadReporting() != broken; waited += 10)
+        juce::Thread::sleep(10);
+    check(processor.loadReporting() == broken, "the third patch was tried");
     PluginForgeEditor fourth { processor };
     check(processor.currentSourceForTest() == late && fourth.gridControlCountForTest() == 2,
           "after a compile that failed with no window, the patch before it is still there");

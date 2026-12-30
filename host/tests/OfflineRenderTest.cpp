@@ -1335,17 +1335,19 @@ void checkTwoCopies()
         check(loadAndAwait(*p, code), "a copy is ready");
     }
     const auto expected = play(alone, 400);
+    check(*std::max_element(expected.begin(), expected.end()) > 0.01f, "a copy on its own makes a sound");
 
     // The other copy plays, turns its knob and loads patches all the while.
     std::atomic<bool> stop { false };
-    std::atomic<int> loads { 0 };
+    std::atomic<int> loads { 0 }, failed { 0 };
     std::thread other([&]
     {
         while (! stop)
         {
             second.apvts.getParameter(ParamPool::slotId(0))->setValueNotifyingHost(static_cast<float>(loads % 10) / 10.0f);
-            loadAndAwait(second, "process = _ * hslider(\"G" + juce::String(++loads) + "\", 0.5, 0, 1, 0.01), _;");
+            failed += ! loadAndAwait(second, "process = _ * hslider(\"G" + juce::String(loads) + "\", 0.5, 0, 1, 0.01), _;");
             play(second, 20);
+            ++loads;
         }
     });
     while (loads < 3) std::this_thread::yield();
@@ -1354,6 +1356,7 @@ void checkTwoCopies()
     other.join();
     check(heard == expected, "one copy sounds exactly as it does alone, while the other changes patch "
                                  + juce::String(loads.load()) + " times");
+    check(failed == 0, "and every one of those patches loaded");
     check(first.currentSource() == code, "and keeps its own patch");
 }
 

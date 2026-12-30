@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 70
     permissions:
       contents: read
-      checks: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Wait for a green CI run on this commit
