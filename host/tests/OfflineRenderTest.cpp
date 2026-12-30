@@ -1125,6 +1125,48 @@ void checkAudioThreadPaths()
         check(buffer.getMagnitude(0, kBlockSize) < 1.0e-3f, "all-notes-off releases it");
     }
 
+    // Many keyboards release a key with a note-on of velocity 0, not a note-off.
+    {
+        PluginForgeProcessor p;
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, "import(\"stdfaust.lib\");\n"
+                              "freq = hslider(\"freq\", 440, 20, 2000, 0.01);\n"
+                              "gain = hslider(\"gain\", 0.5, 0, 1, 0.01);\n"
+                              "gate = button(\"gate\");\n"
+                              "process = os.osc(freq) * gain * en.adsr(0.005, 0.1, 0.3, 0.3, gate) <: _,_;"),
+              "an instrument with an envelope is live");
+
+        juce::AudioBuffer<float> buffer(2, kBlockSize);
+        juce::MidiBuffer midi;
+        const auto loudest = [&](int blocks)
+        {
+            float peak = 0.0f;
+            for (int b = 0; b < blocks; ++b)
+            {
+                buffer.clear();
+                onAudioThread([&] { p.processBlock(buffer, midi); });
+                midi.clear();
+                peak = std::max(peak, buffer.getMagnitude(0, kBlockSize));
+            }
+            return peak;
+        };
+        const int second = (int) kSampleRate / kBlockSize;
+        const juce::MidiMessage press(0x90, 69, 100), release(0x90, 69, 0);
+
+        midi.addEvent(press, 0);
+        const float attack = loudest(second / 10);
+        loudest(second);
+        const float held = loudest(1);
+
+        midi.addEvent(release, 0);
+        check(loudest(1) > held * 0.5f, "a velocity-0 note-on lets the note fade, not stop dead");
+        loudest(second);
+        check(loudest(1) < 1.0e-3f, "and it does fade out");
+
+        midi.addEvent(press, 0);
+        check(loudest(second / 10) > attack * 0.9f, "the next note has the same attack as the first");
+    }
+
     // Playing a sample through the patch, once and looped, and the volume match.
     {
         PluginForgeProcessor p;

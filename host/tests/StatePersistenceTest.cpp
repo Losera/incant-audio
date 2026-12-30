@@ -599,6 +599,47 @@ int main()
         check(! r.holdsNewerProject() && saved != newer, "opening another project lets go of it");
     }
 
+    // ── A restart of audio must not bring the opened project back ────────────
+    // A project opened before audio starts is compiled by the first prepareToPlay. Hosts
+    // call that again after a stop, and it loaded the project again, over a newer patch.
+    {
+        std::printf("\nAudio restarted after a new patch replaced the opened project\n");
+
+        juce::MemoryBlock project;
+        {
+            PluginForgeProcessor donor;
+            check(loadAndAwaitCompile(donor, kSource, kPrompt), "donor compiled");
+            donor.getStateInformation(project);
+        }
+
+        PluginForgeProcessor p;
+        p.setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+        p.prepareToPlay(48000.0, 512);
+        check(awaitDspReady(p, 15000), "the project plays");
+
+        const juce::String newer = "process = _*0.5;";
+        check(loadAndAwaitCompile(p, newer, "a newer patch"), "a new patch replaces it");
+
+        p.releaseResources();
+        p.prepareToPlay(48000.0, 512);
+
+        // The load is logged as it is asked for, so this needs no waiting.
+        const auto projectLoads = [&p]
+        {
+            int n = 0;
+            for (const auto& line : p.events.lines())
+                n += line.contains(": a patch from a project") ? 1 : 0;
+            return n;
+        };
+        check(projectLoads() == 1, "the restart does not load the project again");
+
+        // If it did, give that compile time to take the new patch away.
+        for (int i = 0; i < 1500 && projectLoads() > 1 && p.currentSourceForTest() == newer; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        check(p.currentSourceForTest() == newer, "the new patch is still the one playing");
+        check(p.currentPromptForTest() == "a newer patch", "and its prompt is still the one saved");
+    }
+
     // ── Corrupt / foreign blobs leave state untouched ────────────────────────
     {
         PluginForgeProcessor c;
