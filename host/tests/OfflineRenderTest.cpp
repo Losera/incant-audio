@@ -1375,6 +1375,27 @@ void checkReportReplay()
     check(said(ReportReplay::replay(report("process = _ * 0, _ * 0;"))).contains("as it was: silent"), "and one that is silent");
     check(ReportReplay::replay(juce::JSON::parse("{}")).problems.size() == 1, "another file is refused");
 
+    // What it hears must not depend on the size of the report's blocks.
+    for (const int block : { 16, 512 })
+    {
+        const auto with = [&](const juce::String& code)
+        {
+            const auto r = report(code);
+            r["audio"].getDynamicObject()->setProperty("block_size", block);
+            return ReportReplay::replay(r);
+        };
+        const auto at = ", in blocks of " + juce::String(block);
+        const auto slow = with("process = (+ ~ *(1.02)), _;");
+        check(said(slow).contains("as it was: the sound was muted"), "a slow runaway is caught" + at + ": " + said(slow));
+        const auto late = with("process = @(35280), @(35280);");
+        check(late.problems.isEmpty(), "a delay of 0.8 s isn't silence" + at + ": " + said(late));
+    }
+
+    const auto newer = report(healthyCode);
+    newer.getDynamicObject()->setProperty("project", ProblemReport::toLines("<PluginForgeState schemaVersion=\"99\"/>"));
+    check(said(ReportReplay::replay(newer)) == "the project was saved by a newer version of the plugin",
+          "a project from a newer version is named as one");
+
     const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName();
     const auto cleaned = ProblemReport::withoutPrivateParts(home + "/x: bad key gsk_abcdefghijklmnopqrstuv, task-one, AIzaSyA1234567890123456789012");
     check(cleaned == "~/x: bad key [key removed], task-one, [key removed]", "an error loses the home folder and keys: " + cleaned);

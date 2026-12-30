@@ -6,7 +6,7 @@
 
 namespace ReportReplay
 {
-constexpr int kBlocksPerTry = 60;   // about 0.6 s: long enough for a runaway to be muted
+constexpr double kSecondsPerTry = 1.5;   // a slow runaway is muted by then, and a long delay heard
 
 struct Result
 {
@@ -50,7 +50,8 @@ inline Heard listen(PluginForgeProcessor& p, double rate, int block)
     p.prepareToPlay(rate, block);
     CaptureSink sink;
     const bool instrument = p.isInstrumentForTest();
-    renderWithMidi(p, rate, block, kBlocksPerTry, instrument ? kBlocksPerTry / 2 : kBlocksPerTry, kCaptureNote,
+    const int  blocks     = juce::roundToInt(std::ceil(kSecondsPerTry * rate / block));
+    renderWithMidi(p, rate, block, blocks, instrument ? juce::jmax(1, blocks / 2) : blocks, kCaptureNote,
                    kCaptureVelocity, instrument ? NoteSource::MidiBuffer : NoteSource::None, &sink);
     if (sink.stats.sampleCount > 0)
         sink.stats.rms = static_cast<float>(std::sqrt(sink.sumSq / sink.stats.sampleCount));
@@ -96,6 +97,14 @@ inline Result replay(const juce::var& report)
     if (ProblemReport::fromLines(report["code"]).isEmpty())
     {
         r.notes.add("no patch was playing");
+        return r;
+    }
+
+    if (const auto xml = juce::parseXML(ProblemReport::fromLines(report["project"]));
+        xml != nullptr && xml->getIntAttribute("schemaVersion") > PluginForgeProcessor::kStateSchemaVersion)
+    {
+        // The plugin leaves such a project alone, so waiting for a compile says nothing.
+        r.problems.add("the project was saved by a newer version of the plugin");
         return r;
     }
 
