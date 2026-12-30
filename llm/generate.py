@@ -600,13 +600,6 @@ def generate_json(request: dict) -> dict:
     failed_source = None
     truncated = False
     attempt = 0
-    playable = None   # a patch that compiles but breaks at some knob setting
-
-    def give_up(attempts: int, *args, **kwargs) -> dict:
-        # The user would rather have that one, with a warning, than nothing.
-        return (dict(playable, attempts=attempts) if playable
-                else _failure(attempts, *args, **kwargs))
-
     for attempt in range(1, max_retries + 1):
         # Classified hint appended only for what the MODEL sees next, not for
         # error_ctx itself -- error_ctx also feeds the final failure/timeout
@@ -624,23 +617,19 @@ def generate_json(request: dict) -> dict:
                                   failed_source=failed_source,
                                   system_prompt=system_prompt)
         except providers.RateLimited as exc:
-            return give_up(attempt, "rate_limited", str(exc), retry_after=exc.retry_after)
+            return _failure(attempt, "rate_limited", str(exc), retry_after=exc.retry_after)
         except providers.BudgetExhausted as exc:
-            return give_up(attempt, "timeout", str(exc))
+            return _failure(attempt, "timeout", str(exc))
         except providers.OutputTruncated as exc:
             # Recoverable, and specifically NOT a compile failure — the code never
             # reached the compiler. Retry asking for a shorter program rather than
             # feeding back stderr that belongs to nothing.
             truncated, error_ctx, failed_source = True, "", None
-            if attempt == max_retries or playable:
-                return give_up(attempt, "truncated", str(exc))
+            if attempt == max_retries:
+                return _failure(attempt, "truncated", str(exc))
             if budget.expired():
-                return give_up(attempt, "timeout", str(exc))
+                return _failure(attempt, "timeout", str(exc))
             continue
-        except Exception:
-            if playable:
-                return give_up(attempt)
-            raise
 
         truncated = False
         valid, error = validate_faust(code, budget, profile)
@@ -666,21 +655,28 @@ def generate_json(request: dict) -> dict:
                 # silently became a regeneration instead of staying quiet.
                 response["prior_source_dropped"] = True
 
-            # PF-085. One repair, out of the attempts there already are. Whatever comes
-            # of it, the user gets a patch, and a warning if it still breaks.
+            # PF-085. One repair, out of the attempts there already are. Whatever goes wrong
+            # in it, the user gets this patch, with a warning.
             found = knob_ends.check(code, budget.remaining())
+            if found["status"] == "unsafe" and attempt < max_retries and not budget.expired():
+                response["attempts"] = attempt + 1
+                try:
+                    repaired = generate_faust(
+                        generation_prompt, knob_ends.BREAKS + "; ".join(found["why"][:4]) + ".",
+                        provider, model, budget, kind=kind, prior_source=prior_source,
+                        refine_mode=refine_mode, failed_source=code, system_prompt=system_prompt)
+                    if validate_faust(repaired, budget, profile)[0]:
+                        again = knob_ends.check(repaired, budget.remaining())
+                        if knob_ends.is_better(again, found):
+                            response["faust_code"], found = repaired, again
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[!] The repair failed: {exc}", file=sys.stderr)
+            if knob_ends.crashes(found):
+                # It would take the whole DAW with it. No warning makes up for that.
+                return _failure(response["attempts"], "error",
+                                f"This patch crashes ({'; '.join(found['why'])}), so it was not loaded.")
             response["knob_check"] = found
-            if found["status"] != "unsafe":
-                return response
-            if playable or attempt == max_retries or budget.expired():
-                if playable and len(playable["knob_check"]["why"]) <= len(found["why"]):
-                    return give_up(attempt)   # the repair is no better
-                return response
-            playable = response
-            error_ctx, failed_source = knob_ends.BREAKS + "; ".join(found["why"][:4]) + ".", code
-            continue
-        if playable:
-            return give_up(attempt)   # the repair doesn't even compile
+            return response
         error_ctx, failed_source = error, code
 
         # Don't start an attempt there is no time to finish — returning the last

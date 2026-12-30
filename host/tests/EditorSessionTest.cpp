@@ -5863,6 +5863,35 @@ void scenario71_theRestOfTheComparison(const juce::File& tmp)
         check(last > 0.9f * first && last < first, "a new gain glides, with no click: " + juce::String(first, 4) + " to " + juce::String(last, 4));
     }
     {
+        // PF-085: a warning belongs to one version, not to whatever is playing.
+        FakeGenerator::TwoVersions none { kQuietVersion, kLoudVersion };
+        none.secondSucceeds = false;
+        installTwo(tmp, "gen71w", none);
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        const auto withWarning = patch(kLoudVersion);
+        withWarning.getDynamicObject()->setProperty("knob_check",
+            juce::JSON::parse(R"({"status": "unsafe", "why": ["with \"Vv\" at its lowest (0), it breaks"]})"));
+        s.editor.offerSecondVersionForTest(patch(kQuietVersion), withWarning);
+        auto& strip = s.editor.compareForTest();
+        check(strip.isVisible(), "the strip appears");
+        const auto statusAfter = [&](int version)
+        {
+            strip.pickButton(version).onClick();
+            pumpUntil([&] { return ! strip.isSwitching() && s.editor.statusTextForTest().contains("DSP live"); });
+            return s.editor.statusTextForTest();
+        };
+        check(! s.editor.statusTextForTest().contains("Warning"), "A has no warning");
+        check(statusAfter(1).contains("Warning: with \"Vv\" at its lowest (0), it breaks."), "B's warning shows with B");
+        check(! statusAfter(0).contains("Warning"), "and not with A again");
+        for (const auto* odd : { R"({"status": "unsafe"})", R"({"status": "unsafe", "why": []})", R"("unsafe")" })
+        {
+            withWarning.getDynamicObject()->setProperty("knob_check", juce::JSON::parse(odd));
+            s.editor.offerSecondVersionForTest(patch(kQuietVersion), withWarning);
+        }
+        check(true, "an odd answer from generate.py doesn't crash the window");
+    }
+    {
         FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
         v.secondSucceeds = false;
         installTwo(tmp, "gen71b", v);

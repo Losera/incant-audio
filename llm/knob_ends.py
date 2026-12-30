@@ -24,12 +24,32 @@ from typing import Any
 import voice_contract
 
 TIMEOUT_S = 10.0          # a normal patch takes well under one
-RATE, BLOCK, BLOCKS = 48000, 512, 188       # two seconds at each end, some build up slowly
+RATE, BLOCK, HALF_SECOND = 48000, 512, 47
+LISTEN, LONGEST = 4, 20   # half-seconds at each setting: two seconds, or ten if it keeps getting louder
 TOO_LOUD = 15.8           # +24 dB over full scale, for an input at 0.25
 MAX_CHANNELS = 8
 
 # How generate.py recognises this as a repair that isn't a compile error.
 BREAKS = "It compiles, but it breaks when it plays: "
+
+START = "with every control where it starts"
+CRASH = "it crashes"
+CUT_SHORT = "and the check took too long to finish"
+
+
+def crashes(found: dict[str, Any]) -> bool:
+    return any(why.endswith(CRASH) for why in found["why"])
+
+
+def is_better(new: dict[str, Any], old: dict[str, Any]) -> bool:
+    """Is `new` certainly the better of two patches, when `old` is unsafe? If in doubt, no.
+
+    The number of faults says nothing: a patch that is broken from the start may show one.
+    """
+    def how_bad(found: dict[str, Any]) -> int:
+        return (0 if found["status"] == "safe" else 3 if crashes(found)
+                else 2 if found["why"][0].startswith(START) else 1)
+    return new["status"] != "unchecked" and CUT_SHORT not in new["why"] and how_bad(new) < how_bad(old)
 
 
 def check(faust_code: str, timeout: float = TIMEOUT_S) -> dict[str, Any]:
@@ -63,11 +83,14 @@ def check(faust_code: str, timeout: float = TIMEOUT_S) -> dict[str, Any]:
         if "found" in said:
             why.append(f"{where}, {said['found']}")
     if code == -signal.SIGFPE:
-        # Integer % by 0. The plugin makes that 0 (PF-101), so nothing is wrong with it.
+        # Integer % by 0. The plugin makes that 0 (PF-101), so nothing is wrong with it. But
+        # the controls after this one weren't heard.
         skipped = "it uses % by 0, which only the plugin can play"
-    elif code < 0 and where is not None:
-        why.append(f"{where}, it crashes")
+    elif -code in (signal.SIGSEGV, signal.SIGBUS, signal.SIGILL, signal.SIGABRT) and where is not None:
+        why.append(f"{where}, {CRASH}")
     if why:
+        if not (finished or code):
+            why.append(CUT_SHORT)
         return {"status": "unsafe", "why": why}
     if finished:
         return {"status": "safe", "why": []}
@@ -148,9 +171,15 @@ def _play(source: str) -> None:
     sources = [(_Zone * MAX_CHANNELS)(*[C.cast(x, _Zone)] * MAX_CHANNELS) for x in (*inputs, silent)]
 
     def listen() -> str | None:
-        for block in range(BLOCKS):
+        loud = []   # the loudest of each half-second
+        for block in range(LONGEST * HALF_SECOND):
+            if block % HALF_SECOND == 0:
+                # An echo that feeds back a little too much needs longer to show it.
+                if len(loud) >= LISTEN and not loud[-1] > 1.03 * loud[-3] > 0:
+                    return None
+                loud.append(0.0)
             if is_instrument:
-                voice["gate"][1][0] = 1.0 if block < BLOCKS * 3 // 4 else 0.0
+                voice["gate"][1][0] = 1.0 if block < LISTEN * HALF_SECOND * 3 // 4 else 0.0
             lib.computeCDSPInstance(dsp, BLOCK, sources[block % len(inputs)], out_pointers)
             for out in outputs[:outs]:
                 loudest = max(max(out), -min(out))
@@ -158,7 +187,8 @@ def _play(source: str) -> None:
                 if not math.isfinite(sum(out)) or not math.isfinite(loudest):
                     return "the output is not a number"
                 if loudest > TOO_LOUD:
-                    return "the output runs away far above full scale"
+                    return "the output goes far above full scale"
+                loud[-1] = max(loud[-1], loudest)
         return None
 
     def reset() -> None:
@@ -166,8 +196,10 @@ def _play(source: str) -> None:
         for _label, zone, start, _low, _high in controls:
             zone[0] = start
         if is_instrument:
-            voice["freq"][1][0] = 220.0
-            voice["gain"][1][0] = 0.8
+            # As FaustEngine::noteOn: "freq" is in Hz and "key" a note, "gain" is 0 to 1 and
+            # "vel" 0 to 127.
+            voice["freq"][1][0] = 220.0 if voice["freq"][0] == "freq" else 57.0
+            voice["gain"][1][0] = 0.8 if voice["gain"][0] == "gain" else 100.0
 
     def at(where: str) -> None:
         _say(at=where)
@@ -175,7 +207,7 @@ def _play(source: str) -> None:
             _say(found=found)
 
     reset()
-    at("with every control where it starts")
+    at(START)
     for control in controls:
         label, zone, start, low, high = control
         if any(control is note for note in notes):

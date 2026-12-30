@@ -370,7 +370,8 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             // compile-success callback hops to the message thread.
             if (safeThis->promptPanel.priorSourceDroppedForTest())
                 status += "  (prior source dropped — refine became a fresh generation)";
-            if (const auto& warning = safeThis->promptPanel.knobWarning(); warning.isNotEmpty())
+            if (const auto warning = safeThis->promptPanel.knobWarning(safeThis->processor.currentSource());
+                warning.isNotEmpty())
                 status += "  Warning: " + warning + ".";
             safeThis->promptPanel.setStatus(status);
             const auto source = safeThis->processor.currentSource();
@@ -667,6 +668,7 @@ void PluginForgeEditor::offerSecondVersion(const juce::var& first, const juce::v
     auto a = read(first, "first"), b = read(second, "second");
     if (a.code != processor.currentSource() || b.code.isEmpty() || b.code == a.code || b.check == "unsafe")
         return;
+    promptPanel.noteKnobCheck(second);
     a.faceAsked = true;   // when it went live
     compareStrip.begin(std::move(a), std::move(b));
     showBand(compareStrip, chrome.compareH, true);
