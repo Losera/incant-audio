@@ -864,6 +864,7 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             // getStateInformation() on the message thread.
             {
                 std::lock_guard<std::mutex> lock(metaMutex);
+                newerProject.reset();
                 currentFaustSource = faustCode;
                 currentPrompt      = prompt;
                 currentGenerationFamily = resolvedFamily;
@@ -1164,6 +1165,11 @@ void PluginForgeProcessor::getStateInformation(juce::MemoryBlock& destData)
 
     {
         std::lock_guard<std::mutex> lock(metaMutex);
+        if (! newerProject.isEmpty())
+        {
+            destData = newerProject;
+            return;
+        }
         root.setProperty(kFaustSourceId, currentFaustSource, nullptr);
         root.setProperty(kPromptId,      currentPrompt,      nullptr);
         root.setProperty(kGenerationFamilyId, currentGenerationFamily, nullptr);
@@ -1245,7 +1251,17 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         return;   // not our blob, or a foreign one — do not misread it.
 
     const int version = root.getProperty(kSchemaVersionId, 0);
-    if (version < 1 || version > kStateSchemaVersion)
+    if (version > kStateSchemaVersion)
+    {
+        // Saved by a newer build. The host will ask for the state back when it saves, so
+        // keep this to give back, or that save would replace the project with an empty
+        // one (PF-100). A patch that is already here is not given up for it.
+        std::lock_guard<std::mutex> lock(metaMutex);
+        if (currentFaustSource.isEmpty())
+            newerProject.replaceAll(data, static_cast<size_t>(sizeInBytes));
+        return;
+    }
+    if (version < 1)
         return;   // unknown version: refuse rather than guess at the layout.
 
     // Restore the 64 macro values. replaceState() updates the APVTS tree in a
@@ -1374,8 +1390,12 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
 
     {
         std::lock_guard<std::mutex> lock(metaMutex);
+        newerProject.reset();
         currentFaustSource = source;
         currentPrompt      = prompt;
+        // With the source, not when it compiles: the host can save before that, and the
+        // compile can fail. The values are already this project's (PF-099).
+        currentSlotIds     = saved->slotIds;
         currentGenerationFamily = family;
         currentGenerationFamilySource = familySource;
         currentUiStyle     = style;
@@ -1429,6 +1449,12 @@ juce::String PluginForgeProcessor::currentSource() const
 {
     std::lock_guard<std::mutex> lock(metaMutex);
     return currentFaustSource;
+}
+
+bool PluginForgeProcessor::holdsNewerProject() const
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return ! newerProject.isEmpty();
 }
 
 juce::String PluginForgeProcessor::livePrompt() const

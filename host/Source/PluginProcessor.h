@@ -103,6 +103,10 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
+    // A project from a newer build was loaded. It can't play, and saving writes it back
+    // unchanged until a patch compiles or another project is loaded.
+    bool holdsNewerProject() const;
+
     // Persisted-state schema version. Bump when the blob layout changes; setState
     // rejects a blob whose version it does not understand rather than misreading it.
     // Version 2 introduced the slot -> ParamIdentity map and the id-derivation
@@ -584,10 +588,8 @@ private:
     juce::String       currentUiIrSourceKey;
 
     // Slot -> ParamIdentity id for the live patch, POOL_SIZE entries, empty
-    // string for a free slot. Written in the compile callback beside
-    // currentLabels and under the same metaMutex, for the same reason: it is
-    // produced on the compile thread and read by getStateInformation() on the
-    // message thread.
+    // string for a free slot. Written with currentFaustSource, always: by the
+    // compile callback, and by setStateInformation() when a project is loaded.
     //
     // This is the half of the parameter model that has to survive a project
     // reload. Without it a restored session knows every knob's VALUE (the APVTS
@@ -595,6 +597,8 @@ private:
     // recompile would repack slots by identity order and hand every knob its
     // neighbour's value. It is the reason schemaVersion moved to 2.
     std::vector<std::string> currentSlotIds;
+
+    juce::MemoryBlock newerProject;   // see holdsNewerProject()
 
     // A restore blob can arrive (setStateInformation) before the host has called
     // prepareToPlay, at which point FaustEngine still holds the default 44100 Hz
