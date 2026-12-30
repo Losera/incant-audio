@@ -434,18 +434,18 @@ void PluginForgeEditor::patchFailed(const juce::String& error, const juce::Strin
 
 void PluginForgeEditor::patchWentLive(const FaustEngine::ParamList& params, int load)
 {
-    // A project came while this patch went live (PF-105). Its layout, or a face made for it,
-    // would be kept under the project's name. The project's own patch comes next, if it has
-    // one. If not, this one plays on, so its knobs are shown.
+    // A project came while this patch went live (PF-105). This one plays until the project's
+    // own does, or on, if there is none or it fails. So its knobs are shown, but nothing is
+    // kept or asked for, since that would be under the project's name.
     if (processor.projectOpenedSince(load))
     {
+        if (compareStrip.isVisible())
+            endComparison();
+        rebuildGridAndFace(params, false);
+        updateWindowSizeForParams();
+        resized();
         if (processor.currentSource().isEmpty())
-        {
-            rebuildGridAndFace(params);
-            updateWindowSizeForParams();
-            resized();
-            promptPanel.setStatus(PluginForgeProcessor::kDroppedForProject);
-        }
+            promptPanel.setStatus("An empty project was opened. The patch from before it is still playing.");
         return;
     }
 
@@ -612,7 +612,7 @@ void PluginForgeEditor::patchWentLive(const FaustEngine::ParamList& params, int 
 }
 
 PluginForgeEditor::FaceRebuildResult
-PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
+PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params, bool ofProject)
 {
     paramGridPanel.refreshParamKnobs(params);
     // ADR-022 Track 1.2: derive a sectioned layout purely from Faust group
@@ -633,7 +633,7 @@ PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
     // source, if anything is.
     const juce::String key = sourceKey(processor.currentSource());
     const UiIr::Layout cachedFace = processor.uiIrForRestoredSource(key);
-    const bool haveCachedFace = (cachedFace.schema == 3);
+    const bool haveCachedFace = ofProject && cachedFace.schema == 3;
 
     const UiIr::Layout& layoutToApply = haveCachedFace ? cachedFace : derivedLayout;
     paramGridPanel.applyUiIr(layoutToApply);
@@ -646,7 +646,8 @@ PluginForgeEditor::rebuildGridAndFace(const FaustEngine::ParamList& params)
     // Hand the layout back to the processor so it rides the state blob,
     // stamped with the key of the source it describes (ADR-035 A5). Also
     // correct on a reopen: re-stamping what was already stored is a no-op.
-    processor.setUiIr(layoutToApply, key);
+    if (ofProject)
+        processor.setUiIr(layoutToApply, key);
 
     return { layoutToApply, haveCachedFace, derivedLayout.components };
 }

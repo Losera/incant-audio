@@ -449,7 +449,7 @@ private:
         // derivedLayout.components unconditionally.
         UiIr::Components derivedComponents;
     };
-    FaceRebuildResult rebuildGridAndFace(const FaustEngine::ParamList& params);
+    FaceRebuildResult rebuildGridAndFace(const FaustEngine::ParamList& params, bool ofProject = true);
 
     // The user opened or closed the sheet with the code in it.
     void setCodeViewVisible(bool shouldBeVisible);

@@ -6479,6 +6479,7 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
         check(s.processor.uiIr().schema == 3 && s.processor.uiIrSourceKeyForTest() == "the project's",
               "and isn't drawn over a project with a face");
         check(FakeGenerator::requestsFor(tmp, "gen73", "ui_face").size() == asksBefore, "nor is a face asked for it");
+        check(s.editor.gridControlCountForTest() == 4, "but its knobs are shown, since it plays");
     };
     s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
     s.processor.onUiStyleChanged = nullptr;
@@ -6486,6 +6487,27 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     check(s.processor.uiIrSourceKeyForTest() == "the project's" && s.processor.uiIr().schema == 3, "with its own face");
     pump(200);
     pump(200);
+
+    // If the project doesn't compile, the older patch plays on. The window has to show that one.
+    const auto brokenBlob = [&]
+    {
+        juce::MemoryBlock b;
+        made.getStateInformation(b);
+        auto xml = juce::AudioProcessor::getXmlFromBinary(b.getData(), (int) b.getSize());
+        xml->setAttribute("faustSource", broken);
+        juce::AudioProcessor::copyXmlToBinary(*xml, b);
+        return b;
+    }();
+    hold = true;
+    s.processor.loadFaustCode(kFourParamPatch, "another patch");
+    check(waitFor([&] { return held.load(); }), "another patch is compiling");
+    s.processor.setStateInformation(brokenBlob.getData(), (int) brokenBlob.getSize());
+    go.signal();
+    check(pumpUntil([&] { return s.editor.errorTextForTest().isNotEmpty(); }), "a project that doesn't compile says so");
+    int live = 0;
+    for (const auto& param : s.processor.lastPublishedParamsForReplay())
+        live += param.zone != nullptr ? 1 : 0;
+    check(live == 4 && s.editor.gridControlCountForTest() == live, "and the knobs are those of what plays");
 
     // A project with B's very code takes B's place behind a patch that fails.
     installTwo(tmp, "gen73", { kQuietVersion, other });
