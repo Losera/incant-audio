@@ -113,6 +113,7 @@ TWO = {"status": "unsafe", "why": ['with "Q" at its lowest (0), x', 'with "R" at
 BAD_FROM_START = {"status": "unsafe", "why": [knob_ends.START + ", x"]}
 CRASHES = {"status": "unsafe", "why": [f'with "Q" at its lowest (0), {knob_ends.CRASH}']}
 CUT_SHORT = {"status": "unsafe", "why": ['with "Q" at its lowest (0), x', knob_ends.CUT_SHORT]}
+SILENT = {"status": "safe", "why": [], "silent": True}
 UNCHECKED = {"status": "unchecked", "why": ["?"]}
 
 
@@ -123,6 +124,16 @@ def test_a_patch_that_swells_slowly_is_still_checked_to_its_last_knob():
     assert knob_ends.check(swell + ", _;")["status"] == "safe"
     found = knob_ends.check(swell + ' / hslider("Last", 1, 0, 1, 0.1), _;')
     assert [why[:27] for why in found["why"]] == ['with "Last" at its lowest (0'[:27]]
+
+
+@needs_faust
+def test_silence_where_the_knobs_start_is_told_apart():
+    assert knob_ends.check('process = _ * checkbox("On"), _;').get("silent") is None
+    assert knob_ends.check('process = _ * checkbox("On"), _ * checkbox("On");') == SILENT
+    # Too loud, and never anything but a constant: that is no reason to say it ran out of time.
+    constant = knob_ends.check('process = !, ! : hslider("Level", 0.5, 0, 100, 1) <: _, _;')
+    assert constant == {"status": "unsafe", "silent": True,
+                        "why": ['with "Level" at its highest (100), the output goes far above full scale']}
 
 
 def run(replies, checks, valid=(True, ""), **request):
@@ -158,7 +169,7 @@ def test_it_is_not_told_that_the_compiler_failed():
     (BAD, SAFE, "b"), (BAD_FROM_START, BAD, "b"), (CRASHES, BAD, "b"), (CRASHES, BAD_FROM_START, "b"),
     # In doubt, the user keeps the patch that is known to work until a knob gets there.
     (BAD, BAD, "a"), (TWO, BAD, "a"), (TWO, BAD_FROM_START, "a"), (TWO, CRASHES, "a"),
-    (BAD, UNCHECKED, "a"), (BAD_FROM_START, UNCHECKED, "a"), (BAD_FROM_START, CUT_SHORT, "a")])
+    (BAD, SILENT, "a"), (BAD_FROM_START, SILENT, "a"), (BAD, UNCHECKED, "a"), (BAD_FROM_START, UNCHECKED, "a"), (BAD_FROM_START, CUT_SHORT, "a")])
 def test_a_repair_has_to_be_certainly_better(first, repair, plays):
     response, model = run(["a", "b"], [first, repair])
     assert response["success"] and response["faust_code"] == plays and model.call_count == 2
