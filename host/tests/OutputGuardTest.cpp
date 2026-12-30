@@ -177,6 +177,39 @@ int main()
               "the runaway threshold is a TIME, not a per-channel sample count");
     }
 
+    // ── 6e. A loud signal that keeps coming back under full scale survives ──
+    // An effect turned up past 0 dBFS crosses zero every half cycle, so it is
+    // never over for anything like kRunawaySeconds. It is limited, not muted.
+    {
+        OutputGuard g;
+        g.prepare(kSR);
+        juce::AudioBuffer<float> buf(2, 48000);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 48000; ++i)
+                buf.getWritePointer(ch)[i] =
+                    4.0f * std::sin(2.0f * 3.14159265f * 440.0f * float(i) / float(kSR));
+        g.process(buf);
+        check(! g.isMuted(), "a loud 4.0-peak sine is limited, not muted");
+    }
+
+    // ── 6f. The watchdog waits exactly kRunawaySeconds ──────────────────────
+    for (const double sr : { 44100.0, 48000.0, 96000.0 })
+    {
+        OutputGuard g;
+        g.prepare(sr);
+        const int limit = static_cast<int>(sr * OutputGuard::kRunawaySeconds);
+        juce::AudioBuffer<float> buf(1, limit - 1);
+        for (int i = 0; i < limit - 1; ++i)
+            buf.getWritePointer(0)[i] = (i % 2 == 0) ? 4.0f : -4.0f;
+        g.process(buf);
+        check(! g.isMuted(), "one sample short of kRunawaySeconds does not mute");
+
+        juce::AudioBuffer<float> last(1, 1);
+        last.getWritePointer(0)[0] = ((limit - 1) % 2 == 0) ? 4.0f : -4.0f;
+        g.process(last);
+        check(g.isMuted(), "reaching kRunawaySeconds mutes");
+    }
+
     // ── 6c. RunawayPolicy::Report warns without muting (ADR-020) ─────────────
     //
     // An instrument at sustained full scale is a LOUD PATCH, not a broken one:

@@ -114,6 +114,15 @@ def test_a_crash_or_a_hang_in_the_check(tmp_path, body, status, says):
     assert (found["status"], says in found["why"][0]) == (status, True), found
 
 
+def test_a_crash_in_the_check_is_never_dumped():
+    """Asked of the kernel, because only some computers have a dump that is slow."""
+    PR_GET_DUMPABLE = 3
+    asked = subprocess.run([sys.executable, "-c", f"import ctypes, knob_ends; knob_ends._limits(); "
+                            f"print(ctypes.CDLL(None).prctl({PR_GET_DUMPABLE}, 0, 0, 0, 0))"],
+                           cwd=Path(knob_ends.__file__).parent, capture_output=True, text=True)
+    assert asked.stdout.strip() == "0", asked
+
+
 @pytest.mark.skipif(not Path("/proc/self/limits").exists(), reason="no /proc")
 def test_the_check_sets_its_limits_before_it_plays_anything():
     with subprocess.Popen([sys.executable, knob_ends.__file__], stdin=subprocess.PIPE,
