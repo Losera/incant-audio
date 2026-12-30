@@ -6,7 +6,7 @@ How to change anything here: `registry/README.md`.
 
 ## Works — and how we know
 
-- **A patch that finishes compiling while the editor window is closed is there when it opens.** *(PF-083, medium, fixed; no check date)* [Details](registry/claims/compile-while-window-closed.md). Check: `tools/check.sh loops`
+- **A generation goes on when the window closes, and the patch is there when it opens.** *(PF-083, medium, fixed; no check date)* [Details](registry/claims/compile-while-window-closed.md). Check: `tools/check.sh loops`
 - **The grid also ran end to end on `groq` / `openai/gpt-oss-120b`.** *(checked 2026-09-08)* [Details](registry/claims/efficacy-grid-groq.md).
 - **The full 125-cell efficacy grid runs end to end on a local model.** *(checked 2026-08-28)* [Details](registry/claims/efficacy-grid-local.md).
 - **The beads task tracker works for this repository on one machine.** *(no check date)* [Details](registry/claims/local-task-tracker-pilot.md). Check: `python3 tools/check_beads_pilot.py`
