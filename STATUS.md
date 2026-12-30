@@ -6,6 +6,7 @@ How to change anything here: `registry/README.md`.
 
 ## Works — and how we know
 
+- **A patch that finishes compiling while the editor window is closed is there when it opens.** *(PF-083, medium, fixed; no check date)* [Details](registry/claims/compile-while-window-closed.md). Check: `tools/check.sh loops`
 - **The grid also ran end to end on `groq` / `openai/gpt-oss-120b`.** *(checked 2026-09-08)* [Details](registry/claims/efficacy-grid-groq.md).
 - **The full 125-cell efficacy grid runs end to end on a local model.** *(checked 2026-08-28)* [Details](registry/claims/efficacy-grid-local.md).
 - **The beads task tracker works for this repository on one machine.** *(no check date)* [Details](registry/claims/local-task-tracker-pilot.md). Check: `python3 tools/check_beads_pilot.py`
@@ -41,11 +42,9 @@ How to change anything here: `registry/README.md`.
 
 **10. A chord sounded like ~5 voices from a strictly-mono engine.** *(PF-075, low, open)* [Details](registry/claims/mono-chord-sounds-polyphonic.md).
 
-**11. A compile finishing while the editor window is closed is silently dropped.** *(PF-083, medium, open)* [Details](registry/claims/compile-while-window-closed.md).
+**11. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open)* [Details](registry/claims/two-editors-one-callback.md).
 
-**12. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open)* [Details](registry/claims/two-editors-one-callback.md).
-
-**13. MIDI-fidelity gaps in a real session.** [Details](registry/claims/midi-fidelity-gaps.md).
+**12. MIDI-fidelity gaps in a real session.** [Details](registry/claims/midi-fidelity-gaps.md).
 
 ### Other open bugs
 
@@ -55,6 +54,7 @@ How to change anything here: `registry/README.md`.
 - PF-053 (medium, open): No plugin exported by `tools/export_repo.py` has been built, loaded and heard, and MIDI is not wired.
 - PF-056 (medium, open): The configured Freesound API key is rejected (HTTP 403).
 - PF-086 (high, open): On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits.
+- PF-103 (low, open): A project opened before the host starts audio can replace a patch made since.
 
 ## Assumed, never checked
 

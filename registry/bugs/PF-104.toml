@@ -1,0 +1,9 @@
+title = "A patch that crashes could pass the knob check, where the system saves crash dumps"
+severity = "medium"
+status = "fixed"
+lane = "S1 Backend"
+where = "`check` in `llm/knob_ends.py`"
+found = 2026-12-30
+closed = 2026-12-30
+closed_by = ["bf534eb"]
+note = "a crashed process isn't over until its dump is written, so the check ran out of time and said \"unchecked\", and the patch was loaded. CI found it. The check now turns dumps off for itself"
