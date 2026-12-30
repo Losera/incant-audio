@@ -5647,8 +5647,10 @@ bool switchTo(Session& s, int i)
 {
     auto& strip = s.editor.compareForTest();
     strip.pickButton(i).onClick();
+    // The strip hears of the new patch just before the engine lets audio into it.
     return pumpUntil([&] { return ! strip.isSwitching() && strip.playingIndex() == i
-                                  && s.processor.currentSource() == strip.version(i).code; });
+                                  && s.processor.currentSource() == strip.version(i).code
+                                  && s.processor.isDspReadyForTest(); });
 }
 
 void scenario68_twoVersions(const juce::File& tmp)
