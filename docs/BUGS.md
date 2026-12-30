@@ -3,7 +3,7 @@
 
 How to add or close one: `registry/README.md`.
 
-## Open (16)
+## Open (17)
 
 | ID | Title | Severity | Status | Lane | Where | Found | Closed by or note | Detail |
 |---|---|---|---|---|---|---|---|---|
@@ -23,6 +23,7 @@ How to add or close one: `registry/README.md`.
 | PF-084 | Two editors open on one processor race for the same compile callbacks | low | open | S3 Plugin UX | `PluginProcessor.h:284-288`, `PluginEditor.cpp` (callback assignments) | 2026-10-09 | — | [PF-084.md](../registry/bugs/PF-084.md) |
 | PF-086 | On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits | high | open | S4 Testing | `.github/workflows/test.yml:85`, `host/tools/pf_cpu_shim.cpp`, `host/tests/JitTargetTest.cpp` | 2026-10-29 | — | [PF-086.md](../registry/bugs/PF-086.md) |
 | PF-087 | The groq efficacy grid has one run per cell, and the reporting rule needs three | medium | open | S1 Backend | `bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` + its `.PROVENANCE.md`, `bench/run_efficacy_study.py`, `docs/BUGS.md` PF-031 (the closed noise-floor defect this was conflated with) | 2026-11-02 | — | [PF-087.md](../registry/bugs/PF-087.md) |
+| PF-105 | A project opened during a compile is saved as the old patch until its own compile ends | low | open | S1 Backend | `PluginProcessor.cpp` (`loadFaustCode`, where a compile that succeeds sets `currentFaustSource`) | 2026-12-30 | a patch asked for before the project was opened still commits itself as the source of record. The project replaces it a moment later, or when audio starts. Only a save in between is wrong. Found in the review of #168, and there before it |  |
 
 ## Resolved (87)
 
@@ -113,5 +114,5 @@ How to add or close one: `registry/README.md`.
 | PF-100 | Saving over a project from a newer version emptied it | medium | fixed | S1 Backend | `PluginForgeProcessor::setStateInformation` | 2026-12-29 | `test:host/tests/StatePersistenceTest.cpp::PF-100` (2026-12-30) · it was refused without a word, and the next save wrote an empty project over it; now it is written back unchanged and the window says why |  |
 | PF-101 | A knob at 0 could close the whole program | high | fixed | S1 Backend | `withoutRemainderByZero` in `host/Source/FaustEngine.cpp` | 2026-12-29 | `test:host/tests/OfflineRenderTest.cpp::checkRemainderByZero` (2026-12-30) · an integer % by a control became a CPU divide by zero, and the render check, which plays only the defaults, called the patch fine; an exported plugin is built another way and still has it |  |
 | PF-102 | On a busy computer the status line could stay at "JIT compiling" though the patch was playing | low | fixed | S3 Plugin UX | `PromptPanel::runGeneration` in `host/Source/PromptPanel.cpp` | 2026-12-30 | `cf04559` (2026-12-30) · the message was posted after the compile started, so a quick compile reported first; the warning about dropped source was lost too. No test forces the order: a 400 ms delay put there by hand made four EditorSessionTest checks fail before the fix |  |
-| PF-103 | A project opened before the host starts audio can replace a patch made since | low | fixed | S1 Backend | `waitingProject` in `host/Source/PluginProcessor.cpp` | 2026-12-30 | `8d4bf52` (2026-12-30) · the project waits for the first prepareToPlay, and nothing took it off the list. Now a patch that compiles after it, or another project, does. If the newer patch doesn't compile, the project still plays |  |
+| PF-103 | A project opened before the host starts audio can replace a patch made since | low | fixed | S1 Backend | `waitingProject` in `host/Source/PluginProcessor.cpp` | 2026-12-30 | `8d4bf52`, `1d426c0` (2026-12-30) · the project waits for the first prepareToPlay, and nothing took it off the list. Now a patch that compiles after it, or another project, does. If the newer patch doesn't compile, the project still plays |  |
 | PF-104 | A patch that crashes could pass the knob check, where the system saves crash dumps | medium | fixed | S1 Backend | `check` in `llm/knob_ends.py` | 2026-12-30 | `bf534eb` (2026-12-30) · a crashed process isn't over until its dump is written, so the check ran out of time and said "unchecked", and the patch was loaded. CI found it. The check now turns dumps off for itself |  |
