@@ -3,7 +3,7 @@
 
 How to add or close one: `registry/README.md`.
 
-## Open (17)
+## Open (16)
 
 | ID | Title | Severity | Status | Lane | Where | Found | Closed by or note | Detail |
 |---|---|---|---|---|---|---|---|---|
@@ -20,12 +20,11 @@ How to add or close one: `registry/README.md`.
 | PF-075 | A chord played on the monophonic engine sounded like up to five voices | low | open | S3 Plugin UX | `host/Source/FaustEngine.cpp:547-562` | 2026-08-28 | — | [PF-075.md](../registry/bugs/PF-075.md), [PF-072-073-074-075.md](../registry/bugs/PF-072-073-074-075.md) |
 | PF-079 | The compile gate overstates success: 11 to 14 points fewer patches render safely than compile | high | open | S1 Backend | `bench/render_oracle.py`, `bench/score_efficacy_render.py`, `docs/records/efficacy-adversarial-review-2026-09-23.md` §B1, `/usr/share/faust/basics.lib:163,1888`, `/usr/share/faust/maths.lib:276`, `bench/results/oracle_20261014_session_kit.json` | 2026-09-23 | — | [PF-079.md](../registry/bugs/PF-079.md) |
 | PF-081 | Showing the model its failed program on a retry is not proven to rescue more patches | high | open | S1 Backend | `bench/repair_ab_core.py:107`, `llm/generate.py:297-302,560,568` | 2026-09-24 | — | [PF-081.md](../registry/bugs/PF-081.md) |
-| PF-083 | No test finishes a compile while the plugin window is closed and then reopens it | medium | open | S3 Plugin UX | `PluginEditor.cpp:536-550` (destructor), `:272,293` (callback assignments) | 2026-10-09 | — | [PF-083.md](../registry/bugs/PF-083.md) |
 | PF-084 | Two editors open on one processor race for the same compile callbacks | low | open | S3 Plugin UX | `PluginProcessor.h:284-288`, `PluginEditor.cpp` (callback assignments) | 2026-10-09 | — | [PF-084.md](../registry/bugs/PF-084.md) |
 | PF-086 | On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits | high | open | S4 Testing | `.github/workflows/test.yml:85`, `host/tools/pf_cpu_shim.cpp`, `host/tests/JitTargetTest.cpp` | 2026-10-29 | — | [PF-086.md](../registry/bugs/PF-086.md) |
 | PF-087 | The groq efficacy grid has one run per cell, and the reporting rule needs three | medium | open | S1 Backend | `bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` + its `.PROVENANCE.md`, `bench/run_efficacy_study.py`, `docs/BUGS.md` PF-031 (the closed noise-floor defect this was conflated with) | 2026-11-02 | — | [PF-087.md](../registry/bugs/PF-087.md) |
 
-## Resolved (83)
+## Resolved (84)
 
 | ID | Title | Severity | Status | Lane | Where | Found | Closed by or note | Detail |
 |---|---|---|---|---|---|---|---|---|
@@ -98,6 +97,7 @@ How to add or close one: `registry/README.md`.
 | PF-078 | The `UiDesignGallery` harness sent a live LLM request for every fixture | medium | fixed | S4 Testing | `host/Source/PromptPanel.cpp:786`, `host/tests/UiDesignGallery.cpp` | 2026-09-08 | — | [PF-078.md](../registry/bugs/PF-078.md) |
 | PF-080 | Both published reproduction paths for the faust-rs study were broken for an outside reader | high | fixed | S1 Backend | `bench/repair_ab_repro/Dockerfile`, `bench/issue26/README.md` | 2026-09-24 | 2026-09-24 | [PF-080.md](../registry/bugs/PF-080.md) |
 | PF-082 | Reopening the plugin window in a VST3 host loses the generated grid and face | high | fixed | S3 Plugin UX | `PluginEditor.cpp` (`rebuildGridAndFace`, constructor), `PluginEditor.h`, `PluginProcessor.h:333-342,480+`, `PluginProcessor.cpp` (compile-success critical section) | 2026-10-09 | 2026-10-09 | [PF-082.md](../registry/bugs/PF-082.md) |
+| PF-083 | A compile that finishes while the plugin window is closed was lost when it reopened | medium | fixed | S3 Plugin UX | `PluginEditor.cpp:536-550` (destructor), `:272,293` (callback assignments) | 2026-10-09 | `test:host/tests/EditorSessionTest.cpp::scenario77_compileWhileTheWindowIsClosed` (2026-12-30) | [PF-083.md](../registry/bugs/PF-083.md) |
 | PF-085 | Nothing stops a patch from declaring a resonance or Q minimum of 0 | medium | fixed | S1 Backend | `host/Source/ParamMap.h:130`, `bench/repro/pf074/sweep_driver.cpp`, `/usr/share/faust/filters.lib:2185-2193` | 2026-10-18 | `test:tests/test_knob_ends.py::test_it_finds_what_breaks_and_where` (2026-12-30) | [PF-085.md](../registry/bugs/PF-085.md) |
 | PF-089 | Two plugin instances compiling at the same time crash the process | high | fixed | S1 Backend | `host/Source/FaustEngine.cpp` constructor | 2026-12-21 | `b72fee9` (2026-12-21) · #130, constructor move in #133 | [PF-089.md](../registry/bugs/PF-089.md) |
 | PF-090 | Generator, UI-face and Soundfetch runs closed one file descriptor twice | medium | fixed | S1 Backend | `host/Source/Subprocess.h` | 2026-12-21 | `98209f0` (2026-12-21) · #130 | [PF-090.md](../registry/bugs/PF-090.md) |
