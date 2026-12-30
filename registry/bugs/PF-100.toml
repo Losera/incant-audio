@@ -1,0 +1,9 @@
+title = "Saving over a project from a newer version emptied it"
+severity = "medium"
+status = "fixed"
+lane = "S1 Backend"
+where = "`PluginForgeProcessor::setStateInformation`"
+found = 2026-12-29
+closed = 2026-12-30
+closed_by = ["test:host/tests/StatePersistenceTest.cpp::PF-100"]
+note = "it was refused without a word, and the next save wrote an empty project over it; now it is written back unchanged and the window says why"
