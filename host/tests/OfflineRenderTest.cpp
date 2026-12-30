@@ -1039,7 +1039,8 @@ constexpr const char* kHeldSine  = "import(\"stdfaust.lib\");\n"
 
 // An integer % by a knob at 0 stopped the whole program with SIGFPE, so without
 // the guard this test doesn't fail here: it dies here. The first patch checks the
-// numbers, the second a remainder that differs on every sample, the third INT_MIN % -1.
+// numbers, the others a remainder that differs on every sample, one that is never
+// negative, and INT_MIN % -1.
 void checkRemainderByZero()
 {
     std::printf("  --- integer % by a knob ---\n\n");
@@ -1072,6 +1073,13 @@ void checkRemainderByZero()
         check(! s.anyNaN && s.rms < 1.0e-3f,
               "and is silent at 0, with the program still running (rms " + juce::String(s.rms, 7) + ")");
     }
+
+    // Clamped at 0, the usual way to keep a knob in range: the optimiser then sees that
+    // nothing is negative and picks LLVM's other remainder instruction.
+    check(loadAndAwait(p, knob + "process = _,_ : par(i,2,*(float((+(1)~_ : &(1023)) % max(0,s))/16));"),
+          "a remainder that is never negative is live");
+    check(levelAt(8).rms > 0.01f, "it is heard at 8");
+    check(levelAt(0).rms < 1.0e-3f, "and is silent at 0");
 
     check(loadAndAwait(p, knob + "m = (-2147483647) - (s != 99);\n"
                                  "process = _,_ : par(i,2,*(float(1 + m % s)));"), "INT_MIN over a knob is live");

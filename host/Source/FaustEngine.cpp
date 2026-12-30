@@ -839,38 +839,40 @@ void FaustEngine::workerLoop()
 }
 
 // ── No remainder by zero ────────────────────────────────────────────────────
-// Faust's integer % becomes LLVM's `srem`. By 0 that is undefined
+// Faust's integer % becomes LLVM's `srem`, or `urem` once the optimiser has proved that
+// nothing is negative. By 0 both are undefined
 // (https://llvm.org/docs/LangRef.html#srem-instruction), and on x86 the CPU raises
-// SIGFPE, which closes the whole host. So does INT_MIN % -1. A knob that reaches 0 is
+// SIGFPE, which closes the whole host. So does INT_MIN srem -1. A knob that reaches 0 is
 // enough, so nothing seen at the patch's defaults can rule it out.
 //
-// Rewrites every srem whose divisor isn't a safe constant to use 1 in place of 0 and -1.
-// The result is then 0: right for -1, and quiet for 0. Faust's integer / needs nothing,
-// because it divides floats. Returns "" when there is nothing to change.
+// Makes every one whose divisor isn't a safe constant use 1 in place of 0 (and of -1 in
+// srem, where the answer is 0 either way). % by 0 is then 0. Faust's integer / needs
+// nothing, because it divides floats. Vector forms are not looked for: x86 can't divide
+// integers in vectors, so LLVM leaves these scalar. Returns "" when nothing needs changing.
 static std::string withoutRemainderByZero(const std::string& ir)
 {
-    static const std::string kOp = " = srem i";
     std::istringstream lines(ir);
     std::string out, line;
     bool changed = false;
     while (std::getline(lines, line))
     {
         //   %13 = srem i32 %tmp17, %7
-        const auto op    = line.find(kOp);
-        const auto start = line.find_first_not_of(' ');
-        const auto comma = op == std::string::npos ? op : line.find(", ", op);
-        if (comma != std::string::npos && line[start] == '%')
+        std::istringstream words(line);
+        std::string result, equals, op, type, dividend;
+        words >> result >> equals >> op;
+        const bool isSigned = op == "srem";
+        if (result[0] == '%' && equals == "=" && (isSigned || op == "urem"))
         {
-            const auto type    = line.substr(op + kOp.size() - 1, line.find(' ', op + kOp.size()) - op - kOp.size() + 1);
-            const auto from    = comma + 2;
+            words >> type >> dividend;
+            const auto from    = line.find(", ") + 2;
             const auto divisor = line.substr(from, line.find(',', from) - from);
-            const bool safe    = divisor[0] != '%' && divisor != "0" && divisor != "-1";
-            if (! safe)
+            if (divisor[0] == '%' || divisor == "0" || (isSigned && divisor == "-1"))
             {
-                const auto name = "%pf" + line.substr(start + 1, op - start - 1);
-                out += "  " + name + ".a = add " + type + " " + divisor + ", 1\n"
-                     + "  " + name + ".b = icmp ult " + type + " " + name + ".a, 2\n"
-                     + "  " + name + ".c = select i1 " + name + ".b, " + type + " 1, " + type + " " + divisor + "\n";
+                const auto name = "%pf" + result.substr(1);
+                out += isSigned ? "  " + name + ".a = add " + type + " " + divisor + ", 1\n"
+                                    + "  " + name + ".b = icmp ult " + type + " " + name + ".a, 2\n"
+                                : "  " + name + ".b = icmp eq " + type + " " + divisor + ", 0\n";
+                out += "  " + name + ".c = select i1 " + name + ".b, " + type + " 1, " + type + " " + divisor + "\n";
                 line.replace(from, divisor.size(), name + ".c");
                 changed = true;
             }
