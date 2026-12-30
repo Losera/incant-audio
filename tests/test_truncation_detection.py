@@ -207,7 +207,8 @@ class TestGenerateHandlesTruncation:
 
     def test_a_complete_response_is_unaffected(self):
         with patch.object(generate, "_call_api", return_value=FAUST), \
-             patch.object(generate, "validate_faust", return_value=(True, "")):
+             patch.object(generate, "validate_faust", return_value=(True, "")), \
+             patch.object(generate.knob_ends, "check", return_value={"status": "safe", "why": []}):
             payload = generate.generate_json({"prompt": "a filter"})
         # `kind` is additive, 2026-08-01; "a filter" routes to the effects prompt.
         assert payload == {"success": True, "faust_code": FAUST, "attempts": 1,
@@ -216,4 +217,6 @@ class TestGenerateHandlesTruncation:
                            # Additive with ADR-049 step 3: the host names who wrote it.
                            "provider": generate.DEFAULT_PROVIDER,
                            "model": generate.providers.resolve_model(
-                               generate.DEFAULT_PROVIDER)}
+                               generate.DEFAULT_PROVIDER),
+                           # Additive with PF-085: what the check at each knob's ends said.
+                           "knob_check": {"status": "safe", "why": []}}

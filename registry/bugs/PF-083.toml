@@ -1,7 +1,9 @@
-title = "No test finishes a compile while the plugin window is closed and then reopens it"
+title = "A compile that finishes while the plugin window is closed was lost when it reopened"
 severity = "medium"
-status = "open"
+status = "fixed"
 lane = "S3 Plugin UX"
 where = "`PluginEditor.cpp:536-550` (destructor), `:272,293` (callback assignments)"
 found = 2026-10-09
+closed = 2026-12-30
+closed_by = ["test:host/tests/EditorSessionTest.cpp::scenario77_compileWhileTheWindowIsClosed"]
 detail = ["PF-083.md"]

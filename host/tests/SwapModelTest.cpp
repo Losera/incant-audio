@@ -519,6 +519,7 @@ void FakeDsp::compute(int count, float** in, float** out)
 
 // ── libfaust's side of the header ───────────────────────────────────────────
 extern "C" bool startMTDSPFactories() { return true; }
+extern "C" const char* getCLibFaustVersion() { return "fake"; }
 llvm_dsp_factory* createDSPFactoryFromString(const std::string&, const std::string& code, int, const char*[],
                                              const std::string&, std::string& error, int)
 {
@@ -531,6 +532,8 @@ llvm_dsp_factory* createDSPFactoryFromString(const std::string&, const std::stri
     f->code = code;
     return f;
 }
+// Nothing to rewrite, so the engine keeps the factory it has.
+std::string writeDSPFactoryToIR(llvm_dsp_factory*) { return {}; }
 bool deleteDSPFactory(llvm_dsp_factory* f)
 {
     // The instances run code that the factory owns.
@@ -542,6 +545,7 @@ bool deleteDSPFactory(llvm_dsp_factory* f)
 }
 
 [[noreturn]] static void notFaked() { violated("the code under test calls a part of libfaust the fake doesn't have"); }
+llvm_dsp_factory* readDSPFactoryFromIR(const std::string&, const std::string&, std::string&, int) { notFaked(); }
 int llvm_dsp::getNumInputs() { notFaked(); }
 int llvm_dsp::getNumOutputs() { notFaked(); }
 void llvm_dsp::buildUserInterface(UI*) { notFaked(); }

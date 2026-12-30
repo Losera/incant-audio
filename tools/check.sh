@@ -16,6 +16,7 @@
 #   tools/check.sh full        ~4 min   before every push (warm build, 2026-11-26)
 #   tools/check.sh audio       full + corpus, not timed; after touching llm/ ($0)
 #   tools/check.sh generation  minutes  after touching a prompt, report-only ($0)
+#   tools/check.sh loops       ~2 min   what a user does, with things going wrong (built binaries, $0)
 #   tools/check.sh quota       minutes  only with explicit authorization    (quota)
 #
 #   fast/full/audio are cumulative: full runs fast, audio runs full.
@@ -568,6 +569,7 @@ case "${1:-}" in
   fast)       level_fast ;;
   full)       level_full ;;
   audio)      level_audio ;;
+  loops)      exec python tools/check_loops.py ;;
   quota)      shift; level_quota "${1:-}"; exit $? ;;
   generation) level_generation; exit $? ;;
   assumed)    level_assumed; exit $? ;;

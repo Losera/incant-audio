@@ -1,0 +1,9 @@
+title = "On a busy computer the status line could stay at \"JIT compiling\" though the patch was playing"
+severity = "low"
+status = "fixed"
+lane = "S3 Plugin UX"
+where = "`PromptPanel::runGeneration` in `host/Source/PromptPanel.cpp`"
+found = 2026-12-30
+closed = 2026-12-30
+closed_by = ["cf04559"]
+note = "the message was posted after the compile started, so a quick compile reported first; the warning about dropped source was lost too. No test forces the order: a 400 ms delay put there by hand made four EditorSessionTest checks fail before the fix"

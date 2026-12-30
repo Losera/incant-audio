@@ -1456,12 +1456,18 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
 
         if (jsonLine.isEmpty())
         {
-            juce::MessageManager::callAsync([safeThis, raw, exitCode]
+            // The child says 255 when it can't run the program at all (Subprocess::start).
+            const auto status = exitCode == 255 && raw.isEmpty()
+                ? "Can't run " + pythonExe + ". Install Python 3.11 or newer, then run install.sh again."
+                : raw.contains("ModuleNotFoundError")
+                    ? juce::String("Python is missing packages that generation needs. Run install.sh again.")
+                    : "Error: generator produced no result (exit " + juce::String(exitCode) + ").";
+            juce::MessageManager::callAsync([safeThis, raw, exitCode, status]
             {
                 if (safeThis == nullptr) return;
                 safeThis->stopWorking();
                 safeThis->setError("No JSON in generator output (exit code " + juce::String(exitCode) + ") — full output:\n\n" + raw);
-                safeThis->statusLabel.setText("Error: generator produced no result (exit " + juce::String(exitCode) + ").",
+                safeThis->statusLabel.setText(status,
                                               juce::dontSendNotification);
                 safeThis->generateButton.setEnabled(true);
             });
@@ -1494,6 +1500,8 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         // generate.py, which is why the default is empty and statusForReason()
         // falls back to the generic text rather than asserting.
         auto reason = parsed.getProperty("reason", juce::String()).toString();
+        // The setup is at fault, and this is the one thing to do (llm/setup_check.py).
+        const auto fix = parsed.getProperty("fix", {}).toString();
         // Additive (2026-08-13): present only when reason == "rate_limited",
         // per generate.py's _failure(). 0.0 on any older generate.py or any
         // other reason -- statusForReason() falls back to generic wording.
@@ -1526,7 +1534,7 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
             const bool targetMismatch = reason == "target_mismatch";
             juce::MessageManager::callAsync(
                 [safeThis, success, recommendation, resolvedProvider, resolvedModel,
-                 errorMsg, targetMismatch]
+                 errorMsg, targetMismatch, fix]
                 {
                     if (safeThis == nullptr) return;
                     safeThis->stopWorking();
@@ -1547,7 +1555,7 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
                         safeThis->setError(message);
                         safeThis->statusLabel.setText(targetMismatch
                                                           ? "Wrong Incant Audio target."
-                                                          : "Recommendation failed.",
+                                                          : fix.isNotEmpty() ? fix : juce::String("Recommendation failed."),
                                                       juce::dontSendNotification);
                         if (safeThis->onRecommendationFailure)
                             safeThis->onRecommendationFailure(message, ! targetMismatch,
@@ -1559,7 +1567,7 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
 
         if (! success || faustCode.isEmpty())
         {
-            juce::MessageManager::callAsync([safeThis, errorMsg, reason, exitCode, priorSourceRefused, retryAfterSeconds]
+            juce::MessageManager::callAsync([safeThis, errorMsg, reason, exitCode, priorSourceRefused, retryAfterSeconds, fix]
             {
                 if (safeThis == nullptr) return;
                 safeThis->stopWorking();
@@ -1589,7 +1597,7 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
                 safeThis->statusLabel.setText(
                     priorSourceRefused
                         ? "Prior patch too large for Add - choose Redo, or simplify the patch."
-                        : statusForReason(reason, retryAfterSeconds),
+                        : fix.isNotEmpty() ? fix : statusForReason(reason, retryAfterSeconds),
                     juce::dontSendNotification);
                 safeThis->generateButton.setEnabled(true);
                 // No target_mismatch handling here: ADR-033 condition 2 scoped
@@ -1615,7 +1623,29 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         // DAW-saved session persists what was asked for, not just the code.
         // `mode` is the one captured at submit (see submitPrompt), not a fresh
         // read of the toggle.
+
+        // Posted before the compile starts. After it, a quick compile could report first, and
+        // this would then overwrite "DSP live" and arrive too late with the warnings.
         //
+        // UI components must only be touched on the message thread. lastPriorSourceDropped
+        // is also a message-thread member: it is written HERE, inside the callAsync, and
+        // read by the shell on the same thread (priorSourceDroppedForTest()).
+        juce::MessageManager::callAsync([safeThis, faustCode, priorSourceDropped, parsed]
+        {
+            if (safeThis == nullptr) return;
+            // generateButton re-enables here, when the subprocess returns; the JIT
+            // compile is still running on FaustEngine's compile thread. True ready
+            // status arrives via onFaustCompileSuccess, routed to setStatus() by the
+            // shell. The progress animation belongs to the subprocess phase, so it
+            // stops now even though the JIT swap has not landed yet.
+            safeThis->stopWorking();
+            safeThis->generateButton.setEnabled(true);
+            safeThis->lastPriorSourceDropped = priorSourceDropped;
+            safeThis->noteKnobCheck(parsed);
+            safeThis->statusLabel.setText("JIT compiling: " +
+                faustCode.substring(0, 40) + "...", juce::dontSendNotification);
+        });
+
         // A new patch can have a second version, so its request is kept, with what the
         // answer added. Add and Redo change a patch the user already has: those get none.
         // Posted first, so it is there before the compile reports back.
@@ -1641,28 +1671,29 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         firstLoad = proc.loadFaustCode(faustCode, juce::String(prompt), mode,
                                        resolvedFamily, familySource);
         first.unlock();
-
-        // UI components must only be touched on the message thread. lastPriorSourceDropped
-        // is also a message-thread member: it is written HERE, inside the callAsync, and
-        // read by the shell on the same thread (priorSourceDroppedForTest()).
-        juce::MessageManager::callAsync([safeThis, faustCode, priorSourceDropped]
-        {
-            if (safeThis == nullptr) return;
-            // generateButton re-enables here, when the subprocess returns; the JIT
-            // compile is still running on FaustEngine's compile thread. True ready
-            // status arrives via onFaustCompileSuccess, routed to setStatus() by the
-            // shell. The progress animation belongs to the subprocess phase, so it
-            // stops now even though the JIT swap has not landed yet.
-            safeThis->stopWorking();
-            safeThis->generateButton.setEnabled(true);
-            safeThis->lastPriorSourceDropped = priorSourceDropped;
-            safeThis->statusLabel.setText("JIT compiling: " +
-                faustCode.substring(0, 40) + "...", juce::dontSendNotification);
-        });
     }   // `child` (and its registration) go out of scope here
 }
 
 // ── Status / error surfaces ─────────────────────────────────────────────────
+void PromptPanel::noteKnobCheck(const juce::var& response)
+{
+    const auto check = response.getProperty("knob_check", {});
+    const auto* why  = check.getProperty("why", {}).getArray();
+    const auto source = response.getProperty("faust_code", {}).toString();
+    knobWarnings.erase(source);   // the last word on a patch is the one that counts
+    if (check.getProperty("status", {}).toString() != "unsafe" || why == nullptr || why->isEmpty())
+        return;
+    if (knobWarnings.size() > 50)   // nobody goes back that far
+        knobWarnings.clear();
+    knobWarnings[source] = why->getFirst().toString();
+}
+
+juce::String PromptPanel::knobWarning(const juce::String& source) const
+{
+    const auto found = knobWarnings.find(source);
+    return found != knobWarnings.end() ? found->second : juce::String();
+}
+
 void PromptPanel::setStatus(const juce::String& text)
 {
     statusLabel.setText(text, juce::dontSendNotification);

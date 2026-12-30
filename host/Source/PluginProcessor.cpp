@@ -241,6 +241,7 @@ PluginForgeProcessor::createParameterLayout()
 void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     preparedSampleRate.store(sampleRate, std::memory_order_relaxed);
+    events.add("audio started, " + juce::String(sampleRate) + " Hz, blocks of " + juce::String(samplesPerBlock));
     faustEngine.prepare(sampleRate, samplesPerBlock);
     outputGuard.prepare(sampleRate);
 
@@ -297,6 +298,7 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 void PluginForgeProcessor::releaseResources()
 {
     // Nothing to free, and the patch must still be there when the host starts again.
+    events.add("audio stopped");
 }
 
 bool PluginForgeProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -762,6 +764,9 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
     const int asked = comparison.load();
     const std::lock_guard<std::mutex> order(loadOrder);
     const int load = ++loadsAsked;
+    events.add("load " + juce::String(load)
+               + (mode == LoadMode::Fresh ? ": a new patch" : mode == LoadMode::Iterate ? ": a changed patch"
+                                                                                        : ": a patch from a project"));
     faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, resume, asked, load]
                                    (const FaustEngine::ParamList& params,
                                     const std::string& error) {
@@ -864,6 +869,8 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             // getStateInformation() on the message thread.
             {
                 std::lock_guard<std::mutex> lock(metaMutex);
+                newerProject.reset();
+                failedSource.clear();
                 currentFaustSource = faustCode;
                 currentPrompt      = prompt;
                 currentGenerationFamily = resolvedFamily;
@@ -952,6 +959,7 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             if (onFaustCompileSuccess)
                 onFaustCompileSuccess(paramPool.publishedSlots());
 
+            events.add("load " + juce::String(load) + " is playing, " + juce::String(mappedSlotCountForTest()) + " controls");
             // PF-074 follow-on: which LoadMode + prompt drove this compile was
             // invisible anywhere outside the editor's own in-memory state. One
             // line, after the swap is fully committed, so a live log can answer
@@ -980,6 +988,11 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             // alias is then removed. In practice the editor sets exactly one, so
             // this is a single delivery today, not a double-notify.
             const juce::String errStr(error);
+            events.add("load " + juce::String(load) + " didn't compile");
+            {
+                std::lock_guard<std::mutex> lock(metaMutex);
+                failedSource = faustCode;
+            }
             if (onFaustCompileFailure)
                 onFaustCompileFailure(errStr, faustCode);
             if (onFaustCompileError)
@@ -1159,11 +1172,28 @@ FaustEngine::ParamList PluginForgeProcessor::lastPublishedParamsForReplay() cons
 
 void PluginForgeProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    events.add("project saved");
+    writeState(destData);
+}
+
+juce::String PluginForgeProcessor::lastFailedSource() const
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return failedSource;
+}
+
+void PluginForgeProcessor::writeState(juce::MemoryBlock& destData)
+{
     juce::ValueTree root(kStateRootTag);
     root.setProperty(kSchemaVersionId, kStateSchemaVersion, nullptr);
 
     {
         std::lock_guard<std::mutex> lock(metaMutex);
+        if (! newerProject.isEmpty())
+        {
+            destData = newerProject;
+            return;
+        }
         root.setProperty(kFaustSourceId, currentFaustSource, nullptr);
         root.setProperty(kPromptId,      currentPrompt,      nullptr);
         root.setProperty(kGenerationFamilyId, currentGenerationFamily, nullptr);
@@ -1245,7 +1275,18 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         return;   // not our blob, or a foreign one — do not misread it.
 
     const int version = root.getProperty(kSchemaVersionId, 0);
-    if (version < 1 || version > kStateSchemaVersion)
+    events.add("project opened, format " + juce::String(version));
+    if (version > kStateSchemaVersion)
+    {
+        // Saved by a newer build. The host will ask for the state back when it saves, so
+        // keep this to give back, or that save would replace the project with an empty
+        // one (PF-100). A patch that is already here is not given up for it.
+        std::lock_guard<std::mutex> lock(metaMutex);
+        if (currentFaustSource.isEmpty())
+            newerProject.replaceAll(data, static_cast<size_t>(sizeInBytes));
+        return;
+    }
+    if (version < 1)
         return;   // unknown version: refuse rather than guess at the layout.
 
     // Restore the 64 macro values. replaceState() updates the APVTS tree in a
@@ -1374,8 +1415,12 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
 
     {
         std::lock_guard<std::mutex> lock(metaMutex);
+        newerProject.reset();
         currentFaustSource = source;
         currentPrompt      = prompt;
+        // With the source, not when it compiles: the host can save before that, and the
+        // compile can fail. The values are already this project's (PF-099).
+        currentSlotIds     = saved->slotIds;
         currentGenerationFamily = family;
         currentGenerationFamilySource = familySource;
         currentUiStyle     = style;
@@ -1429,6 +1474,12 @@ juce::String PluginForgeProcessor::currentSource() const
 {
     std::lock_guard<std::mutex> lock(metaMutex);
     return currentFaustSource;
+}
+
+bool PluginForgeProcessor::holdsNewerProject() const
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return ! newerProject.isEmpty();
 }
 
 juce::String PluginForgeProcessor::livePrompt() const

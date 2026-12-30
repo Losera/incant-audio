@@ -6,7 +6,8 @@ on:
   pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # On main each commit keeps its run: a release waits for the one of its own commit.
+  group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -54,6 +55,14 @@ jobs:
           # why they live here and not in requirements.txt — same packages the
           # render-oracle job below installs for itself.
           pip install numpy scipy
+
+      - name: Install the sandbox that tools/replay_report.sh needs
+        timeout-minutes: 3
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y -qq --no-install-recommends install bubblewrap
+          # Ubuntu 24.04 stops ordinary programs from making a sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Run unit tests (no API key or faust compiler required)
         run: pytest tests/ -m "not integration" -v
@@ -240,6 +249,7 @@ jobs:
           pip install numpy scipy
           python bench/render_oracle.py --self-test
           pytest tests/test_render_oracle.py -v
+          pytest tests/test_knob_ends.py -v
 
       # Pinned to the JUCE version verified working locally (2026-07-18 full
       # build): the local checkout at ~/JUCE is tag 7.0.9. Cache key includes
@@ -581,6 +591,11 @@ jobs:
             exit 1
           fi
           timeout 300 xvfb-run -a env LD_PRELOAD="$PF_LD_PRELOAD" "$BIN"
+
+      # The same programs once more, read the other way round: does every row of the table of
+      # what a user does still have its check? About 3 minutes.
+      - name: Run the six loops, with things going wrong
+        run: python tools/check_loops.py build-ci
 
       - name: Upload editor snapshots
         if: always()

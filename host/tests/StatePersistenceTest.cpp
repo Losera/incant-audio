@@ -16,10 +16,12 @@
 //   ./build/StatePersistenceTest_artefacts/Debug/StatePersistenceTest
 
 #include "../Source/PluginProcessor.h"
+#include "AwaitDspReady.h"
 #include <chrono>
 #include <cmath>
 #include <atomic>
 #include <condition_variable>
+#include <map>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -456,6 +458,186 @@ int main()
         f.setStateInformation(futureBlob.getData(), static_cast<int>(futureBlob.getSize()));
         checkNear(getSlot(f, 0), 0.25f, "unknown idScheme: values still restored");
         checkNear(getSlot(f, 3), 0.42f, "unknown idScheme: second value still restored");
+    }
+
+    // ── PF-099: a save at any moment after a load keeps every knob on its parameter ──
+    // Hosts save whenever they like: straight after opening, before audio starts, or with a
+    // patch that no longer compiles. After an Add the knobs are not in the order a fresh
+    // compile would give them, so a save that loses the map hands each value to another knob.
+    {
+        std::printf("\nPF-099 — saving before the restored patch has compiled\n");
+
+        const juce::String two = "process = _*(hslider(\"Zeta\",0.5,0,1,0.001)*hslider(\"Mid\",0.5,0,1,0.001));";
+        const juce::String three = "process = _*(hslider(\"Zeta\",0.5,0,1,0.001)*hslider(\"Mid\",0.5,0,1,0.001)"
+                                   "*hslider(\"Alpha\",0.5,0,1,0.001));";
+        const auto save = [](PluginForgeProcessor& p)
+        {
+            juce::MemoryBlock b;
+            p.getStateInformation(b);
+            return b;
+        };
+        const auto open = [](PluginForgeProcessor& p, const juce::MemoryBlock& b)
+        { p.setStateInformation(b.getData(), static_cast<int>(b.getSize())); };
+
+        PluginForgeProcessor::SlotValues wanted;
+        juce::MemoryBlock project;
+        {
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 512);
+            check(loadAndAwaitCompile(p, two, "a gain")
+                      && loadAndAwaitCompile(p, three, "a gain", PluginForgeProcessor::LoadMode::Iterate),
+                  "a patch, then an Add that brings a new knob");
+            const auto ids = p.slotIdsForTest();
+            const std::map<std::string, float> positions { { "zeta", 0.9f }, { "mid", 0.1f }, { "alpha", 0.33f } };
+            for (size_t i = 0; i < ids.size(); ++i)
+                for (const auto& [name, value] : positions)
+                    if (ids[i].find(name) != std::string::npos)
+                        p.apvts.getParameter(ParamPool::slotId(static_cast<int>(i)))->setValueNotifyingHost(value);
+            wanted = p.currentSlotValues();
+            check(wanted.size() == 3 && ids[0].find("alpha") == std::string::npos,
+                  "three knobs, not in the order a fresh compile gives them");
+            project = save(p);
+        }
+
+        const auto reopened = [&](const juce::MemoryBlock& b)
+        {
+            PluginForgeProcessor p;
+            open(p, b);
+            p.prepareToPlay(48000.0, 512);
+            return awaitDspReady(p, 15000) ? p.currentSlotValues() : PluginForgeProcessor::SlotValues {};
+        };
+        check(reopened(project) == wanted, "control: an ordinary reopen keeps all three");
+
+        {
+            PluginForgeProcessor p;
+            open(p, project);
+            check(reopened(save(p)) == wanted, "saved before the host started audio");
+        }
+        {
+            // The same three knobs are live in another order, so the map to lose is a wrong
+            // one, not an empty one.
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 512);
+            check(loadAndAwaitCompile(p, three, "a gain"), "another patch is playing");
+            // Called inside setStateInformation, just before the compile is asked for. A save
+            // after it returns would sometimes be too late to test this.
+            juce::MemoryBlock during;
+            p.onUiStyleChanged = [&](const juce::String&) { during = save(p); };
+            open(p, project);
+            check(reopened(during) == wanted, "saved while the project was still compiling");
+        }
+        {
+            // The patch does not compile here (another Faust version, say), so nothing ever
+            // rebuilds the map. The next machine must still get it.
+            auto xml = juce::AudioProcessor::getXmlFromBinary(project.getData(), static_cast<int>(project.getSize()));
+            xml->setAttribute("faustSource", "process = no.such;");
+            juce::MemoryBlock broken;
+            juce::AudioProcessor::copyXmlToBinary(*xml, broken);
+            PluginForgeProcessor p;
+            std::atomic<bool> failed { false };
+            p.onFaustCompileFailure = [&](const juce::String&, const juce::String&) { failed = true; };
+            p.prepareToPlay(48000.0, 512);
+            open(p, broken);
+            for (int i = 0; i < 1500 && ! failed; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            check(failed, "the patch does not compile");
+            auto again = save(p);
+            xml = juce::AudioProcessor::getXmlFromBinary(again.getData(), static_cast<int>(again.getSize()));
+            check(xml->getStringAttribute("faustSource") == "process = no.such;", "its source is kept");
+            xml->setAttribute("faustSource", three);
+            juce::AudioProcessor::copyXmlToBinary(*xml, again);
+            check(reopened(again) == wanted, "and so is every knob");
+        }
+    }
+
+    // ── PF-100: a project from a newer version survives being opened and saved here ──
+    {
+        std::printf("\nPF-100 — a project from a newer version\n");
+
+        juce::MemoryBlock newer, saved;
+        {
+            PluginForgeProcessor donor;
+            check(loadAndAwaitCompile(donor, kSource, kPrompt), "donor compiled");
+            juce::MemoryBlock b;
+            donor.getStateInformation(b);
+            auto xml = juce::AudioProcessor::getXmlFromBinary(b.getData(), static_cast<int>(b.getSize()));
+            xml->setAttribute("schemaVersion", 99);
+            xml->setAttribute("somethingNew", "keep me");
+            juce::AudioProcessor::copyXmlToBinary(*xml, newer);
+        }
+        const auto open = [](PluginForgeProcessor& p, const juce::MemoryBlock& b)
+        { p.setStateInformation(b.getData(), static_cast<int>(b.getSize())); };
+
+        PluginForgeProcessor p;
+        open(p, newer);
+        check(p.holdsNewerProject(), "the window can say why nothing plays");
+        p.getStateInformation(saved);
+        check(saved == newer, "saving writes the project back exactly as it came");
+
+        PluginForgeProcessor q;
+        open(q, saved);
+        const char garbage[] = "not a valid blob at all";
+        q.setStateInformation(garbage, (int) sizeof(garbage));
+        q.getStateInformation(saved);
+        check(saved == newer, "junk from the host doesn't lose it either");
+
+        check(loadAndAwaitCompile(q, kSource, "a new patch"), "the user makes a new patch instead");
+        q.getStateInformation(saved);
+        check(! q.holdsNewerProject() && saved != newer, "then the new patch is what gets saved");
+
+        // A patch the user can hear is never swapped for one that can't be opened.
+        open(q, newer);
+        q.getStateInformation(saved);
+        check(! q.holdsNewerProject() && saved != newer, "a patch that is playing is still what gets saved");
+
+        juce::MemoryBlock empty;
+        PluginForgeProcessor().getStateInformation(empty);
+        PluginForgeProcessor r;
+        open(r, newer);
+        open(r, empty);
+        r.getStateInformation(saved);
+        check(! r.holdsNewerProject() && saved != newer, "opening another project lets go of it");
+    }
+
+    // ── A restart of audio must not bring the opened project back ────────────
+    // A project opened before audio starts is compiled by the first prepareToPlay. Hosts
+    // call that again after a stop, and it loaded the project again, over a newer patch.
+    {
+        std::printf("\nAudio restarted after a new patch replaced the opened project\n");
+
+        juce::MemoryBlock project;
+        {
+            PluginForgeProcessor donor;
+            check(loadAndAwaitCompile(donor, kSource, kPrompt), "donor compiled");
+            donor.getStateInformation(project);
+        }
+
+        PluginForgeProcessor p;
+        p.setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+        p.prepareToPlay(48000.0, 512);
+        check(awaitDspReady(p, 15000), "the project plays");
+
+        const juce::String newer = "process = _*0.5;";
+        check(loadAndAwaitCompile(p, newer, "a newer patch"), "a new patch replaces it");
+
+        p.releaseResources();
+        p.prepareToPlay(48000.0, 512);
+
+        // The load is logged as it is asked for, so this needs no waiting.
+        const auto projectLoads = [&p]
+        {
+            int n = 0;
+            for (const auto& line : p.events.lines())
+                n += line.contains(": a patch from a project") ? 1 : 0;
+            return n;
+        };
+        check(projectLoads() == 1, "the restart does not load the project again");
+
+        // If it did, give that compile time to take the new patch away.
+        for (int i = 0; i < 1500 && projectLoads() > 1 && p.currentSourceForTest() == newer; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        check(p.currentSourceForTest() == newer, "the new patch is still the one playing");
+        check(p.currentPromptForTest() == "a newer patch", "and its prompt is still the one saved");
     }
 
     // ── Corrupt / foreign blobs leave state untouched ────────────────────────
