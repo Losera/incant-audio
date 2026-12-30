@@ -419,6 +419,11 @@ void PluginForgeEditor::patchFailed(const juce::String& error, const juce::Strin
             return;
         }
     }
+    if (error == PluginForgeProcessor::kDroppedForProject)
+    {
+        promptPanel.setStatus(error);
+        return;
+    }
     promptPanel.setStatus("The new patch didn't compile.");
     // What was ATTEMPTED, not the source of record: PF-022 keeps
     // currentSource() at the last patch that compiled, and the marked line

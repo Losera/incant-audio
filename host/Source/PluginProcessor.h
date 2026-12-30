@@ -205,6 +205,9 @@ public:
     // result this is.
     int loadReporting() const { return reporting.load(); }
 
+    // The error of a patch that is dropped for a project without a patch of its own.
+    static constexpr const char* kDroppedForProject = "Another project was opened before the new patch had compiled.";
+
     // How the last load ended, for a window that opens after it. An empty error means it
     // is playing. Nothing if a window has heard of it already.
     struct LoadReport { int load = 0; juce::String error, source; };
@@ -636,6 +639,8 @@ private:
     std::optional<WaitingProject> waitingProject;
     std::atomic<bool> prepared { false };
     int loadsFinished = 0;              // the number of the last one; guarded by metaMutex
+    int loadsBeforeProject = 0;         // the loads up to this one are older than the project; guarded by metaMutex
+    bool wantedAfterProject(int load, const juce::String& source);
     LoadReport lastReport;              // guarded by metaMutex
     int lastHeard = 0;                  // the newest load a window has heard of; guarded by metaMutex
     std::unique_ptr<GenerationWorker> generator;

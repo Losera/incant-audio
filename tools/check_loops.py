@@ -71,6 +71,8 @@ LOOPS: dict[str, list[tuple[str, ...]]] = {
         ("the project is from a newer version", EDITOR, "the window says what to do"),
         ("the saved patch doesn't compile", STATE, "and so is every knob"),
         ("it is saved during a compile", STATE, "saved while the project was still compiling"),
+        ("a project is opened during a compile", STATE, "an older patch never takes its place",
+         "nothing plays, and the reason is told"),
         ("a new patch comes before audio starts", STATE, "it stays when audio starts",
          "also if it was still compiling then", "also if that was only known after audio started"),
     ],

@@ -1,7 +1,9 @@
 title = "A patch still compiling when another project is opened can take its place"
 severity = "medium"
-status = "open"
+status = "fixed"
 lane = "S1 Backend"
 where = "`PluginProcessor.cpp` (`loadFaustCode`, where a compile that succeeds sets `currentFaustSource`)"
 found = 2026-12-30
-note = "a patch asked for before the project was opened still commits itself as the source of record. The project replaces it a moment later, or when audio starts. Until then a save keeps the old patch. If the project opened is empty, nothing replaces it: the old patch plays on and is saved. Found in the review of #168, and there before it"
+closed = 2026-12-30
+closed_by = ["test:host/tests/StatePersistenceTest.cpp::an older patch never takes its place"]
+note = "a patch asked for before the project was opened became the patch to save. The project replaced it a moment later, but a save in between kept the old one, and nothing replaced it if the project was empty. Now it is dropped once it has compiled. If the project brings no patch of its own, the window says why the new one didn't come. Found in the review of #168"

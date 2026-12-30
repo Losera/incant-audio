@@ -798,7 +798,7 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
                                           n);
 }
 
-void FaustEngine::compile(const juce::String& faustCode, CompileCallback cb)
+void FaustEngine::compile(const juce::String& faustCode, CompileCallback cb, std::function<bool()> stillWanted)
 {
     {
         std::lock_guard<std::mutex> lock(jobMutex);
@@ -810,6 +810,7 @@ void FaustEngine::compile(const juce::String& faustCode, CompileCallback cb)
         // backlog of prompts the user has already abandoned.
         pendingCode = faustCode.toStdString();
         pendingCb   = std::move(cb);
+        pendingWanted = std::move(stillWanted);
         hasJob      = true;
 
         if (!worker.joinable())     // started lazily, on first use
@@ -824,6 +825,7 @@ void FaustEngine::workerLoop()
     {
         std::string     code;
         CompileCallback cb;
+        std::function<bool()> stillWanted;
         {
             std::unique_lock<std::mutex> lock(jobMutex);
             jobCv.wait(lock, [this] { return hasJob || stopping; });
@@ -831,10 +833,11 @@ void FaustEngine::workerLoop()
                 return;
             code   = std::move(pendingCode);
             cb     = std::move(pendingCb);
+            stillWanted = std::move(pendingWanted);
             hasJob = false;
         }
 
-        runCompile(code, cb);
+        runCompile(code, cb, stillWanted);
     }
 }
 
@@ -882,7 +885,8 @@ static std::string withoutRemainderByZero(const std::string& ir)
     return changed ? out : std::string {};
 }
 
-void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb)
+void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb,
+                             const std::function<bool()>& stillWanted)
 {
     {
         // Per instance: orders this swap against prepare(). Never held on the
@@ -993,6 +997,13 @@ void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb)
                     "PluginForge: validation gate warning [" + juce::String(finding.check)
                     + "] expected " + juce::String(finding.expected)
                     + "; found " + juce::String(finding.found));
+
+        if (stillWanted && ! stillWanted())
+        {
+            delete dsp;
+            deleteDSPFactory(f);
+            return;
+        }
 
         // Build the MapUI for audio-thread parameter writes.
         // SUBTLE: newUI holds raw float* pointers into dsp's internal memory.

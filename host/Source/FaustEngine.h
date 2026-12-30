@@ -253,7 +253,9 @@ public:
     // a rapid sequence of Generate clicks compiles the last prompt and silently
     // drops the superseded ones rather than queueing a backlog the user has
     // already moved past.
-    void compile(const juce::String& faustCode, CompileCallback cb);
+    // `stillWanted`, if given, is asked on the worker once the patch has compiled, before it
+    // replaces the one that plays. If it says no, the patch is dropped and `cb` isn't called.
+    void compile(const juce::String& faustCode, CompileCallback cb, std::function<bool()> stillWanted = {});
 
     // Stops the worker and joins it. Idempotent, safe to call from any thread
     // except the worker itself.
@@ -411,13 +413,14 @@ private:
     // and a queue would make the plugin work through a backlog of prompts the
     // user has already replaced.
     void workerLoop();
-    void runCompile(const std::string& code, const CompileCallback& cb);
+    void runCompile(const std::string& code, const CompileCallback& cb, const std::function<bool()>& stillWanted);
 
     std::thread             worker;
     std::mutex              jobMutex;
     std::condition_variable jobCv;
     std::string             pendingCode;
     CompileCallback         pendingCb;
+    std::function<bool()>   pendingWanted;
     bool                    hasJob   = false;
     bool                    stopping = false;   // guarded by jobMutex
 };
