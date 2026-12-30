@@ -98,6 +98,9 @@ bench/.worktrees/
 .claude/HANDOFF.md
 .claude/handoff-state.json
 
+# When the human was last caught up on this checkout (tools/catch_up.py).
+/.claude/catch-up.json
+
 # Claude Code's own near-limit resume file (CLAUDE.md, .claude/skills/handoff/SKILL.md
 # both reference it as a /handoff trigger). Written by the harness itself, not this
 # repo's tooling; only ever ignored locally via .git/info/exclude before 2026-08-25,
