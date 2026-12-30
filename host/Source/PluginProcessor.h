@@ -3,6 +3,7 @@
 #include "FaustEngine.h"
 #include "ParamPool.h"
 #include "OutputGuard.h"
+#include "EventLog.h"
 #include "NoteRing.h"
 #include "UiIr.h"
 #include "LoudnessMatch.h"
@@ -474,6 +475,12 @@ public:
     // ready publication that makes processBlock use the newly compiled DSP.
     bool isDspReadyForTest() const { return faustEngine.isReady(); }
 
+    // ── For a problem report (ProblemReport.h) ──────────────────────────────
+    EventLog events;
+    static juce::String appVersion() { return PF_APP_VERSION; }
+    juce::String lastFailedSource() const;   // set by a failed load, cleared by the next good one
+    void writeState(juce::MemoryBlock& destData);   // getStateInformation() without the event
+
 private:
     FaustEngine faustEngine;
     ParamPool   paramPool;
@@ -536,6 +543,7 @@ private:
     // so a plain mutex is correct here (unlike the lock-free swap in FaustEngine).
     mutable std::mutex metaMutex;
     juce::String       currentFaustSource;
+    juce::String       failedSource;
     juce::String       currentPrompt;
     juce::StringArray  promptHistory;   // most-recent-first; see setPromptHistory() above
     juce::String       currentGenerationFamily { PF_IS_SYNTH ? "synth" : "effect" };

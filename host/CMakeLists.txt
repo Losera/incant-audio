@@ -8,6 +8,9 @@ if(NOT EXISTS "${JUCE_PATH}/CMakeLists.txt")
 endif()
 add_subdirectory(${JUCE_PATH} JUCE)
 
+# The version a problem report names (Source/ProblemReport.h).
+add_compile_definitions(PF_APP_VERSION="${PluginForge_VERSION}")
+
 # Ember Console repaint (Phase 2, "Five Faces of PluginForge" design review):
 # the four bundled OFL typefaces, embedded so the app does not depend on
 # whatever the host machine happens to have installed -- verified 2026-08-24

@@ -8,6 +8,7 @@
 #include "KeyboardPanel.h"
 #include "SampleBrowserPanel.h"
 #include "CompareStrip.h"
+#include "ReportPanel.h"
 #include "ForgeLookAndFeel.h"
 #include "GeneratedFaceLookAndFeel.h"
 #include <array>
@@ -118,6 +119,8 @@ public:
     bool         recommendationVisibleForTest() const { return recommendationPanel.isVisible(); }
     bool         recommendationStaleForTest() const { return recommendationPanel.isStale(); }
     CompareStrip& compareForTest() { return compareStrip; }
+    ReportPanel&  reportForTest() { return reportPanel; }
+    void          clickReportForTest() { reportToggle.triggerClick(); }
     void offerSecondVersionForTest(const juce::var& first, const juce::var& second) { offerSecondVersion(first, second); }
     void uiFaceResultForTest(const juce::String& code, const juce::var& response);
     juce::String recommendationTitleForTest() const { return recommendationPanel.titleForTest(); }
@@ -309,7 +312,8 @@ public:
     // The buttons that a screen reader should hear as on or off.
     int  switchButtonsForTest() const
     {
-        int n = codeToggle.isToggleable() + samplesToggle.isToggleable() + promptPanel.optionsToggleableForTest();
+        int n = codeToggle.isToggleable() + samplesToggle.isToggleable() + reportToggle.isToggleable()
+              + promptPanel.optionsToggleableForTest();
         for (const auto& b : styleButtons) n += b.isToggleable();
         return n;
     }
@@ -538,6 +542,7 @@ private:
     KeyboardPanel   keyboardPanel;
     SampleBrowserPanel sampleBrowserPanel;
     CompareStrip    compareStrip;
+    ReportPanel     reportPanel;
 
     // ── Two versions of a patch (ADR-049) ────────────────────────────────────
     // The strip is up only while there are two to choose from. Any other patch going
@@ -556,6 +561,9 @@ private:
     // audio file anywhere on the window opens it.
     juce::TextButton samplesToggle { "Samples" };
     void setSamplesVisible(bool shouldBeVisible);
+
+    juce::TextButton reportToggle { "Report" };
+    void setReportVisible(bool shouldBeVisible);
 
     // How controls are drawn, one button per style in ControlStyle order. A view
     // choice, not a parameter: it never reaches the DSP

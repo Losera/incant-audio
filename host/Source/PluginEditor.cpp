@@ -76,7 +76,8 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
       promptPanel(p), codeEditorPanel(p), paramGridPanel(p), keyboardPanel(p),
       sampleBrowserPanel([&p](const juce::File& file) { p.loadAuditionSample(file); },
                          [&p](int mode) { p.setAuditionMode(
-                             static_cast<PluginForgeProcessor::AuditionMode>(mode)); })
+                             static_cast<PluginForgeProcessor::AuditionMode>(mode)); }),
+      reportPanel(p)
 {
     // setLookAndFeel(&lnf), NOT setDefaultLookAndFeel: the latter is
     // process-global, and this plugin can share a process with the DAW and
@@ -139,6 +140,9 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // asks: this is a no-code tool and must not open on a wall of DSL.
     addChildComponent(codeEditorPanel);
     codeEditorPanel.onClose = [this] { setCodeViewVisible(false); };
+    addChildComponent(reportPanel);
+    reportPanel.onClose = [this] { setReportVisible(false); };
+    closeSheetOnEscape(reportPanel);
     closeSheetOnEscape(promptPanel);
     closeSheetOnEscape(sampleBrowserPanel);
     promptPanel.onErrorChanged = [this] { showCurrentError(); };
@@ -228,6 +232,10 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     addAndMakeVisible(codeToggle);
     codeToggle.onClick = [this] { setCodeViewVisible(! codeEditorPanel.isVisible()); };
 
+    addAndMakeVisible(reportToggle);
+    reportToggle.setTooltip("Report a problem: save a file that lets us repeat it. Nothing is sent.");
+    reportToggle.onClick = [this] { setReportVisible(! reportPanel.isVisible()); };
+
     addAndMakeVisible(samplesToggle);
     samplesToggle.setTooltip("Find or load a sample to play through the plugin. "
                              "You can also drop an audio file on the window.");
@@ -252,7 +260,7 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         b.onClick = [this, k] { processor.setUiStyle(ParamGridPanel::controlStyleName(styles[k])); };
         addAndMakeVisible(b);
     }
-    for (auto* b : { &codeToggle, &samplesToggle, &styleButtons[0], &styleButtons[1], &styleButtons[2] })
+    for (auto* b : { &codeToggle, &samplesToggle, &reportToggle, &styleButtons[0], &styleButtons[1], &styleButtons[2] })
     {
         b->setToggleable(true);   // so a screen reader says whether it is on
         b->setColour(juce::TextButton::buttonOnColourId, Theme::textPrimary);
@@ -600,13 +608,31 @@ void PluginForgeEditor::setCodeViewVisible(bool shouldBeVisible)
 {
     openedByError = false;
     if (shouldBeVisible)
+    {
+        setReportVisible(false);   // it covers the same place
         codeEditorPanel.setCodeShown(true);
+    }
     showSheet(shouldBeVisible);
+}
+
+void PluginForgeEditor::setReportVisible(bool shouldBeVisible)
+{
+    if (reportPanel.isVisible() == shouldBeVisible)
+        return;
+    reportPanel.setVisible(shouldBeVisible);
+    reportToggle.setToggleState(shouldBeVisible, juce::dontSendNotification);
+    resized();
+    if (shouldBeVisible)
+        reportPanel.open(promptPanel.currentError());
+    else
+        promptPanel.focusPrompt();
 }
 
 void PluginForgeEditor::showCurrentError()
 {
     const auto& error = promptPanel.currentError();
+    if (error.isNotEmpty())
+        processor.events.add("an error was shown");
     if (error.isEmpty())
     {
         // Back to the live patch. Only a sheet that a failure opened closes by itself.
@@ -953,6 +979,7 @@ void PluginForgeEditor::timerCallback()
     if (nowMuted != wasOutputMuted)
     {
         wasOutputMuted = nowMuted;
+        processor.events.add(nowMuted ? "the sound was muted" : "the sound came back");
         if (nowMuted)
         {
             const auto why = processor.outputTrip() == OutputGuard::Trip::NonFinite
@@ -1086,6 +1113,11 @@ bool PluginForgeEditor::keyPressed(const juce::KeyPress& key)
         setCodeViewVisible(! codeEditorPanel.isVisible());
         return true;
     }
+    if (key == juce::KeyPress::escapeKey && reportPanel.isVisible())
+    {
+        setReportVisible(false);
+        return true;
+    }
     if (key == juce::KeyPress::escapeKey && codeEditorPanel.isVisible())
     {
         setCodeViewVisible(false);
@@ -1172,6 +1204,8 @@ void PluginForgeEditor::resized()
     auto title = area.removeFromTop(c.titleH).reduced(c.padX, c.padY);
     codeToggle.setBounds(title.removeFromRight(56));
     title.removeFromRight(6);
+    reportToggle.setBounds(title.removeFromRight(64));
+    title.removeFromRight(6);
     samplesToggle.setBounds(title.removeFromRight(72));
     title.removeFromRight(12);
     for (auto i = styleButtons.size(); i-- > 0;)
@@ -1215,6 +1249,7 @@ void PluginForgeEditor::resized()
         const auto knobs = aboveTheBar.withBottom(bands ? area.getBottom() : aboveTheBar.getBottom());
         codeEditorPanel.placeIn(knobs.getHeight() >= CodeEditorPanel::kMinH ? knobs : aboveTheBar);
     }
+    reportPanel.setBounds(aboveTheBar);
 }
 
 std::vector<std::pair<juce::String, juce::Rectangle<int>>> PluginForgeEditor::bandsForTest() const
@@ -1227,6 +1262,7 @@ std::vector<std::pair<juce::String, juce::Rectangle<int>>> PluginForgeEditor::ba
     out.push_back({ "title", titleTextBounds });
     for (const auto& b : styleButtons) add("style button", b);
     add("samples button", samplesToggle);
+    add("report button", reportToggle);
     add("code button", codeToggle);
     add("knobs", paramGridPanel);
     add("plan", recommendationPanel);
