@@ -42,6 +42,7 @@ cp -a "$package_root/plugins/PluginForge Synth.vst3" "$vst3_dir/"
 cp -a "$package_root/runtime/." "$data_dir/"
 install -m 0755 "$package_root/standalone/PluginForge Host" "$bin_dir/pluginforge-host"
 install -m 0755 "$package_root/standalone/PluginForge Synth" "$bin_dir/pluginforge-synth"
+install -m 0755 "$package_root/standalone/pluginforge-compile" "$bin_dir/pluginforge-compile"
 printf 'Installed VST3 bundles in %s\n' "$vst3_dir"
 printf 'Installed standalone launchers in %s\n' "$bin_dir"
 

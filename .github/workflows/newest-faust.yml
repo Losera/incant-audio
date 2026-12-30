@@ -11,6 +11,9 @@ on:
   pull_request:
     paths:
       - "host/Source/FaustEngine.*"
+      - "host/Source/CompileProcess.h"
+      - "host/Source/PatchCompiler.h"
+      - "host/tools/pluginforge_compile.cpp"
       - "llm/knob_ends.py"
       - ".github/workflows/newest-faust.yml"
 

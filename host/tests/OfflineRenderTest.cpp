@@ -2204,6 +2204,10 @@ int main(int argc, char** argv)
             // The host switches device / project rate mid-session.
             p.prepareToPlay(96000.0, kBlockSize);
 
+            // Falling back to the host's process is silent apart from a log line, and this
+            // test is also what runs on the newest libfaust.
+            check(p.compiledOutsideForTest(), "the patch was compiled in the helper program (ADR-050)");
+
             check(p.liveDspSampleRateForTest() == 96000,
                   "live DSP FOLLOWED the change to 96000 Hz (PF-018)");
 

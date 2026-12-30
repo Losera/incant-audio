@@ -16,7 +16,7 @@ How to add or change one: `registry/README.md`.
 | [ADR-044](../registry/adr/ADR-044.md) | Professional-grade generated GUIs: an authored design system, art-directed by the model | 2026-10-09 | — | proposed |
 | [ADR-045](../registry/adr/ADR-045.md) | A usage-pattern axis for efficacy studies: what the user does, not just what they say | 2026-10-10 | — | proposed |
 
-## Accepted (32)
+## Accepted (33)
 
 | ID | Decision | Date | Amended | Status |
 |---|---|---|---|---|
@@ -52,6 +52,7 @@ How to add or change one: `registry/README.md`.
 | [ADR-046](../registry/adr/ADR-046.md) | Local deck and beads workflow pilot | 2026-11-26 | — | accepted |
 | [ADR-047](../registry/adr/ADR-047.md) | Project facts are typed files, checked by code | 2026-12-24 | — | accepted |
 | [ADR-049](../registry/adr/ADR-049.md) | Generation layer: many providers, two different models, the render oracle picks | 2026-12-24 | — | accepted |
+| [ADR-050](../registry/adr/ADR-050.md) | Patches are compiled in a separate program, with a time limit | 2026-12-30 | — | accepted |
 
 ## Rejected or superseded (1)
 

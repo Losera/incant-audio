@@ -115,8 +115,14 @@ bool loadAndAwaitCompile(PluginForgeProcessor& p,
 }
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc == 2 && juce::String(argv[1]) == "--helper-path")
+    {
+        std::printf("%s\n", CompileProcess::besideThisBinary().getFullPathName().toRawUTF8());
+        return 0;
+    }
+
     std::printf("StatePersistenceTest\n");
 
     const juce::String kSource = "import(\"stdfaust.lib\");\nprocess = _;";
@@ -675,6 +681,15 @@ int main()
             }
         };
 
+        // What the window would be told. The compile worker writes it.
+        struct Told
+        {
+            void add(const juce::String& s) { const std::lock_guard<std::mutex> lock(m); lines.add(s); }
+            juce::StringArray all() { const std::lock_guard<std::mutex> lock(m); return lines; }
+            std::mutex m;
+            juce::StringArray lines;
+        };
+
         // PF-105: a patch asked for before the project was opened is older than it. The wait
         // gives the engine time to start on it, so that it isn't just replaced in the queue.
         juce::MemoryBlock future;
@@ -689,8 +704,8 @@ int main()
                 PluginForgeProcessor p;
                 if (audio)
                     p.prepareToPlay(48000.0, 512);
-                juce::String told;
-                p.onFaustCompileFailure = [&](const juce::String& error, const juce::String&) { told = error; };
+                Told told;
+                p.onFaustCompileFailure = [&](const juce::String& error, const juce::String&) { told.add(error); };
                 p.loadFaustCode(newer, "older than the project");
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 open(p, *opened);
@@ -707,9 +722,9 @@ int main()
                 check(! changed && said(p, " was dropped") == 1 && p.currentSourceForTest() == here,
                       ("an older patch never takes its place: " + name).toRawUTF8());
                 if (opened == &project)
-                    check(p.isDspReadyForTest() == audio && told.isEmpty(), "only the project's patch plays");
+                    check(p.isDspReadyForTest() == audio && told.all().isEmpty(), "only the project's patch plays");
                 else
-                    check(! p.isDspReadyForTest() && told == PluginForgeProcessor::kDroppedForProject,
+                    check(! p.isDspReadyForTest() && told.all() == juce::StringArray(PluginForgeProcessor::kDroppedForProject),
                           "nothing plays, and the reason is told");
                 if (opened == &future)
                     check(p.holdsNewerProject(), "and it is still kept for that version");
@@ -721,14 +736,14 @@ int main()
             for (int i = 0; i < 40; ++i) slowBroken << " : fi.lowpass(5, " << 9000 + i << ")";
             PluginForgeProcessor p;
             p.prepareToPlay(48000.0, 512);
-            juce::StringArray told;
+            Told told;
             p.onFaustCompileFailure = [&](const juce::String& error, const juce::String&) { told.add(error); };
             p.loadFaustCode(slowBroken + " : no.such;", "older and broken");
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             open(p, *opened);
             settle(p);
             check(said(p, " didn't compile") == 0 && p.lastFailedSource().isEmpty() && said(p, " was dropped") == 1
-                      && told == (opened == &empty ? juce::StringArray(PluginForgeProcessor::kDroppedForProject) : juce::StringArray()),
+                      && told.all() == (opened == &empty ? juce::StringArray(PluginForgeProcessor::kDroppedForProject) : juce::StringArray()),
                   opened == &empty ? "an older broken patch isn't blamed on an empty project" : "nor on one with a patch");
         }
         {
@@ -1054,6 +1069,139 @@ int main()
 
         check(failed == 0, "no compile failed while others were in flight");
         check(succeeded == kInstances * kRounds, "every instance's patch compiled");
+    }
+
+    // ── A compile that never ends, or takes the compiler down (ADR-050) ──────
+    {
+        std::printf("\nthe compiler hangs, crashes or is missing\n");
+        using Clock = std::chrono::steady_clock;
+        const juce::File helper { PF_COMPILER_FOR_TESTS };
+
+        // 4000 oscillators through 300 filters. Without a limit it is still compiling after 25 s.
+        const juce::String endless =
+            "import(\"stdfaust.lib\");\n"
+            "process = par(i,4000,os.osc(i+1)):>_ : seq(i,300,fi.lowpass(3,1000+i));\n";
+        const juce::String playing = "process = _*hslider(\"Drive\", 0.5, 0, 1, 0.01);";
+
+        // Loads `code` and returns what went wrong ("" for nothing).
+        const auto load = [](PluginForgeProcessor& p, const juce::String& code)
+        {
+            std::mutex m;
+            std::condition_variable cv;
+            bool done = false;
+            juce::String error;
+            const auto report = [&](const juce::String& e)
+            {
+                const std::lock_guard<std::mutex> lock(m);
+                error = e;
+                done = true;
+                cv.notify_all();
+            };
+            p.onFaustCompileSuccess = [&](const FaustEngine::ParamList&) { report({}); };
+            p.onFaustCompileFailure = [&](const juce::String& e, const juce::String&) { report(e); };
+            p.loadFaustCode(code, "stuck", PluginForgeProcessor::LoadMode::Fresh);
+            std::unique_lock<std::mutex> lock(m);
+            if (! cv.wait_for(lock, std::chrono::seconds(40), [&] { return done; }))
+                error = "nothing was reported";
+            lock.unlock();
+            if (error.isEmpty() && ! awaitDspReady(p, 5000))
+                error = "it never went live";
+            p.onFaustCompileSuccess = nullptr;
+            p.onFaustCompileFailure = nullptr;
+            return error;
+        };
+        const auto plays = [](PluginForgeProcessor& p)
+        {
+            juce::AudioBuffer<float> block(2, 64);
+            for (int ch = 0; ch < 2; ++ch)
+                juce::FloatVectorOperations::fill(block.getWritePointer(ch), 0.5f, 64);
+            juce::MidiBuffer midi;
+            p.processBlock(block, midi);
+            const float out = block.getSample(0, 63);
+            return p.isDspReadyForTest() && out > 0.01f && out < 0.49f;   // 0.5 is the input untouched
+        };
+
+        {
+            // As a person starts the installed standalone: by name, from any folder.
+            const auto self = juce::File("/proc/self/exe").getLinkedTarget();
+            Subprocess byName;
+            byName.start({ "sh", "-c", "cd / && PATH=\"$1:$PATH\" && exec \"$2\" --helper-path", "sh",
+                           self.getParentDirectory().getFullPathName(), self.getFileName() }, Subprocess::wantStdOut);
+            check(byName.readAllProcessOutput().trim() == self.getSiblingFile("pluginforge-compile").getFullPathName(),
+                  "the helper is looked for beside the program, not in the current folder");
+            byName.waitForProcessToFinish(5000);
+        }
+        {
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 64);
+            p.useCompilerForTest(helper, 2000);
+            check(load(p, playing).isEmpty() && plays(p) && p.compiledOutsideForTest(), "a patch plays, compiled by the helper");
+
+            if (! p.compiledOutsideForTest())
+            {
+                std::printf("the rest would compile an endless patch in this process, and never end\n");
+                return 1;
+            }
+
+            const auto start = Clock::now();
+            const auto error = load(p, endless);
+            const auto took  = Clock::now() - start;
+            check(error.contains("still compiling after 2 seconds"), "a compile that never ends is stopped, and says so");
+            check(took < std::chrono::seconds(6), "it is stopped at the time limit");
+            check(plays(p), "the old patch plays on after it");
+            check(load(p, "process = _*0.25;").isEmpty(), "the next patch compiles");
+        }
+        {
+            auto p = std::make_unique<PluginForgeProcessor>();
+            p->prepareToPlay(48000.0, 64);
+            check(load(*p, playing).isEmpty(), "a patch plays before the plugin is closed");
+            std::atomic<int> reports { 0 };
+            p->onFaustCompileFailure = [&](const juce::String&, const juce::String&) { ++reports; };
+            p->loadFaustCode(endless, "stuck", PluginForgeProcessor::LoadMode::Fresh);
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+            auto start = Clock::now();
+            p->prepareToPlay(96000.0, 64);
+            check(Clock::now() - start < std::chrono::seconds(1), "a new sample rate doesn't wait for a compile that never ends");
+
+            start = Clock::now();
+            p.reset();
+            check(Clock::now() - start < std::chrono::seconds(2), "the plugin closes during a compile that never ends");
+            check(reports == 0, "and nothing is reported to a plugin that is closing");
+        }
+
+        const auto script = [](const char* body)
+        {
+            auto f = juce::File::createTempFile(".sh");
+            f.replaceWithText(juce::String("#!/bin/sh\n") + body + "\n", false, false, "\n");
+            f.setExecutePermission(true);
+            return f;
+        };
+        const auto crashes = script(": > \"$2\"; kill -SEGV $$"), cannotRun = script("exit 127");
+        const auto otherVersion = script("printf 'ok\\n0.0.0\\nnonsense' > \"$2\"");
+        {
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 64);
+            check(load(p, playing).isEmpty(), "a patch plays before the compiler crashes");
+            p.useCompilerForTest(crashes, 2000);
+            check(load(p, "process = _*0.125;").contains("crashed"), "a compiler that crashes is reported");
+            check(plays(p), "the old patch plays on after the crash");
+        }
+        for (const auto& [program, what] : { std::pair { juce::File("/nowhere/pluginforge-compile"), "is missing" },
+                                             std::pair { cannotRun, "can't run" },
+                                             std::pair { otherVersion, "belongs to another libfaust" } })
+        {
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 64);
+            p.useCompilerForTest(program, 2000);
+            check(load(p, playing).isEmpty() && plays(p) && ! p.compiledOutsideForTest(),
+                  (juce::String("a patch still plays when the helper program ") + what).toRawUTF8());
+            check(load(p, "process = nope;").contains("undefined symbol"),
+                  (juce::String("a bad patch is still explained when it ") + what).toRawUTF8());
+        }
+        crashes.deleteFile();
+        cannotRun.deleteFile();
+        otherVersion.deleteFile();
     }
 
     std::printf(failures == 0 ? "\nAll StatePersistence checks passed.\n"
