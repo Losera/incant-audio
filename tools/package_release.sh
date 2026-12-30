@@ -30,6 +30,12 @@ copy_required "$build_dir/PluginForgeHost_artefacts/Release/VST3/PluginForge Hos
 copy_required "$build_dir/PluginForgeSynth_artefacts/Release/VST3/PluginForge Synth.vst3" "$root/plugins/"
 copy_required "$build_dir/PluginForgeHost_artefacts/Release/Standalone/PluginForge Host" "$root/standalone/"
 copy_required "$build_dir/PluginForgeSynth_artefacts/Release/Standalone/PluginForge Synth" "$root/standalone/"
+copy_required "$build_dir/pluginforge-compile" "$root/standalone/"
+# The build puts it in each bundle. Without it the plugin still works, but a compile that
+# never ends freezes the DAW again (ADR-050).
+for plugin in Host Synth; do
+  copy_required "$build_dir/pluginforge-compile" "$root/plugins/PluginForge $plugin.vst3/Contents/x86_64-linux/"
+done
 copy_required "$repo_root/llm" "$root/runtime/"
 copy_required "$repo_root/LICENSE" "$root/"
 copy_required "$repo_root/README.md" "$root/"

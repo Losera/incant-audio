@@ -3,7 +3,7 @@
 
 How to add or change one: `registry/README.md`.
 
-## Waiting for a decision (8)
+## Waiting for a decision (9)
 
 | ID | Decision | Date | Amended | Status |
 |---|---|---|---|---|
@@ -15,6 +15,7 @@ How to add or change one: `registry/README.md`.
 | [ADR-043](../registry/adr/ADR-043.md) | Model routing for generation efficacy: show the model its own failing program before escalating it | 2026-10-09 | — | proposed |
 | [ADR-044](../registry/adr/ADR-044.md) | Professional-grade generated GUIs: an authored design system, art-directed by the model | 2026-10-09 | — | proposed |
 | [ADR-045](../registry/adr/ADR-045.md) | A usage-pattern axis for efficacy studies: what the user does, not just what they say | 2026-10-10 | — | proposed |
+| [ADR-050](../registry/adr/ADR-050.md) | Patches are compiled in a separate program, with a time limit | 2026-12-30 | — | proposed |
 
 ## Accepted (32)
 

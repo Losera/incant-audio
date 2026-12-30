@@ -632,6 +632,7 @@ void FaustEngine::shutdown()
         pendingCb = nullptr;
     }
     jobCv.notify_all();
+    compiler.cancel();              // or the join below waits for a compile that may never end
 
     if (worker.joinable())
         worker.join();
@@ -841,77 +842,24 @@ void FaustEngine::workerLoop()
     }
 }
 
-// ── No remainder by zero ────────────────────────────────────────────────────
-// Faust's integer % becomes LLVM's `srem`, or `urem` once the optimiser has proved that
-// nothing is negative. By 0 both are undefined
-// (https://llvm.org/docs/LangRef.html#srem-instruction), and on x86 the CPU raises
-// SIGFPE, which closes the whole host. So does INT_MIN srem -1. A knob that reaches 0 is
-// enough, so nothing seen at the patch's defaults can rule it out.
-//
-// Makes every one whose divisor isn't a safe constant use 1 in place of 0 (and of -1 in
-// srem, where the answer is 0 either way). % by 0 is then 0. Faust's integer / needs
-// nothing, because it divides floats. Vector forms are not looked for: x86 can't divide
-// integers in vectors, so LLVM leaves these scalar. Returns "" when nothing needs changing.
-static std::string withoutRemainderByZero(const std::string& ir)
-{
-    std::istringstream lines(ir);
-    std::string out, line;
-    bool changed = false;
-    while (std::getline(lines, line))
-    {
-        //   %13 = srem i32 %tmp17, %7
-        std::istringstream words(line);
-        std::string result, equals, op, type, dividend;
-        words >> result >> equals >> op;
-        const bool isSigned = op == "srem";
-        if (result[0] == '%' && equals == "=" && (isSigned || op == "urem"))
-        {
-            words >> type >> dividend;
-            const auto from    = line.find(", ") + 2;
-            const auto divisor = line.substr(from, line.find(',', from) - from);
-            if (divisor[0] == '%' || divisor == "0" || (isSigned && divisor == "-1"))
-            {
-                const auto name = "%pf" + result.substr(1);
-                out += isSigned ? "  " + name + ".a = add " + type + " " + divisor + ", 1\n"
-                                    + "  " + name + ".b = icmp ult " + type + " " + name + ".a, 2\n"
-                                : "  " + name + ".b = icmp eq " + type + " " + divisor + ", 0\n";
-                out += "  " + name + ".c = select i1 " + name + ".b, " + type + " 1, " + type + " " + divisor + "\n";
-                line.replace(from, divisor.size(), name + ".c");
-                changed = true;
-            }
-        }
-        out += line + "\n";
-    }
-    return changed ? out : std::string {};
-}
-
 void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb,
                              const std::function<bool()>& stillWanted)
 {
+    // Not under compileMutex: prepare() takes it on the host's thread, and must not wait for
+    // a compile.
+    std::string errorMsg;
+    llvm_dsp_factory* f = compiler.compile(code, errorMsg);
+
     {
         // Per instance: orders this swap against prepare(). Never held on the
         // audio thread.
         std::lock_guard<std::mutex> lock(compileMutex);
 
-        std::string errorMsg;
-        llvm_dsp_factory* f = createDSPFactoryFromString(
-            "dsp", code, 0, nullptr, "", errorMsg, -1);
-
         if (!f)
         {
-            cb({}, errorMsg);
+            if (! compiler.wasCancelled())   // shutting down: nobody to tell
+                cb({}, errorMsg);
             return;
-        }
-
-        if (const auto ir = withoutRemainderByZero(writeDSPFactoryToIR(f)); ! ir.empty())
-        {
-            deleteDSPFactory(f);
-            f = readDSPFactoryFromIR(ir, "", errorMsg, -1);
-            if (!f)
-            {
-                cb({}, "The integer % in this patch could not be made safe: " + errorMsg);
-                return;
-            }
         }
 
         llvm_dsp* dsp = f->createDSPInstance();

@@ -85,12 +85,14 @@ LOOPS: dict[str, list[tuple[str, ...]]] = {
         ("the plugin is removed while generating", EDITOR, "teardown returned promptly", "the plugin is removed at once"),
         ("the window closes during a compile", EDITOR, "the compile is still running when the window closes",
          "a new window shows its two knobs"),
+        ("a compile never ends", STATE, "a compile that never ends is stopped",
+         "the old patch plays on after it", "the plugin closes during a compile that never ends"),
+        ("the compiler crashes", STATE, "the old patch plays on after the crash"),
     ],
 }
 
 # Known gaps, said out loud on every run. The step is in issue #151.
 OPEN = [
-    ("In a DAW", "a compile that never ends, and closing the plugin during it", "step 5"),
     ("In a DAW", "two windows of one plugin", "PF-084"),
 ]
 

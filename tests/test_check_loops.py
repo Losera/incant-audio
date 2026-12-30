@@ -36,7 +36,7 @@ def swap(build):
 def test_all_there(build, capsys):
     assert check_loops.main([str(build)]) == 0
     said = capsys.readouterr().out
-    assert "FAIL" not in said and "step 5" in said, "the known gaps are named every time"
+    assert "FAIL" not in said and "PF-084" in said, "the known gaps are named every time"
 
 
 @pytest.mark.parametrize("change", [

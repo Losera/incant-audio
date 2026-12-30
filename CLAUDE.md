@@ -230,6 +230,8 @@ not evidence.
 ## File map
 ```
 host/Source/FaustEngine.*     libfaust JIT wrapper, compile worker, swap protocol
+host/Source/CompileProcess.h  runs each compile in tools/pluginforge_compile.cpp, with a
+                              time limit (ADR-050); PatchCompiler.h is the compile itself
 host/Source/PluginProcessor.* lifecycle, state blob, load path (Fresh/Iterate modes)
 host/Source/ParamPool.*       64-slot parameter pre-allocation
 host/Source/ParamMap.h        0–1 ↔ real units (Hz/dB/ms), log/exp/linear curves

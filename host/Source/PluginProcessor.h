@@ -474,6 +474,8 @@ public:
     // getSampleRate(); 0 when none is live. PF-018's spec assertion is precisely
     // "this follows prepareToPlay", and before the fix it did not.
     int liveDspSampleRateForTest() const { return faustEngine.liveDspSampleRateForTest(); }
+    void useCompilerForTest(const juce::File& program, int timeLimitMs) { faustEngine.useCompilerForTest(program, timeLimitMs); }
+    bool compiledOutsideForTest() const { return faustEngine.compiledOutsideForTest(); }
 
     // Test-only. Does the LIVE DSP declare Faust's full voice contract (gate +
     // freq|key + gain|vel)? faustEngine stays private; this is the same

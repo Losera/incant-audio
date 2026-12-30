@@ -127,6 +127,27 @@ target_link_libraries(PluginForgeHost PRIVATE
     ${LIBFAUST_LIB}
 )
 
+# ── pluginforge-compile — compiles one patch, outside the DAW (ADR-050) ───────
+# The plugin looks for it beside its own binary (Source/CompileProcess.h), so it goes into
+# each VST3 bundle and next to each standalone. No JUCE.
+add_executable(pluginforge-compile tools/pluginforge_compile.cpp)
+target_compile_features(pluginforge-compile PRIVATE cxx_std_17)
+target_link_libraries(pluginforge-compile PRIVATE ${LIBFAUST_LIB})
+
+# Before the link, because JUCE installs the bundle straight after it. LINK_DEPENDS makes a
+# changed helper link the plugin again.
+function(pf_ship_compiler plugin)
+    foreach(format VST3 Standalone)
+        add_dependencies(${plugin}_${format} pluginforge-compile)
+        set_property(TARGET ${plugin}_${format} APPEND PROPERTY LINK_DEPENDS $<TARGET_FILE:pluginforge-compile>)
+        add_custom_command(TARGET ${plugin}_${format} PRE_LINK
+            COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${plugin}_${format}>
+            COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:pluginforge-compile> $<TARGET_FILE_DIR:${plugin}_${format}>
+            VERBATIM)
+    endforeach()
+endfunction()
+pf_ship_compiler(PluginForgeHost)
+
 # ── PluginForgeSynth — the same plugin, declared as an instrument ─────────────
 # A generated synth is 0-in/N-out and needs note input, which an Fx-category
 # plugin cannot get: the host has no reason to route MIDI to it, and this
@@ -166,6 +187,8 @@ juce_add_plugin(PluginForgeSynth
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE
 )
+
+pf_ship_compiler(PluginForgeSynth)
 
 target_sources(PluginForgeSynth PRIVATE ${PF_CORE_SOURCES})
 
@@ -1161,3 +1184,14 @@ target_link_libraries(UiDesignGallery PRIVATE
     PluginForgeAssets
     ${LIBFAUST_LIB}
 )
+
+# Every harness above that compiles patches does it as the plugin does: in the helper.
+foreach(harness ParamPoolTsanTest AuditionThreadingTest StatePersistenceTest ValidationGateTest
+        PromptPanelThreadingTest PromptPanelPathResolutionTest OfflineRenderTest
+        OfflineSynthRenderTest OfflineRenderRtsanTest EditorSessionTest UiDesignGallery)
+    if(TARGET ${harness})
+        add_dependencies(${harness} pluginforge-compile)
+        target_compile_definitions(${harness} PRIVATE
+            PF_COMPILER_FOR_TESTS="$<TARGET_FILE:pluginforge-compile>")
+    endif()
+endforeach()

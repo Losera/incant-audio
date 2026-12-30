@@ -22,6 +22,7 @@ def _fake_package(tmp_path: Path) -> Path:
     (package / "runtime/llm").mkdir(parents=True)
     (package / "standalone/PluginForge Host").write_text("host")
     (package / "standalone/PluginForge Synth").write_text("synth")
+    (package / "standalone/pluginforge-compile").write_text("compile")
     (package / "runtime/llm/generate.py").write_text("# runtime")
     # Empty so `pip install -r` is an instant no-op with the venv's bundled pip
     # (no network); a real release ships the four real deps here.
@@ -48,8 +49,9 @@ def _install_env(tmp_path: Path) -> dict:
 def _fake_build(tmp_path: Path) -> Path:
     build = tmp_path / "build"
     artifacts = {
-        "PluginForgeHost_artefacts/Release/VST3/PluginForge Host.vst3/Contents/plugin": "host",
-        "PluginForgeSynth_artefacts/Release/VST3/PluginForge Synth.vst3/Contents/plugin": "synth",
+        "PluginForgeHost_artefacts/Release/VST3/PluginForge Host.vst3/Contents/x86_64-linux/plugin": "host",
+        "PluginForgeSynth_artefacts/Release/VST3/PluginForge Synth.vst3/Contents/x86_64-linux/plugin": "synth",
+        "pluginforge-compile": "compile",
         "PluginForgeHost_artefacts/Release/Standalone/PluginForge Host": "host-bin",
         "PluginForgeSynth_artefacts/Release/Standalone/PluginForge Synth": "synth-bin",
     }
@@ -90,8 +92,11 @@ def test_package_contains_both_products_runtime_and_legal_files(tmp_path):
     )
     with tarfile.open(archive) as packaged:
         names = packaged.getnames()
-    assert any(name.endswith("plugins/PluginForge Host.vst3/Contents/plugin") for name in names)
-    assert any(name.endswith("plugins/PluginForge Synth.vst3/Contents/plugin") for name in names)
+    for plugin in ("Host", "Synth"):
+        inside = f"plugins/PluginForge {plugin}.vst3/Contents/x86_64-linux"
+        assert any(name.endswith(f"{inside}/plugin") for name in names)
+        assert any(name.endswith(f"{inside}/pluginforge-compile") for name in names)
+    assert any(name.endswith("standalone/pluginforge-compile") for name in names)
     assert any(name.endswith("standalone/PluginForge Host") for name in names)
     assert any(name.endswith("standalone/PluginForge Synth") for name in names)
     assert any(name.endswith("runtime/llm/generate.py") for name in names)
@@ -123,6 +128,7 @@ def test_installer_uses_user_selected_destinations(tmp_path):
     assert (tmp_path / "vst3/PluginForge Synth.vst3").is_dir()
     assert (tmp_path / "bin/pluginforge-host").is_file()
     assert (tmp_path / "bin/pluginforge-synth").is_file()
+    assert (tmp_path / "bin/pluginforge-compile").is_file()   # the standalone looks beside itself
     assert (tmp_path / "data/pluginforge/llm/generate.py").is_file()
 
 

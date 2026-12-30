@@ -548,6 +548,8 @@ bool deleteDSPFactory(llvm_dsp_factory* f)
 
 [[noreturn]] static void notFaked() { violated("the code under test calls a part of libfaust the fake doesn't have"); }
 llvm_dsp_factory* readDSPFactoryFromIR(const std::string&, const std::string&, std::string&, int) { notFaked(); }
+// Only the helper program's answer is read with this, and the model has no helper beside it.
+llvm_dsp_factory* readDSPFactoryFromMachine(const std::string&, const std::string&, std::string&) { notFaked(); }
 int llvm_dsp::getNumInputs() { notFaked(); }
 int llvm_dsp::getNumOutputs() { notFaked(); }
 void llvm_dsp::buildUserInterface(UI*) { notFaked(); }

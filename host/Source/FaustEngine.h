@@ -2,6 +2,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <faust/dsp/llvm-dsp.h>
 #include <faust/gui/MapUI.h>
+#include "CompileProcess.h"
 #include <functional>
 #include <string>
 #include <vector>
@@ -257,7 +258,7 @@ public:
     // replaces the one that plays. If it says no, the patch is dropped and `cb` isn't called.
     void compile(const juce::String& faustCode, CompileCallback cb, std::function<bool()> stillWanted = {});
 
-    // Stops the worker and joins it. Idempotent, safe to call from any thread
+    // Stops the worker and joins it, killing a compile that is still running. Idempotent, safe to call from any thread
     // except the worker itself.
     //
     // ⚠️ CALL THIS BEFORE ANYTHING THE CALLBACK TOUCHES IS DESTROYED.
@@ -279,6 +280,10 @@ public:
     // NOT audio-thread safe and not meant to be: call it from a test thread with
     // no compile in flight.
     int liveDspSampleRateForTest() const;
+
+    // Test-only, with no compile in flight: another helper program and time limit.
+    void useCompilerForTest(const juce::File& program, int timeLimitMs) { compiler.useForTest(program, timeLimitMs); }
+    bool compiledOutsideForTest() const { return compiler.lastWasOutsideForTest(); }
 
     // Audio-thread guard bracketing every use of the engine from processBlock().
     // The compile thread drains audioBusy to zero (after ready=false) before it
@@ -415,6 +420,7 @@ private:
     void workerLoop();
     void runCompile(const std::string& code, const CompileCallback& cb, const std::function<bool()>& stillWanted);
 
+    CompileProcess          compiler;           // its own locking
     std::thread             worker;
     std::mutex              jobMutex;
     std::condition_variable jobCv;

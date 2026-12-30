@@ -1056,6 +1056,120 @@ int main()
         check(succeeded == kInstances * kRounds, "every instance's patch compiled");
     }
 
+    // ── A compile that never ends, or takes the compiler down (ADR-050) ──────
+    {
+        std::printf("\nthe compiler hangs, crashes or is missing\n");
+        using Clock = std::chrono::steady_clock;
+        const juce::File helper { PF_COMPILER_FOR_TESTS };
+
+        // 4000 oscillators through 300 filters. Without a limit it is still compiling after 25 s.
+        const juce::String endless =
+            "import(\"stdfaust.lib\");\n"
+            "process = par(i,4000,os.osc(i+1)):>_ : seq(i,300,fi.lowpass(3,1000+i));\n";
+        const juce::String playing = "process = _*hslider(\"Drive\", 0.5, 0, 1, 0.01);";
+
+        // Loads `code` and returns what went wrong ("" for nothing).
+        const auto load = [](PluginForgeProcessor& p, const juce::String& code)
+        {
+            std::mutex m;
+            std::condition_variable cv;
+            bool done = false;
+            juce::String error;
+            const auto report = [&](const juce::String& e)
+            {
+                const std::lock_guard<std::mutex> lock(m);
+                error = e;
+                done = true;
+                cv.notify_all();
+            };
+            p.onFaustCompileSuccess = [&](const FaustEngine::ParamList&) { report({}); };
+            p.onFaustCompileFailure = [&](const juce::String& e, const juce::String&) { report(e); };
+            p.loadFaustCode(code, "stuck", PluginForgeProcessor::LoadMode::Fresh);
+            std::unique_lock<std::mutex> lock(m);
+            if (! cv.wait_for(lock, std::chrono::seconds(40), [&] { return done; }))
+                error = "nothing was reported";
+            p.onFaustCompileSuccess = nullptr;
+            p.onFaustCompileFailure = nullptr;
+            return error;
+        };
+        const auto plays = [](PluginForgeProcessor& p)
+        {
+            juce::AudioBuffer<float> block(2, 64);
+            for (int ch = 0; ch < 2; ++ch)
+                juce::FloatVectorOperations::fill(block.getWritePointer(ch), 0.5f, 64);
+            juce::MidiBuffer midi;
+            p.processBlock(block, midi);
+            const float out = block.getSample(0, 63);
+            return p.isDspReadyForTest() && out > 0.01f && out < 0.49f;   // 0.5 is the input untouched
+        };
+
+        {
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 64);
+            p.useCompilerForTest(helper, 2000);
+            check(load(p, playing).isEmpty() && plays(p) && p.compiledOutsideForTest(), "a patch plays, compiled by the helper");
+
+            const auto start = Clock::now();
+            const auto error = load(p, endless);
+            const auto took  = Clock::now() - start;
+            check(error.contains("still compiling after 2 seconds"), "a compile that never ends is stopped, and says so");
+            check(took < std::chrono::seconds(6), "it is stopped at the time limit");
+            check(plays(p), "the old patch plays on after it");
+            check(load(p, "process = _*0.25;").isEmpty(), "the next patch compiles");
+        }
+        {
+            auto p = std::make_unique<PluginForgeProcessor>();
+            p->prepareToPlay(48000.0, 64);
+            check(load(*p, playing).isEmpty(), "a patch plays before the plugin is closed");
+            std::atomic<int> reports { 0 };
+            p->onFaustCompileFailure = [&](const juce::String&, const juce::String&) { ++reports; };
+            p->loadFaustCode(endless, "stuck", PluginForgeProcessor::LoadMode::Fresh);
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+            auto start = Clock::now();
+            p->prepareToPlay(96000.0, 64);
+            check(Clock::now() - start < std::chrono::seconds(1), "a new sample rate doesn't wait for a compile that never ends");
+
+            start = Clock::now();
+            p.reset();
+            check(Clock::now() - start < std::chrono::seconds(2), "the plugin closes during a compile that never ends");
+            check(reports == 0, "and nothing is reported to a plugin that is closing");
+        }
+
+        const auto script = [](const char* body)
+        {
+            auto f = juce::File::createTempFile(".sh");
+            f.replaceWithText(juce::String("#!/bin/sh\n") + body + "\n", false, false, "\n");
+            f.setExecutePermission(true);
+            return f;
+        };
+        const auto crashes = script("kill -SEGV $$"), cannotRun = script("exit 127");
+        const auto otherVersion = script("printf 'ok\\n0.0.0\\nnonsense' > \"$2\"");
+        {
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 64);
+            check(load(p, playing).isEmpty(), "a patch plays before the compiler crashes");
+            p.useCompilerForTest(crashes, 2000);
+            check(load(p, "process = _*0.125;").contains("crashed"), "a compiler that crashes is reported");
+            check(plays(p), "the old patch plays on after the crash");
+        }
+        for (const auto& [program, what] : { std::pair { juce::File("/nowhere/pluginforge-compile"), "is missing" },
+                                             std::pair { cannotRun, "can't run" },
+                                             std::pair { otherVersion, "belongs to another libfaust" } })
+        {
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 64);
+            p.useCompilerForTest(program, 2000);
+            check(load(p, playing).isEmpty() && plays(p) && ! p.compiledOutsideForTest(),
+                  (juce::String("a patch still plays when the helper program ") + what).toRawUTF8());
+            check(load(p, "process = nope;").contains("undefined symbol"),
+                  (juce::String("a bad patch is still explained when it ") + what).toRawUTF8());
+        }
+        crashes.deleteFile();
+        cannotRun.deleteFile();
+        otherVersion.deleteFile();
+    }
+
     std::printf(failures == 0 ? "\nAll StatePersistence checks passed.\n"
                               : "\n%d StatePersistence check(s) FAILED.\n", failures);
     // One machine-readable line for tools/health_report.py. The `checks` total is
