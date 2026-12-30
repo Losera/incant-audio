@@ -7,6 +7,8 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <dlfcn.h>
+#include <link.h>
 #include <memory>
 #include <mutex>
 
@@ -47,6 +49,25 @@ public:
         cancelled = true;
         if (running != nullptr)
             running->kill();
+    }
+
+    // Beside the plugin's own binary: inside the VST3 bundle, or next to the standalone.
+    //
+    // Not juce::File::currentExecutableFile: for a program started by name that is argv[0]
+    // in the current folder, so it would miss the helper and could run someone else's file.
+    static juce::File besideThisBinary()
+    {
+        static const char here = 0;
+        Dl_info info {};
+        link_map* loaded = nullptr;
+        if (::dladdr1(&here, &info, reinterpret_cast<void**>(&loaded), RTLD_DL_LINKMAP) == 0 || loaded == nullptr)
+            return {};
+
+        // The main program has no name here. A plugin has the path the DAW opened.
+        const auto path = loaded->l_name[0] == 0 ? juce::File("/proc/self/exe").getLinkedTarget().getFullPathName()
+                                                 : juce::String::fromUTF8(loaded->l_name);
+        return juce::File::isAbsolutePath(path) ? juce::File(path).getSiblingFile("pluginforge-compile")
+                                                : juce::File();
     }
 
     bool wasCancelled() const { return cancelled; }
@@ -118,9 +139,10 @@ private:
             return true;
         }
 
-        const auto exitCode = process.getExitCode();
-        if (exitCode == 255 || exitCode == 127 || exitCode == 126 || exitCode == 2)
-            return false;       // it never started, a library is missing, or the disk is full
+        // The helper creates the answer before anything else. Without one it never ran, for
+        // example because a library is missing. 2 means it couldn't write the answer.
+        if (! answer.existsAsFile() || process.getExitCode() == 2)
+            return false;
 
         std::string text;
         {
@@ -153,14 +175,12 @@ private:
         return f != nullptr;
     }
 
-    // Beside the plugin's own binary: inside the VST3 bundle, or next to the standalone.
     static juce::File installedProgram()
     {
        #ifdef PF_COMPILER_FOR_TESTS
         return juce::File(PF_COMPILER_FOR_TESTS);
        #else
-        return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
-                   .getSiblingFile("pluginforge-compile");
+        return besideThisBinary();
        #endif
     }
 

@@ -8,7 +8,7 @@
 // leave their locks held.
 //
 // The answer is a file: "ok" or "refused", the libfaust version, then the machine code or
-// the compiler's message. Without a complete answer, the plugin counts the run as a crash.
+// the compiler's message. An incomplete answer is a crash. No answer means this never ran.
 #include "../Source/PatchCompiler.h"
 
 #include <fstream>
@@ -23,13 +23,14 @@ int main(int argc, char** argv)
     // The plugin stops this long before. If the DAW is gone, nobody would.
     ::alarm(120);
 
+    std::ofstream out(argv[2], std::ios::binary);   // now: it tells the plugin that this ran
+
     std::ifstream in(argv[1], std::ios::binary);
     const std::string code { std::istreambuf_iterator<char>(in), {} };
 
     std::string error;
     llvm_dsp_factory* f = compilePatch(code, error);
 
-    std::ofstream out(argv[2], std::ios::binary);
     out << (f ? "ok" : "refused") << '\n' << getCLibFaustVersion() << '\n'
         << (f ? writeDSPFactoryToMachine(f, "") : error);
     out.close();

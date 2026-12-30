@@ -115,8 +115,14 @@ bool loadAndAwaitCompile(PluginForgeProcessor& p,
 }
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc == 2 && juce::String(argv[1]) == "--helper-path")
+    {
+        std::printf("%s\n", CompileProcess::besideThisBinary().getFullPathName().toRawUTF8());
+        return 0;
+    }
+
     std::printf("StatePersistenceTest\n");
 
     const juce::String kSource = "import(\"stdfaust.lib\");\nprocess = _;";
@@ -1116,10 +1122,26 @@ int main()
         };
 
         {
+            // As a person starts the installed standalone: by name, from any folder.
+            const auto self = juce::File("/proc/self/exe").getLinkedTarget();
+            Subprocess byName;
+            byName.start({ "sh", "-c", "cd / && PATH=\"$1:$PATH\" && exec \"$2\" --helper-path", "sh",
+                           self.getParentDirectory().getFullPathName(), self.getFileName() }, Subprocess::wantStdOut);
+            check(byName.readAllProcessOutput().trim() == self.getSiblingFile("pluginforge-compile").getFullPathName(),
+                  "the helper is looked for beside the program, not in the current folder");
+            byName.waitForProcessToFinish(5000);
+        }
+        {
             PluginForgeProcessor p;
             p.prepareToPlay(48000.0, 64);
             p.useCompilerForTest(helper, 2000);
             check(load(p, playing).isEmpty() && plays(p) && p.compiledOutsideForTest(), "a patch plays, compiled by the helper");
+
+            if (! p.compiledOutsideForTest())
+            {
+                std::printf("the rest would compile an endless patch in this process, and never end\n");
+                return 1;
+            }
 
             const auto start = Clock::now();
             const auto error = load(p, endless);
@@ -1155,7 +1177,7 @@ int main()
             f.setExecutePermission(true);
             return f;
         };
-        const auto crashes = script("kill -SEGV $$"), cannotRun = script("exit 127");
+        const auto crashes = script(": > \"$2\"; kill -SEGV $$"), cannotRun = script("exit 127");
         const auto otherVersion = script("printf 'ok\\n0.0.0\\nnonsense' > \"$2\"");
         {
             PluginForgeProcessor p;
