@@ -11,6 +11,7 @@
 // both warn against.
 #include "ParamPool.h"
 #include <cmath>
+#include <sstream>
 #include <thread>
 #include <faust/dsp/llvm-dsp.h>
 #include <faust/gui/UI.h>
@@ -837,6 +838,48 @@ void FaustEngine::workerLoop()
     }
 }
 
+// ── No remainder by zero ────────────────────────────────────────────────────
+// Faust's integer % becomes LLVM's `srem`. By 0 that is undefined
+// (https://llvm.org/docs/LangRef.html#srem-instruction), and on x86 the CPU raises
+// SIGFPE, which closes the whole host. So does INT_MIN % -1. A knob that reaches 0 is
+// enough, so nothing seen at the patch's defaults can rule it out.
+//
+// Rewrites every srem whose divisor isn't a safe constant to use 1 in place of 0 and -1.
+// The result is then 0: right for -1, and quiet for 0. Faust's integer / needs nothing,
+// because it divides floats. Returns "" when there is nothing to change.
+static std::string withoutRemainderByZero(const std::string& ir)
+{
+    static const std::string kOp = " = srem i";
+    std::istringstream lines(ir);
+    std::string out, line;
+    bool changed = false;
+    while (std::getline(lines, line))
+    {
+        //   %13 = srem i32 %tmp17, %7
+        const auto op    = line.find(kOp);
+        const auto start = line.find_first_not_of(' ');
+        const auto comma = op == std::string::npos ? op : line.find(", ", op);
+        if (comma != std::string::npos && line[start] == '%')
+        {
+            const auto type    = line.substr(op + kOp.size() - 1, line.find(' ', op + kOp.size()) - op - kOp.size() + 1);
+            const auto from    = comma + 2;
+            const auto divisor = line.substr(from, line.find(',', from) - from);
+            const bool safe    = divisor[0] != '%' && divisor != "0" && divisor != "-1";
+            if (! safe)
+            {
+                const auto name = "%pf" + line.substr(start + 1, op - start - 1);
+                out += "  " + name + ".a = add " + type + " " + divisor + ", 1\n"
+                     + "  " + name + ".b = icmp ult " + type + " " + name + ".a, 2\n"
+                     + "  " + name + ".c = select i1 " + name + ".b, " + type + " 1, " + type + " " + divisor + "\n";
+                line.replace(from, divisor.size(), name + ".c");
+                changed = true;
+            }
+        }
+        out += line + "\n";
+    }
+    return changed ? out : std::string {};
+}
+
 void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb)
 {
     {
@@ -852,6 +895,17 @@ void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb)
         {
             cb({}, errorMsg);
             return;
+        }
+
+        if (const auto ir = withoutRemainderByZero(writeDSPFactoryToIR(f)); ! ir.empty())
+        {
+            deleteDSPFactory(f);
+            f = readDSPFactoryFromIR(ir, "", errorMsg, -1);
+            if (!f)
+            {
+                cb({}, "The integer % in this patch could not be made safe: " + errorMsg);
+                return;
+            }
         }
 
         llvm_dsp* dsp = f->createDSPInstance();
