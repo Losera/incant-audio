@@ -5,6 +5,9 @@
   docstring, generate.py:590). Response schema: `{success, faust_code, attempts,
   error, reason}`, plus ADDITIVE `kind`, `provider`, `model` (what wrote the patch,
   success only), `prior_source_dropped`,
+  `knob_check` (success only: `{status: "safe" | "unsafe" | "unchecked", why: [...]}`,
+  from playing the patch with each control at both ends, `llm/knob_ends.py`. An unsafe
+  patch has had its one repair, and still plays: show `why[0]` as a warning),
   `prior_source_refused` (generate_json docstring, :338-362; the refusal field's
   own reasoning is at `_prior_source_refused_response`, :470-488 — the ADR-011
   `reason` enum stays closed, so a refusal is discriminated by this flag, not a

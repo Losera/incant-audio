@@ -1920,6 +1920,10 @@ process = _ * z, _ * z;
         auto* obj = new juce::DynamicObject();
         obj->setProperty("success", true);
         obj->setProperty("faust_code", markerPatch);
+        // PF-085: the plain one still breaks at one end of its knob.
+        obj->setProperty("knob_check", juce::JSON::parse(dropped
+            ? R"({"status": "safe", "why": []})"
+            : R"({"status": "unsafe", "why": ["with \"Zzyzx\" at its lowest (0), it breaks", "more"]})"));
         obj->setProperty("attempts", 1);
         obj->setProperty("error", juce::var());
         obj->setProperty("reason", "ok");
@@ -1959,6 +1963,8 @@ process = _ * z, _ * z;
           "Refine off: the dropped-source flag stays false (nothing was dropped)");
     check(! s.editor.statusTextForTest().contains("prior source dropped"),
           "Refine off: no dropped-source warning on the status line");
+    check(s.editor.statusTextForTest().contains("Warning: with \"Zzyzx\" at its lowest (0), it breaks."),
+          "a patch that breaks at a knob's end plays, with a warning: " + s.editor.statusTextForTest());
 
     // ── Second generation: Refine on, a prior source to carry — and it drops ──
     s.editor.setRefineForTest(true);
@@ -1971,6 +1977,7 @@ process = _ * z, _ * z;
           "Refine on + source dropped: the panel publishes the flag");
     check(s.editor.statusTextForTest().contains("prior source dropped"),
           "the status line warns the user the refine became a fresh generation");
+    check(! s.editor.statusTextForTest().contains("Warning"), "and the knob warning went with its patch");
 
     snapshot(s.editor, "24_prior_source_dropped_surfaced");
 }

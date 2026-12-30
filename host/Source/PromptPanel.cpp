@@ -746,6 +746,7 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
     // republishes them on success.
     lastPriorSourceDropped = false;
     lastPriorSourceRefused = false;
+    lastKnobWarning.clear();
 
     firstPatch = juce::var();   // a new prompt: no second version of the old one
 
@@ -1506,6 +1507,10 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         // user deserves to know "refine" silently became "start over". Absent on
         // older generate.py — default false, no warning.
         const bool priorSourceDropped = parsed.getProperty("prior_source_dropped", false);
+        // PF-085. What still breaks after the model's one repair.
+        const auto knobCheck = parsed.getProperty("knob_check", {});
+        const juce::String knobWarning = knobCheck.getProperty("status", {}).toString() == "unsafe"
+                                           ? knobCheck["why"][0].toString() : juce::String();
 
         // generate.py surgical (Add) mode hard-fail (llm/generate.py's
         // _prior_source_refused_response): the prior source was too large for
@@ -1645,7 +1650,7 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         // UI components must only be touched on the message thread. lastPriorSourceDropped
         // is also a message-thread member: it is written HERE, inside the callAsync, and
         // read by the shell on the same thread (priorSourceDroppedForTest()).
-        juce::MessageManager::callAsync([safeThis, faustCode, priorSourceDropped]
+        juce::MessageManager::callAsync([safeThis, faustCode, priorSourceDropped, knobWarning]
         {
             if (safeThis == nullptr) return;
             // generateButton re-enables here, when the subprocess returns; the JIT
@@ -1656,6 +1661,7 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
             safeThis->stopWorking();
             safeThis->generateButton.setEnabled(true);
             safeThis->lastPriorSourceDropped = priorSourceDropped;
+            safeThis->lastKnobWarning = knobWarning;
             safeThis->statusLabel.setText("JIT compiling: " +
                 faustCode.substring(0, 40) + "...", juce::dontSendNotification);
         });

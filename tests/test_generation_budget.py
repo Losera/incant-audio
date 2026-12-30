@@ -242,7 +242,8 @@ class TestTypedReason:
 
     def test_success_carries_reason_ok(self):
         with patch.object(generate, "generate_faust", return_value=FAUST), \
-             patch.object(generate, "validate_faust", return_value=(True, "")):
+             patch.object(generate, "validate_faust", return_value=(True, "")), \
+             patch.object(generate.knob_ends, "check", return_value={"status": "safe", "why": []}):
             payload = generate.generate_json({"prompt": "x"})
         # `kind` joined the schema with the instrument prompt (2026-08-01),
         # additively — same treatment `reason` got under PF-019. The equality is
@@ -255,7 +256,9 @@ class TestTypedReason:
                            # Additive with ADR-049 step 3: the host names who wrote it.
                            "provider": generate.DEFAULT_PROVIDER,
                            "model": generate.providers.resolve_model(
-                               generate.DEFAULT_PROVIDER)}
+                               generate.DEFAULT_PROVIDER),
+                           # Additive with PF-085: what the check at each knob's ends said.
+                           "knob_check": {"status": "safe", "why": []}}
 
     def test_every_response_carries_a_reason(self):
         """The host switches on this field; it must never be absent."""

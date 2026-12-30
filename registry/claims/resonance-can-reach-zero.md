@@ -1,13 +1,19 @@
 +++
-claim = "A generated patch can declare `min = 0` on a resonance control"
-state = "broken"
-rank = 8
+claim = "A generated patch that breaks at one end of a knob is repaired once, then plays with a warning"
+state = "works"
+check = "python3 -m pytest tests/test_knob_ends.py"
 bugs = ["PF-085"]
 +++
 
-No prompt rule, no generator check and no host floor stops it, and
-`ParamMap::mapSlotToZone` (`host/Source/ParamMap.h:130`) delivers the declared minimum to
-the Faust zone verbatim — `fi.resonlp`'s `a1 = 1/Q` is then an immediate NaN. Real and
-immediate on the bare DSP; shielded in practice only because `si.smoo` slews between the
-host value and the zone, which is why it has never been observed live. The fix is a range
-decision, not a one-line patch (Tier 2).
+`llm/knob_ends.py` plays every generated patch for two seconds with each control at its
+lowest and its highest, as well as where it starts. If the output isn't a number, or runs
+24 dB past full scale, or the patch crashes, the model gets one repair out of its three
+attempts. If that doesn't help, the user gets the better of the two and the status line says
+which knob breaks it.
+
+On the 212 different patches in the two saved efficacy archives (Faust 2.70.3), it finds all
+seven that are fine at the start and break at one end. It finds nothing in 193, 11 already
+break where they start, and one has too many channels to check. It takes about half a second.
+
+It says nothing about two knobs moved together, a knob halfway, code typed by hand, or how a
+patch sounds. How often the repair works has not been measured: that needs a model.

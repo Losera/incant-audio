@@ -240,6 +240,7 @@ jobs:
           pip install numpy scipy
           python bench/render_oracle.py --self-test
           pytest tests/test_render_oracle.py -v
+          pytest tests/test_knob_ends.py -v
 
       # Pinned to the JUCE version verified working locally (2026-07-18 full
       # build): the local checkout at ~/JUCE is tag 7.0.9. Cache key includes

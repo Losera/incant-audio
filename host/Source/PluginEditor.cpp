@@ -370,6 +370,8 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
             // compile-success callback hops to the message thread.
             if (safeThis->promptPanel.priorSourceDroppedForTest())
                 status += "  (prior source dropped — refine became a fresh generation)";
+            if (const auto& warning = safeThis->promptPanel.knobWarning(); warning.isNotEmpty())
+                status += "  Warning: " + warning + ".";
             safeThis->promptPanel.setStatus(status);
             const auto source = safeThis->processor.currentSource();
             auto& strip = safeThis->compareStrip;

@@ -313,6 +313,7 @@ public:
     // source was dropped due to token-budget overflow (generate.py's
     // prior_source_dropped flag, generate.py:381-386).
     bool priorSourceDroppedForTest() const { return lastPriorSourceDropped; }
+    const juce::String& knobWarning() const { return lastKnobWarning; }
 
     // Test-only. Number of entries currently in the in-session history list --
     // used to check the persisted-state round trip (C6) without depending on
@@ -505,6 +506,10 @@ private:
     // response JSON (generate.py:381-386). Read by the shell to surface a
     // warning. Reset on every new generation.
     bool        lastPriorSourceDropped = false;
+
+    // What breaks in the last generated patch at some knob setting, in generate.py's words
+    // (knob_check). Empty when nothing does. Reset on every new generation.
+    juce::String lastKnobWarning;
 
     // True when the last generation in surgical (Add) mode was refused because
     // the prior source exceeded the token budget (generate.py's
