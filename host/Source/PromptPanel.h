@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -313,6 +314,9 @@ public:
     // source was dropped due to token-budget overflow (generate.py's
     // prior_source_dropped flag, generate.py:381-386).
     bool priorSourceDroppedForTest() const { return lastPriorSourceDropped; }
+    // PF-085: remembers a response's `knob_check`, and gives the warning for a patch, or "".
+    void noteKnobCheck(const juce::var& response);
+    juce::String knobWarning(const juce::String& source) const;
 
     // Test-only. Number of entries currently in the in-session history list --
     // used to check the persisted-state round trip (C6) without depending on
@@ -505,6 +509,10 @@ private:
     // response JSON (generate.py:381-386). Read by the shell to surface a
     // warning. Reset on every new generation.
     bool        lastPriorSourceDropped = false;
+
+    // Patch -> what breaks in it at some knob setting, in generate.py's words. By patch,
+    // because an A/B switch or a reopened project puts another one in. Message thread only.
+    std::map<juce::String, juce::String> knobWarnings;
 
     // True when the last generation in surgical (Add) mode was refused because
     // the prior source exceeded the token budget (generate.py's

@@ -148,6 +148,24 @@ def test_installer_refuses_an_old_python_before_copying_anything(tmp_path):
     assert not (tmp_path / "vst3").exists() and not (tmp_path / "data").exists()
 
 
+@pytest.mark.parametrize("has_program, has_library", [(True, True), (False, True), (True, False)])
+def test_installer_ends_with_a_missing_faust(tmp_path, has_program, has_library):
+    """The plugin can't load without libfaust, and can't check a patch without faust."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for folder in os.environ["PATH"].split(os.pathsep):
+        for tool in Path(folder).glob("*") if Path(folder).is_dir() else ():
+            if tool.name not in ("faust", "ldconfig") and not (tools / tool.name).is_symlink():
+                (tools / tool.name).symlink_to(tool)
+    _shim(tools / "ldconfig", f"echo {'libfaust.so.2' if has_library else 'libc.so.6'}")
+    if has_program:
+        _shim(tools / "faust", "exit 0")
+    done = subprocess.run(["bash", str(_fake_package(tmp_path) / "install.sh")], check=True, text=True,
+                          env={**_install_env(tmp_path), "PATH": str(tools)}, capture_output=True)
+    assert ("FAUST IS MISSING" in done.stdout) == (not (has_program and has_library))
+    assert ("Generation now works" in done.stdout) == (has_program and has_library)
+
+
 def test_installer_uses_a_newer_python_when_the_default_is_old(tmp_path):
     package = _fake_package(tmp_path)
     env = {**_install_env(tmp_path), "PATH": _python_shims(tmp_path, **{"python3.12": "real"})}

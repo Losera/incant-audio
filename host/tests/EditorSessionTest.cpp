@@ -298,6 +298,10 @@ bool loadAndSettle(Session& s, const juce::String& source, int expectedControls,
 // what it would see in a DAW.
 void render(PluginForgeProcessor& p, int blocks)
 {
+    // The editor hears about a compile just before the patch goes live. Until then blocks
+    // pass through unchanged, and on a busy computer that was what got measured.
+    for (int waited = 0; waited < 2000 && p.currentSourceForTest().isNotEmpty() && ! p.isDspReadyForTest(); ++waited)
+        juce::Thread::sleep(1);
     juce::AudioBuffer<float> buf(2, 512);
     juce::MidiBuffer midi;
     for (int b = 0; b < blocks; ++b)
@@ -1920,6 +1924,10 @@ process = _ * z, _ * z;
         auto* obj = new juce::DynamicObject();
         obj->setProperty("success", true);
         obj->setProperty("faust_code", markerPatch);
+        // PF-085: the plain one still breaks at one end of its knob.
+        obj->setProperty("knob_check", juce::JSON::parse(dropped
+            ? R"({"status": "safe", "why": []})"
+            : R"({"status": "unsafe", "why": ["with \"Zzyzx\" at its lowest (0), it breaks", "more"]})"));
         obj->setProperty("attempts", 1);
         obj->setProperty("error", juce::var());
         obj->setProperty("reason", "ok");
@@ -1959,6 +1967,8 @@ process = _ * z, _ * z;
           "Refine off: the dropped-source flag stays false (nothing was dropped)");
     check(! s.editor.statusTextForTest().contains("prior source dropped"),
           "Refine off: no dropped-source warning on the status line");
+    check(s.editor.statusTextForTest().contains("Warning: with \"Zzyzx\" at its lowest (0), it breaks."),
+          "a patch that breaks at a knob's end plays, with a warning: " + s.editor.statusTextForTest());
 
     // ── Second generation: Refine on, a prior source to carry — and it drops ──
     s.editor.setRefineForTest(true);
@@ -1971,6 +1981,7 @@ process = _ * z, _ * z;
           "Refine on + source dropped: the panel publishes the flag");
     check(s.editor.statusTextForTest().contains("prior source dropped"),
           "the status line warns the user the refine became a fresh generation");
+    check(! s.editor.statusTextForTest().contains("Warning"), "and the knob warning went with its patch");
 
     snapshot(s.editor, "24_prior_source_dropped_surfaced");
 }
@@ -2103,7 +2114,11 @@ process = _ * z, _ * z;
     script.replaceWithText(
         juce::String("#!/bin/sh\n")
         + "if grep -q 'REFUSE_ME' \"$2\"; then cat '"
-        + tmp.getChildFile("gen26_refused.json").getFullPathName() + "'; else cat '"
+        + tmp.getChildFile("gen26_refused.json").getFullPathName() + "'; "
+        + "elif grep -q 'NO_FAUST' \"$2\"; then echo "
+        + R"('{"success": false, "error": "why", "reason": "error", "fix": "Install Faust."}'; )"
+        + "elif grep -q 'NO_MODULE' \"$2\"; then echo \"ModuleNotFoundError: No module named 'httpx'\"; "
+        + "else cat '"
         + tmp.getChildFile("gen26_success.json").getFullPathName() + "'; fi\n",
         false, false, "\n");
     script.setExecutePermission(true);
@@ -2157,6 +2172,26 @@ process = _ * z, _ * z;
     pumpUntil([&] { return s.editor.statusTextForTest().contains("DSP live"); }, 8000);
 
     snapshot(s.editor, "26_prior_source_refused");
+
+    // ── The setup is at fault: the status line says what to do, not "LLM error" ──
+    const auto statusAfter = [](Session& session, const char* prompt)
+    {
+        session.editor.submitPromptForTest(prompt);
+        pumpUntil([&] { return session.editor.errorTextForTest().isNotEmpty(); });
+        return session.editor.statusTextForTest();
+    };
+    check(statusAfter(s, "NO_FAUST") == "Install Faust.", "generate.py's fix is what the status line says");
+    const auto noModule = statusAfter(s, "NO_MODULE");
+    check(noModule.contains("Run install.sh again"), "a missing Python package has one too: " + noModule);
+
+    const juce::String python = ::getenv("PLUGINFORGE_PYTHON");
+    ::setenv("PLUGINFORGE_PYTHON", "/nowhere/python3", 1);
+    {
+        Session t;
+        const auto noPython = statusAfter(t, "anything");
+        check(noPython.startsWith("Can't run /nowhere/python3. Install Python"), "and so has a missing Python: " + noPython);
+    }
+    ::setenv("PLUGINFORGE_PYTHON", python.toRawUTF8(), 1);
 }
 
 // setCockpitStatePath() (PluginEditor.h) previously had no caller anywhere in
@@ -4391,6 +4426,88 @@ void scenario59_destructorClearsProcessorCallbacks()
           "it is what would have refreshed the grid/status on a late compile");
 }
 
+// 76: the Change loop with the model failing. Scenario 26 checks the message; this checks
+// what the user already had.
+void scenario76_failedChangeKeepsTheSound(const juce::File& tmp)
+{
+    scenario("76. a failed Add or Redo keeps the patch, the knobs and the sound",
+             "a change that doesn't work out must cost nothing");
+    const juce::String patch = "g = hslider(\"Gain76\", 0.5, 0, 1, 0.01);\nprocess = _ * g, _ * g;\n";
+    FakeGenerator::writeSuccess(tmp, "gen76_good", patch);
+    FakeGenerator::writeFailure(tmp, "gen76_bad", "syntax error", "invalid_faust");
+    auto script = tmp.getChildFile("gen76");
+    script.replaceWithText("#!/bin/sh\nif grep -q 'FAIL_NOW' \"$2\"; then cat '"
+                               + tmp.getChildFile("gen76_bad.json").getFullPathName() + "'; else cat '"
+                               + tmp.getChildFile("gen76_good.json").getFullPathName() + "'; fi\n",
+                           false, false, "\n");
+    script.setExecutePermission(true);
+    FakeGenerator::install(script);
+
+    Session s;
+    s.editor.submitPromptForTest("a gain");
+    check(pumpUntil([&] { return s.editor.statusTextForTest().contains("DSP live"); }), "the first patch is live");
+    auto* knob = s.processor.apvts.getParameter(ParamPool::slotId(0));
+    knob->setValueNotifyingHost(0.25f);
+    const auto level = [&] { render(s.processor, 60); return s.processor.outputLevel.load(); };
+    const float before = level();
+    check(before > 0.02f, "it sounds, at " + juce::String(before, 4));
+
+    for (const int mode : { 2, 3 })
+    {
+        const juce::String name = mode == 2 ? "Add" : "Redo";
+        s.editor.setRefineModeForTest(mode);
+        s.editor.submitPromptForTest("FAIL_NOW " + name);
+        check(s.editor.errorTextForTest().isEmpty()
+                  && pumpUntil([&] { return s.editor.errorTextForTest().isNotEmpty(); }), "the " + name + " failed");
+        check(s.processor.currentSourceForTest() == patch, "the patch is the same one after it");
+        check(juce::exactlyEqual(knob->getValue(), 0.25f), "its knob hasn't moved");
+        const float after = level();
+        check(std::abs(after - before) < 1.0e-3f, "and it sounds the same, at " + juce::String(after, 4));
+    }
+}
+
+// 77: PF-083's missing half. Scenario 59 only looks at the callbacks.
+void scenario77_compileWhileTheWindowIsClosed()
+{
+    scenario("77. a patch that compiles while the window is closed is there when it opens",
+             "the host may close the window at any moment, and nothing is told when the compile ends");
+    const juce::String late = "import(\"stdfaust.lib\");\na = hslider(\"Late77\", 0.5, 0, 1, 0.01);\nb = hslider(\"Other77\", 0.5, 0, 1, 0.01);\n"
+                              "slow = seq(i, 8, fi.lowpass(5, 15000 + i));\nprocess = (_ * a : slow), (_ * b : slow);\n";   // about half a second to compile
+    PluginForgeProcessor processor;
+    processor.prepareToPlay(48000.0, 512);
+    {
+        PluginForgeEditor first { processor };
+        processor.loadFaustCode(kTinyPatch, "first");
+        check(pumpUntil([&] { return first.gridControlCountForTest() == 1; }), "one patch is showing");
+        processor.loadFaustCode(late, "second");
+    }
+    check(processor.currentSourceForTest() != late, "the compile is still running when the window closes");
+    // Without the message loop, which a host may not run either.
+    for (int waited = 0; waited < 20000 && processor.currentSourceForTest() != late; waited += 10)
+        juce::Thread::sleep(10);
+    render(processor, 1);
+    check(processor.currentSourceForTest() == late && processor.isDspReadyForTest(),
+          "the second patch goes live with no window");
+
+    PluginForgeEditor second { processor };
+    check(second.gridControlCountForTest() == 2, "a new window shows its two knobs");
+    check(second.errorTextForTest().isEmpty(), "and no error");
+    render(processor, 20);
+    check(processor.outputLevel.load() > 0.02f, "and it sounds");
+
+    // The same with a patch that doesn't compile: the old one plays on.
+    std::optional<PluginForgeEditor> third;
+    third.emplace(processor);
+    const int broken = processor.loadFaustCode("process = nonsense;", "third");
+    third.reset();
+    for (int waited = 0; waited < 20000 && processor.loadReporting() != broken; waited += 10)
+        juce::Thread::sleep(10);
+    check(processor.loadReporting() == broken, "the third patch was tried");
+    PluginForgeEditor fourth { processor };
+    check(processor.currentSourceForTest() == late && fourth.gridControlCountForTest() == 2,
+          "after a compile that failed with no window, the patch before it is still there");
+}
+
 void scenario74_newerProjectSaysWhy()
 {
     scenario("74. a project from a newer version says why it is silent",
@@ -5900,6 +6017,35 @@ void scenario71_theRestOfTheComparison(const juce::File& tmp)
         check(last > 0.9f * first && last < first, "a new gain glides, with no click: " + juce::String(first, 4) + " to " + juce::String(last, 4));
     }
     {
+        // PF-085: a warning belongs to one version, not to whatever is playing.
+        FakeGenerator::TwoVersions none { kQuietVersion, kLoudVersion };
+        none.secondSucceeds = false;
+        installTwo(tmp, "gen71w", none);
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        const auto withWarning = patch(kLoudVersion);
+        withWarning.getDynamicObject()->setProperty("knob_check",
+            juce::JSON::parse(R"({"status": "unsafe", "why": ["with \"Vv\" at its lowest (0), it breaks"]})"));
+        s.editor.offerSecondVersionForTest(patch(kQuietVersion), withWarning);
+        auto& strip = s.editor.compareForTest();
+        check(strip.isVisible(), "the strip appears");
+        const auto statusAfter = [&](int version)
+        {
+            strip.pickButton(version).onClick();
+            pumpUntil([&] { return ! strip.isSwitching() && s.editor.statusTextForTest().contains("DSP live"); });
+            return s.editor.statusTextForTest();
+        };
+        check(! s.editor.statusTextForTest().contains("Warning"), "A has no warning");
+        check(statusAfter(1).contains("Warning: with \"Vv\" at its lowest (0), it breaks."), "B's warning shows with B");
+        check(! statusAfter(0).contains("Warning"), "and not with A again");
+        for (const auto* odd : { R"({"status": "unsafe"})", R"({"status": "unsafe", "why": []})", R"("unsafe")" })
+        {
+            withWarning.getDynamicObject()->setProperty("knob_check", juce::JSON::parse(odd));
+            s.editor.offerSecondVersionForTest(patch(kQuietVersion), withWarning);
+        }
+        check(true, "an odd answer from generate.py doesn't crash the window");
+    }
+    {
         FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };
         v.secondSucceeds = false;
         installTwo(tmp, "gen71b", v);
@@ -6463,6 +6609,8 @@ int main()
     scenario73_whenAnotherPatchCutsIn(tmp);
     scenario74_newerProjectSaysWhy();
     scenario75_reportAProblem(tmp);
+    scenario76_failedChangeKeepsTheSound(tmp);
+    scenario77_compileWhileTheWindowIsClosed();
     scenario67c_approvedPictures(tmp);
 
     tmp.deleteRecursively();

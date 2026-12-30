@@ -1,7 +1,9 @@
 title = "Nothing stops a patch from declaring a resonance or Q minimum of 0"
 severity = "medium"
-status = "open"
+status = "fixed"
 lane = "S1 Backend"
 where = "`host/Source/ParamMap.h:130`, `bench/repro/pf074/sweep_driver.cpp`, `/usr/share/faust/filters.lib:2185-2193`"
 found = 2026-10-18
+closed = 2026-12-30
+closed_by = ["test:tests/test_knob_ends.py::test_it_finds_what_breaks_and_where"]
 detail = ["PF-085.md"]

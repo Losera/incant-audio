@@ -6,6 +6,7 @@ How to change anything here: `registry/README.md`.
 
 ## Works — and how we know
 
+- **A patch that finishes compiling while the editor window is closed is there when it opens.** *(PF-083, medium, fixed; no check date)* [Details](registry/claims/compile-while-window-closed.md). Check: `tools/check.sh loops`
 - **The grid also ran end to end on `groq` / `openai/gpt-oss-120b`.** *(checked 2026-09-08)* [Details](registry/claims/efficacy-grid-groq.md).
 - **The full 125-cell efficacy grid runs end to end on a local model.** *(checked 2026-08-28)* [Details](registry/claims/efficacy-grid-local.md).
 - **The beads task tracker works for this repository on one machine.** *(no check date)* [Details](registry/claims/local-task-tracker-pilot.md). Check: `python3 tools/check_beads_pilot.py`
@@ -13,6 +14,7 @@ How to change anything here: `registry/README.md`.
 - **ADR-032 v1: the plugin reads and writes its own config file.** *(checked 2026-09-01)* [Details](registry/claims/plugin-config-file.md).
 - **Plugin-format contract holds.** *(checked 2026-08-28)* [Details](registry/claims/plugin-format-contract.md).
 - **NL prompt → Faust → LLVM JIT → VST3 + Standalone, generating a working effect.** *(no check date)* [Details](registry/claims/prompt-to-working-effect.md). Check: `tools/check.sh audio`
+- **A generated patch that breaks at one end of a knob is repaired once, then plays with a warning.** *(PF-085, medium, fixed; no check date)* [Details](registry/claims/resonance-can-reach-zero.md). Check: `python3 -m pytest tests/test_knob_ends.py`
 - **Runs interactively in a real DAW, both plugin targets.** *(checked 2026-08-28)* [Details](registry/claims/runs-in-a-daw.md).
 - **Sample search via Internet Archive and Openverse, credential-free.** *(checked 2026-09-13)* [Details](registry/claims/sample-search.md).
 - **Spectral judge produces a per-prompt verdict.** *(no check date)* [Details](registry/claims/spectral-judge.md). Check: `python3 -m pytest tests/test_spectral_judge.py`
@@ -34,19 +36,15 @@ How to change anything here: `registry/README.md`.
 
 **7. A generated instrument patch went NaN during play.** *(PF-074, medium, open)* [Details](registry/claims/instrument-patch-went-nan.md).
 
-**8. A generated patch can declare `min = 0` on a resonance control.** *(PF-085, medium, open)* [Details](registry/claims/resonance-can-reach-zero.md).
+**8. `score_efficacy.py --judge` spends quota.** [Details](registry/claims/judge-spends-quota.md).
 
-**9. `score_efficacy.py --judge` spends quota.** [Details](registry/claims/judge-spends-quota.md).
+**9. Audible discontinuity on the 2nd-generation DSP swap in a host.** *(PF-073, low, open)* [Details](registry/claims/second-swap-is-audible.md).
 
-**10. Audible discontinuity on the 2nd-generation DSP swap in a host.** *(PF-073, low, open)* [Details](registry/claims/second-swap-is-audible.md).
+**10. A chord sounded like ~5 voices from a strictly-mono engine.** *(PF-075, low, open)* [Details](registry/claims/mono-chord-sounds-polyphonic.md).
 
-**11. A chord sounded like ~5 voices from a strictly-mono engine.** *(PF-075, low, open)* [Details](registry/claims/mono-chord-sounds-polyphonic.md).
+**11. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open)* [Details](registry/claims/two-editors-one-callback.md).
 
-**12. A compile finishing while the editor window is closed is silently dropped.** *(PF-083, medium, open)* [Details](registry/claims/compile-while-window-closed.md).
-
-**13. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open)* [Details](registry/claims/two-editors-one-callback.md).
-
-**14. MIDI-fidelity gaps in a real session.** [Details](registry/claims/midi-fidelity-gaps.md).
+**12. MIDI-fidelity gaps in a real session.** [Details](registry/claims/midi-fidelity-gaps.md).
 
 ### Other open bugs
 
@@ -56,6 +54,7 @@ How to change anything here: `registry/README.md`.
 - PF-053 (medium, open): No plugin exported by `tools/export_repo.py` has been built, loaded and heard, and MIDI is not wired.
 - PF-056 (medium, open): The configured Freesound API key is rejected (HTTP 403).
 - PF-086 (high, open): On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits.
+- PF-103 (low, open): A project opened before the host starts audio can replace a patch made since.
 
 ## Assumed, never checked
 
