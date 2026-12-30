@@ -611,13 +611,15 @@ private:
 
     // A project can be opened before the host has called prepareToPlay, when FaustEngine
     // still has its default sample rate and would compile for the wrong one. So it waits here
-    // for prepareToPlay. A patch loaded after it takes its place once that compiles, and if
-    // it doesn't compile, the project still gets its turn (PF-103). Guarded by metaMutex.
+    // for prepareToPlay, and stays until it or something newer has compiled: a newer load
+    // can push it out of the engine's queue, and if that one fails, the project still gets
+    // its turn (PF-103). Guarded by metaMutex.
     struct WaitingProject
     {
         juce::String source, prompt, family, familySource;
         Resume       resume;
         int          loadsBefore = 0;   // the loads after this one are newer than the project
+        int          load = 0;          // the one that brings it, once asked for
     };
     std::optional<WaitingProject> waitingProject;
     std::atomic<bool> prepared { false };
@@ -625,8 +627,8 @@ private:
     void loadWaitingProject();          // if there is one and it's its turn
 
     // Numbering a load and queueing it are one step under loadOrder, because the editor
-    // and the generation worker both load.
-    std::mutex       loadOrder;
+    // and the generation worker both load. Recursive for loadWaitingProject.
+    std::recursive_mutex loadOrder;
     std::atomic<int> loadsAsked { 0 };
     std::atomic<int> reporting  { 0 };
     std::atomic<int> knobWrites { 0 };   // loads that have changed the knobs

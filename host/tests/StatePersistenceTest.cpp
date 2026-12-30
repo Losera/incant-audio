@@ -713,6 +713,22 @@ int main()
             check(p.currentSourceForTest().isEmpty() && ! p.isDspReadyForTest(), "an empty project opened after it stays empty");
         }
         {
+            // The project is asked for, but waits behind a slow compile, and the broken
+            // patch takes its place in the queue.
+            juce::String slow = "import(\"stdfaust.lib\"); process = _";
+            for (int i = 0; i < 8; ++i) slow << " : fi.lowpass(5, " << 15000 + i << ")";
+            PluginForgeProcessor p;
+            p.loadFaustCode(slow + ";", "slow");
+            open(p, project);
+            p.prepareToPlay(44100.0, 512);   // another rate would wait for the compile
+            p.loadFaustCode(broken, "broken");
+            check(said(p, " is playing") == 0, "a broken patch comes while the project is in the queue");
+            for (int i = 0; i < 800 && said(p, " is playing") < 2; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            check(p.currentSourceForTest() == projectPatch && said(p, " is playing") == 2,
+                  "the project plays after it, too");
+        }
+        {
             PluginForgeProcessor p;
             p.loadFaustCode(newer, "newer");
             open(p, project);

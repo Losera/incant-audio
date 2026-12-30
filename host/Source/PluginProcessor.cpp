@@ -271,16 +271,20 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
 void PluginForgeProcessor::loadWaitingProject()
 {
+    // From looking to asking, so that no newer patch can be asked for in between.
+    const std::lock_guard<std::recursive_mutex> order(loadOrder);
     std::optional<WaitingProject> project;
     {
         std::lock_guard<std::mutex> lock(metaMutex);
         if (! waitingProject || ! prepared.load(std::memory_order_acquire))
             return;
-        // A newer patch is still compiling. It calls this again if that fails.
+        // The project itself, or a newer patch, is still compiling. A newer one calls this
+        // again if it fails.
         const int asked = loadsAsked.load();
         if (asked > waitingProject->loadsBefore && asked != loadsFinished)
             return;
-        project = std::exchange(waitingProject, std::nullopt);
+        project = waitingProject;
+        waitingProject->load = asked + 1;   // the number it gets below
     }
     // Restore, NOT Fresh and NOT Iterate: setStateInformation already wrote the
     // saved macro values via replaceState(). Resetting them to patch defaults
@@ -763,7 +767,7 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
     const auto resolvedFamily = family.isNotEmpty() ? family : juce::String(PF_IS_SYNTH ? "synth" : "effect");
     const auto resolvedFamilySource = familySource.isNotEmpty() ? familySource : juce::String("legacy_default");
     const int asked = comparison.load();
-    const std::lock_guard<std::mutex> order(loadOrder);
+    const std::lock_guard<std::recursive_mutex> order(loadOrder);
     const int load = ++loadsAsked;
     events.add("load " + juce::String(load)
                + (mode == LoadMode::Fresh ? ": a new patch" : mode == LoadMode::Iterate ? ": a changed patch"
@@ -997,6 +1001,8 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
                 std::lock_guard<std::mutex> lock(metaMutex);
                 failedSource = faustCode;
                 loadsFinished = load;
+                if (waitingProject && load == waitingProject->load)
+                    waitingProject.reset();   // it was the project that failed
             }
             if (onFaustCompileFailure)
                 onFaustCompileFailure(errStr, faustCode);
