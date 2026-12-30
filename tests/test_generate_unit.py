@@ -644,6 +644,8 @@ class TestSubprocessModeMissingApiKey:
             # fails whenever the response shape changes, which is the point. The
             # `error` string above is still asserted character-for-character.
             "reason": "no_credentials",
+            # What the status line says: the real file, wherever this is installed.
+            "fix": f"Add ANTHROPIC_API_KEY to {generate.setup_check.ENV_FILE}, then try again.",
         }
 
     def test_empty_key_treated_as_missing(self, monkeypatch, capsys):

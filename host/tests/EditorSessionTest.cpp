@@ -2110,7 +2110,11 @@ process = _ * z, _ * z;
     script.replaceWithText(
         juce::String("#!/bin/sh\n")
         + "if grep -q 'REFUSE_ME' \"$2\"; then cat '"
-        + tmp.getChildFile("gen26_refused.json").getFullPathName() + "'; else cat '"
+        + tmp.getChildFile("gen26_refused.json").getFullPathName() + "'; "
+        + "elif grep -q 'NO_FAUST' \"$2\"; then echo "
+        + R"('{"success": false, "error": "why", "reason": "error", "fix": "Install Faust."}'; )"
+        + "elif grep -q 'NO_MODULE' \"$2\"; then echo \"ModuleNotFoundError: No module named 'httpx'\"; "
+        + "else cat '"
         + tmp.getChildFile("gen26_success.json").getFullPathName() + "'; fi\n",
         false, false, "\n");
     script.setExecutePermission(true);
@@ -2164,6 +2168,26 @@ process = _ * z, _ * z;
     pumpUntil([&] { return s.editor.statusTextForTest().contains("DSP live"); }, 8000);
 
     snapshot(s.editor, "26_prior_source_refused");
+
+    // ── The setup is at fault: the status line says what to do, not "LLM error" ──
+    const auto statusAfter = [](Session& session, const char* prompt)
+    {
+        session.editor.submitPromptForTest(prompt);
+        pumpUntil([&] { return session.editor.errorTextForTest().isNotEmpty(); });
+        return session.editor.statusTextForTest();
+    };
+    check(statusAfter(s, "NO_FAUST") == "Install Faust.", "generate.py's fix is what the status line says");
+    const auto noModule = statusAfter(s, "NO_MODULE");
+    check(noModule.contains("Run install.sh again"), "a missing Python package has one too: " + noModule);
+
+    const juce::String python = ::getenv("PLUGINFORGE_PYTHON");
+    ::setenv("PLUGINFORGE_PYTHON", "/nowhere/python3", 1);
+    {
+        Session t;
+        const auto noPython = statusAfter(t, "anything");
+        check(noPython.startsWith("Can't run /nowhere/python3. Install Python"), "and so has a missing Python: " + noPython);
+    }
+    ::setenv("PLUGINFORGE_PYTHON", python.toRawUTF8(), 1);
 }
 
 // setCockpitStatePath() (PluginEditor.h) previously had no caller anywhere in
