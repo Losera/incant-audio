@@ -4,4 +4,4 @@ status = "open"
 lane = "S1 Backend"
 where = "`pendingRestoreSource` in `host/Source/PluginProcessor.cpp`"
 found = 2026-12-30
-note = "from reading, not reproduced: the project waits for the first prepareToPlay, and neither a new patch nor opening an empty project in the meantime takes it off the list. Most hosts start audio first. The fix touches how projects are restored, so it needs the owner's yes"
+note = "reproduced once with a throwaway test: the project waits for the first prepareToPlay, and neither a new patch nor opening an empty project in the meantime takes it off the list. Most hosts start audio first. The fix touches how projects are restored, so it needs the owner's yes"

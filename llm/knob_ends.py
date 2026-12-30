@@ -51,6 +51,8 @@ def is_better(new: dict[str, Any], old: dict[str, Any]) -> bool:
     def how_bad(found: dict[str, Any]) -> int:
         return (0 if found["status"] == "safe" else 3 if crashes(found)
                 else 2 if any(why.startswith(START) for why in found["why"]) else 1)
+    if new.get("silent") and not old.get("silent"):
+        return False   # the user would hear nothing until they found the right knob
     return new["status"] != "unchecked" and CUT_SHORT not in new["why"] and how_bad(new) < how_bad(old)
 
 
@@ -74,6 +76,7 @@ def check(faust_code: str, timeout: float = TIMEOUT_S) -> dict[str, Any]:
     # One JSON value a line: where it is, then what it found there. A line cut short by a
     # crash is dropped.
     where, why, finished, skipped = None, [], False, None
+    silent: dict[str, Any] = {}   # {"silent": True} if nothing is heard where the controls start
     for line in out.splitlines():
         try:
             said = json.loads(line)
@@ -82,6 +85,7 @@ def check(faust_code: str, timeout: float = TIMEOUT_S) -> dict[str, Any]:
         where = said.get("at", where)
         skipped = said.get("skipped", skipped)
         finished = finished or "end" in said
+        silent = {"silent": True} if said.get("silent") else silent
         if "found" in said:
             why.append(f"{where}, {said['found']}")
     if code == -signal.SIGFPE:
@@ -91,11 +95,11 @@ def check(faust_code: str, timeout: float = TIMEOUT_S) -> dict[str, Any]:
     elif -code in (signal.SIGSEGV, signal.SIGBUS, signal.SIGILL, signal.SIGABRT) and where is not None:
         why.append(f"{where}, {CRASH}")
     if why:
-        if not (finished or code):
+        if not (finished or code or skipped):
             why.append(CUT_SHORT)
-        return {"status": "unsafe", "why": why}
+        return {"status": "unsafe", "why": why, **silent}
     if finished:
-        return {"status": "safe", "why": []}
+        return {"status": "safe", "why": [], **silent}
     return {"status": "unchecked",
             "why": [skipped or ("the check stopped early" if ended else "the check took too long")]}
 
@@ -220,6 +224,8 @@ def _play(source: str) -> None:
             growing.append((where, control, end))
 
     at(START)
+    if not moves:
+        _say(silent=True)
     for control in controls:
         label, _zone, start, low, high = control
         if any(control is note for note in notes):
