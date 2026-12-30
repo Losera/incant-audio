@@ -714,6 +714,23 @@ int main()
                 if (opened == &future)
                     check(p.holdsNewerProject(), "and it is still kept for that version");
             }
+        for (const auto* opened : { &project, &empty })
+        {
+            // One that fails is as old, and says nothing about the project.
+            juce::String slowBroken = "import(\"stdfaust.lib\"); process = _";
+            for (int i = 0; i < 40; ++i) slowBroken << " : fi.lowpass(5, " << 9000 + i << ")";
+            PluginForgeProcessor p;
+            p.prepareToPlay(48000.0, 512);
+            juce::StringArray told;
+            p.onFaustCompileFailure = [&](const juce::String& error, const juce::String&) { told.add(error); };
+            p.loadFaustCode(slowBroken + " : no.such;", "older and broken");
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            open(p, *opened);
+            settle(p);
+            check(said(p, " didn't compile") == 0 && p.lastFailedSource().isEmpty() && said(p, " was dropped") == 1
+                      && told == (opened == &empty ? juce::StringArray(PluginForgeProcessor::kDroppedForProject) : juce::StringArray()),
+                  opened == &empty ? "an older broken patch isn't blamed on an empty project" : "nor on one with a patch");
+        }
         {
             // The project comes when the older patch is already going live. The log line about
             // too many knobs is the last thing that happens before it becomes the patch to save.

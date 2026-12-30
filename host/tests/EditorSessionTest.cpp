@@ -6471,10 +6471,14 @@ void scenario73_whenAnotherPatchCutsIn(const juce::File& tmp)
     hold = true;
     s.processor.loadFaustCode(kFourParamPatch, "another patch");
     check(waitFor([&] { return held.load(); }), "another patch is compiling");
+    const auto asksBefore = FakeGenerator::requestsFor(tmp, "gen73", "ui_face").size();
     s.processor.onUiStyleChanged = [&](const juce::String&)
     {
         go.signal();
-        check(pumpUntil([&] { return s.processor.uiIr().schema == 2; }), "and is drawn over a project with a face");
+        pump(500);
+        check(s.processor.uiIr().schema == 3 && s.processor.uiIrSourceKeyForTest() == "the project's",
+              "and isn't drawn over a project with a face");
+        check(FakeGenerator::requestsFor(tmp, "gen73", "ui_face").size() == asksBefore, "nor is a face asked for it");
     };
     s.processor.setStateInformation(blob.getData(), (int) blob.getSize());
     s.processor.onUiStyleChanged = nullptr;

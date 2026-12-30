@@ -434,6 +434,21 @@ void PluginForgeEditor::patchFailed(const juce::String& error, const juce::Strin
 
 void PluginForgeEditor::patchWentLive(const FaustEngine::ParamList& params, int load)
 {
+    // A project came while this patch went live (PF-105). Its layout, or a face made for it,
+    // would be kept under the project's name. The project's own patch comes next, if it has
+    // one. If not, this one plays on, so its knobs are shown.
+    if (processor.projectOpenedSince(load))
+    {
+        if (processor.currentSource().isEmpty())
+        {
+            rebuildGridAndFace(params);
+            updateWindowSizeForParams();
+            resized();
+            promptPanel.setStatus(PluginForgeProcessor::kDroppedForProject);
+        }
+        return;
+    }
+
     // `params` is the PER-SLOT view: POOL_SIZE entries, most of them the
     // unused-slot sentinel. Counting size() here would report "64 params
     // mapped" for every patch. The occupied slots are the ones with a

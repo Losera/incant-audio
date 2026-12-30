@@ -212,6 +212,8 @@ public:
     // is playing. Nothing if a window has heard of it already.
     struct LoadReport { int load = 0; juce::String error, source; };
     std::optional<LoadReport> unheardReport() const;
+    // Then what this load brought is not what the project holds.
+    bool projectOpenedSince(int load) const;
     // A window takes the news of a load, once: false if it, or a newer one, was heard of.
     bool heardOf(int load);
 

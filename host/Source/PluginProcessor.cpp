@@ -786,6 +786,8 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
     faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, resume, asked, load]
                                    (const FaustEngine::ParamList& params,
                                     const std::string& error) {
+        if (! error.empty() && ! wantedAfterProject(load, faustCode))
+            return;     // the project is what matters now, not what was wrong with this one
         reporting = load;
         if (error.empty())
         {
@@ -1031,6 +1033,12 @@ int PluginForgeProcessor::loadInOrder(const juce::String& faustCode, const juce:
         }
     }, [this, faustCode, load] { return wantedAfterProject(load, faustCode); });
     return load;
+}
+
+bool PluginForgeProcessor::projectOpenedSince(int load) const
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return load <= loadsBeforeProject;
 }
 
 // PF-105. False for a patch that was asked for before the project was opened: the project is
