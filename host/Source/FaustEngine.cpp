@@ -1017,3 +1017,5 @@ void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb)
             deleteDSPFactory(oldFactory);
     }
 }
+
+const char* FaustEngine::libraryVersion() { return getCLibFaustVersion(); }

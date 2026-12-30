@@ -519,6 +519,7 @@ void FakeDsp::compute(int count, float** in, float** out)
 
 // ── libfaust's side of the header ───────────────────────────────────────────
 extern "C" bool startMTDSPFactories() { return true; }
+extern "C" const char* getCLibFaustVersion() { return "fake"; }
 llvm_dsp_factory* createDSPFactoryFromString(const std::string&, const std::string& code, int, const char*[],
                                              const std::string&, std::string& error, int)
 {

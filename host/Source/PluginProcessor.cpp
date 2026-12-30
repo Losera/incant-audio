@@ -241,6 +241,7 @@ PluginForgeProcessor::createParameterLayout()
 void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     preparedSampleRate.store(sampleRate, std::memory_order_relaxed);
+    events.add("audio started, " + juce::String(sampleRate) + " Hz, blocks of " + juce::String(samplesPerBlock));
     faustEngine.prepare(sampleRate, samplesPerBlock);
     outputGuard.prepare(sampleRate);
 
@@ -297,6 +298,7 @@ void PluginForgeProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 void PluginForgeProcessor::releaseResources()
 {
     // Nothing to free, and the patch must still be there when the host starts again.
+    events.add("audio stopped");
 }
 
 bool PluginForgeProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -762,6 +764,9 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
     const int asked = comparison.load();
     const std::lock_guard<std::mutex> order(loadOrder);
     const int load = ++loadsAsked;
+    events.add("load " + juce::String(load)
+               + (mode == LoadMode::Fresh ? ": a new patch" : mode == LoadMode::Iterate ? ": a changed patch"
+                                                                                        : ": a patch from a project"));
     faustEngine.compile(faustCode, [this, faustCode, prompt, mode, resolvedFamily, resolvedFamilySource, resume, asked, load]
                                    (const FaustEngine::ParamList& params,
                                     const std::string& error) {
@@ -865,6 +870,7 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             {
                 std::lock_guard<std::mutex> lock(metaMutex);
                 newerProject.reset();
+                failedSource.clear();
                 currentFaustSource = faustCode;
                 currentPrompt      = prompt;
                 currentGenerationFamily = resolvedFamily;
@@ -953,6 +959,7 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             if (onFaustCompileSuccess)
                 onFaustCompileSuccess(paramPool.publishedSlots());
 
+            events.add("load " + juce::String(load) + " is playing, " + juce::String(mappedSlotCountForTest()) + " controls");
             // PF-074 follow-on: which LoadMode + prompt drove this compile was
             // invisible anywhere outside the editor's own in-memory state. One
             // line, after the swap is fully committed, so a live log can answer
@@ -981,6 +988,11 @@ int PluginForgeProcessor::loadFaustCode(const juce::String& faustCode,
             // alias is then removed. In practice the editor sets exactly one, so
             // this is a single delivery today, not a double-notify.
             const juce::String errStr(error);
+            events.add("load " + juce::String(load) + " didn't compile");
+            {
+                std::lock_guard<std::mutex> lock(metaMutex);
+                failedSource = faustCode;
+            }
             if (onFaustCompileFailure)
                 onFaustCompileFailure(errStr, faustCode);
             if (onFaustCompileError)
@@ -1160,6 +1172,18 @@ FaustEngine::ParamList PluginForgeProcessor::lastPublishedParamsForReplay() cons
 
 void PluginForgeProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    events.add("project saved");
+    writeState(destData);
+}
+
+juce::String PluginForgeProcessor::lastFailedSource() const
+{
+    std::lock_guard<std::mutex> lock(metaMutex);
+    return failedSource;
+}
+
+void PluginForgeProcessor::writeState(juce::MemoryBlock& destData)
+{
     juce::ValueTree root(kStateRootTag);
     root.setProperty(kSchemaVersionId, kStateSchemaVersion, nullptr);
 
@@ -1251,6 +1275,7 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         return;   // not our blob, or a foreign one — do not misread it.
 
     const int version = root.getProperty(kSchemaVersionId, 0);
+    events.add("project opened, format " + juce::String(version));
     if (version > kStateSchemaVersion)
     {
         // Saved by a newer build. The host will ask for the state back when it saves, so

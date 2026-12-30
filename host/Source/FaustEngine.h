@@ -329,6 +329,9 @@ public:
     // isBusesLayoutSupported() enforces against the host's proposed layout.
     static constexpr int kMaxChannels = 2;
 
+    // Of the libfaust that is loaded, which is the system's and not the one we built with.
+    static const char* libraryVersion();
+
 private:
     double              sr     = 44100.0;   // written under compileMutex, by prepare() alone
     std::atomic<bool>   ready  { false };
