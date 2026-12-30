@@ -1,7 +1,7 @@
 # The picture engine
 
 **Status: proposed.** A prototype exists outside the app, on a private page of the
-owner's called "Incant picture engine". That page also holds the source of the engine, the six faces
+owner's called "Incant picture engine". That page also holds the source of the engine, the faces
 and the checker. Nothing in the app has changed, and no accepted ADR changes until the owner approves
 the wording. The direction behind this is in `docs/records/architecture-direction-2026-12-30.md`,
 section 4.
@@ -29,14 +29,16 @@ A face is one JavaScript object:
 | `colours`, `look` | What a person can change by hand, without a model |
 | `setup`, `step` | Its memory, moved forward 60 times a second |
 | `controls` | Where each control sits in the picture, for every value |
-| `draw` | Shapes, curves, gradients, soft fields, text and groups |
+| `draw` | Flat shapes and type, tens of thousands of dots and lines, per-pixel shaders, pictures that remember their past, and lit 3D |
 
 **The engine owns what must never go wrong.** It draws each control's ring, name and value, and
-works out dragging from the control's path. A face can't hide a control or make it unreadable.
+works out dragging. A control slides along a path, moves on a pad for two, or turns on the spot. On
+large panels a face can ask for names to appear only on hover, and the person can show them all.
 
 **It is deterministic.** Time moves in fixed steps of 1/60 s. Randomness and noise are seeded. A face
 is given no clock, network, page or `Math.random`. The same project, controls, seed and sound give
-the same picture.
+the same list of drawing commands. Flat shapes also paint almost identically everywhere. Shaders and 3D
+run on the graphics card, so their pixels can differ slightly from one device to another.
 
 **Faces and painting are separate.** Each frame comes out as a plain list of numbers and strings.
 A small painter turns the list into pixels. The browser and the plugin each need only their own
@@ -49,14 +51,17 @@ Earlier versions are kept.
 
 - Faces that don't load, crash, never finish, draw nothing, or draw too much for smooth motion.
 - Controls that are missing, off the stage, too close together, barely move, or drift with time or sound.
-- Controls that hardly change the picture, and faces that ignore the sound.
+- Controls whose lowest and highest settings look the same, and faces that ignore the sound.
+- Faces that miss their aim for how much is on the screen, from 1 (almost nothing) to 5 (immense).
+- Faces that look too much like one already made, by colour, layout, line direction and fineness.
+- Shaders that don't compile or take far too long.
 - Faces whose most different settings look alike. This is the "broad" test.
 - Large areas flashing more than three times a second, the WCAG 2.2 limit [5].
 
 It can't judge whether a face is beautiful, original or right for the plugin. That is the owner's
 call, like listening is for sound.
 
-## 4. The test
+## 4. The first test: six faces
 
 Four plugins that Incant generated earlier, plus the compressor twice more with a request about its
 look. Six separate Claude helpers each wrote one face. Each was given only the plugin, the request
@@ -96,13 +101,79 @@ seeing a fragment of another helper's code in a process list, and said they didn
 - **The checker must not depend on how busy the machine is.** Its first timing rule refused good faces
   while other work was running. It now uses a low percentile. Counting work would be better.
 
-## 5. Bringing it into the plugin
+## 5. The second test: from almost nothing to immense
+
+### What the owner said about the first set
+
+They found the faces cute, unique and responsive, and also "all very similar in their stylization,
+graphics, and complexity". Strange is a good direction, "but we want to have the capacity to both tackle
+simple and unique and immensely complex". On the echo they added that the sound itself was too simple,
+and that a plugin should appeal to a musician first, and also to agents.
+
+### Why the first set looked alike
+
+The engine and its instructions caused it, not chance:
+
+- The guide asked for a real-world object with a natural job for every control, and for depth and
+  light. It banned particles and neon. That leads to one kind of answer: an illustrated thing in a place.
+- The only brushes were flat shapes, and the guide said to stay under 1,500 of them.
+- The checker wanted every control to change at least 5% of the whole picture. That rules out both a nearly
+  empty face and a dense one.
+- Nobody chose the amount of detail, and no helper knew what the others were making.
+- The plugins had three to eight controls.
+
+### What changed
+
+- **More brushes:** the shaders, memory, 3D and large swarms listed in section 2, and 15 typefaces.
+- **A director first.** One helper proposes six directions for each plugin from unrelated worlds. Code
+  then picks the combination that is furthest apart, and furthest from what already exists, on seven
+  axes: kind, medium, viewpoint, ground, palette, structure and mood.
+- **An aim for each face,** from 1 to 5, and a checker that judges the face against it.
+- **Deeper sounds.** One request, "make my guitar answer itself", built with 2, 8 and 26 controls. One
+  film synth, built with 4 and 48. Each has named sounds.
+
+### What it made
+
+Five helpers each wrote one face, given only the plugin, its direction, its aim and the guide.
+
+| Plugin | Aim | Direction | How the controls live in it |
+|---|---|---|---|
+| Answer, 2 controls | 1 | Dark green rooms behind one another, lit through the doors | How deep the rooms are, and how many doors stand open |
+| Answer, 8 controls | 3 | A page of bell-ringers' numerals | A blue line through the rows shows time, repeats and climb |
+| Answer, 26 controls | 5 | A railway working graph of about 38,000 lines | 26 named rows, each running into the graph at the line it bends |
+| Deep, 4 controls | 2 | One solid in white lines on flat blue | Ball to star, light, tilt and distance |
+| Deep, 48 controls | 5 | A pixel dungeon of nine rooms | One room for each part of the synth, joined in signal order |
+
+| Question | Result |
+|---|---|
+| Do they look alike? | The nearest pair scores 0.57 on the sameness measure. In the first set wind and bell score 0.39, and echo and wind 0.41. 0.50 is the limit |
+| Does the checker catch bad faces? | 16 broken examples refused and 4 good ones passed. It now refuses the first echo, wind and bell faces as too alike |
+| Same numbers in another interpreter? | Yes for the last of 45 frames of each face, in V8 and QuickJS |
+| Fast enough in QuickJS? | Two are: 2 and 7 ms a frame. **Three aren't:** 20 ms for the four-control synth, 62 for the 48 controls and 81 for the 26. The limit is 16.7 |
+| Does the page work? | Yes, in headless Chromium at laptop and phone size. There was no graphics card, so real speed is unknown |
+
+### What it taught us
+
+- **Choosing the direction first fixed the sameness,** at least across five faces.
+- **The sameness measure is crude.** It leans on colour. One helper had to change its paper colour to get
+  away from the bell, when the pages shared nothing else.
+- **The two immense faces are far too slow for QuickJS as they stand.** They make few drawing calls and
+  build long lists themselves, so native drawing calls probably won't be enough. The choices are to move that work into shaders, to run
+  faces less often than the screen refreshes, or to use a faster interpreter.
+- **The engine must guard its own inputs.** The page once sent a control value just below zero and a face
+  stopped. The engine now limits every value to 0..1.
+- **48 controls don't fit a phone.** Names are hidden there until a control is held.
+
+## 6. Bringing it into the plugin
 
 - **Interpreter:** QuickJS-ng (MIT), with drawing, noise and fields in C++. The alternatives are a
   small language of our own, which models would write less well, and WebAssembly, which needs a
   compiler shipped with the app.
 - **Painter:** Skia (BSD) is measured above and is a large dependency. ThorVG (MIT) is smaller and
   hasn't been tried. JUCE's own `Graphics` has no additive blending, so some faces would look wrong.
+- **Shaders and 3D:** the browser runs these in WebGL 2. In the plugin they need OpenGL, or a layer such
+  as ANGLE that provides the same thing on each system. Neither has been tried. Hosts that don't allow a
+  graphics context, or machines without one, would need a flat version or today's plain controls.
 - **No web view**, so ADR-019 stands.
 - **Threads:** faces run on their own thread and never on the audio thread. The audio thread writes a
   few sound measurements to a lock-free buffer. A late picture skips a frame, and sound never waits.
@@ -113,7 +184,7 @@ seeing a fragment of another helper's code in a process list, and said they didn
 - **Saving:** the face's source and its seed go in the project. That changes the saved-project
   format, so it needs its own approval.
 
-## 6. What research says
+## 7. What research says
 
 - **Ask for several ideas before choosing one.** Asking for five responses with probabilities, from
   the unlikely end, gave 1.6 to 2.1 times more diversity in creative writing than asking directly
@@ -135,7 +206,7 @@ seeing a fragment of another helper's code in a process list, and said they didn
 4. Adeli and others, 2014: <https://pmc.ncbi.nlm.nih.gov/articles/PMC4038957/>
 5. WCAG 2.2: <https://www.w3.org/TR/WCAG22/>
 
-## 7. The biggest risk
+## 8. The biggest risk
 
 The helpers are stronger than the free models Incant uses by default, and each looked at its own
 pictures and improved them over several rounds. **Whether a free model can write a good face is
@@ -143,11 +214,11 @@ untested.** If it can't, the choices are to let people use their own key for fac
 that a weaker model adapts, or to give weaker models a smaller language. The free provider quota is
 the owner's to spend, so this test waits for their yes.
 
-## 8. Order of work
+## 9. Order of work
 
 Each step needs the owner's go-ahead.
 
-1. **The owner rates the six faces.** If they don't feel right, change the engine or the guide before
+1. **The owner rates both sets.** If they don't feel right, change the engine or the guide before
    anything else.
 2. **Try the free models** with the same guide and checker.
 3. **Get sound measurements out of the audio thread** (PF-052). Any living face needs this.
@@ -156,10 +227,10 @@ Each step needs the owner's go-ahead.
 5. **Write the ADR** that replaces ADR-044, and the saved-format change.
 6. **Put it in the plugin**, with today's interface as the fallback.
 
-## 9. Not checked
+## 10. Not checked
 
 - Real phones and laptops, Safari, and the plugin itself.
 - Motion. Helpers judged still pictures, so only a person can say whether a face moves well.
-- Whether six faces say much about sixty. Sameness will show with numbers.
-- Faces for plugins with many controls. The most here is eight.
+- Whether eleven faces say much about sixty. Sameness will show with numbers.
+- Whether a musician finds a control quickly among 26 or 48. Only people can answer that.
 - Windows, where fonts and graphics drivers differ.
