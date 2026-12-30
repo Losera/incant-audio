@@ -640,6 +640,88 @@ int main()
         check(p.currentPromptForTest() == "a newer patch", "and its prompt is still the one saved");
     }
 
+    // ── PF-103: what happens between opening a project and audio starting ────
+    // The project waits for audio, and until then it must give way to what came after it.
+    {
+        std::printf("\nPF-103 — a project that is still waiting for audio\n");
+
+        const juce::String projectPatch = "process = _*hslider(\"Old\",0.25,0,1,0.01);";
+        const juce::String newer = "import(\"stdfaust.lib\"); process = _ : fi.lowpass(5, 900) : *(hslider(\"New\",0.5,0,1,0.01));";
+        const juce::String broken = "import(\"stdfaust.lib\"); process = fi.lowpass(5, 900) : no.such;";
+        juce::MemoryBlock project, empty;
+        {
+            PluginForgeProcessor donor;
+            check(loadAndAwaitCompile(donor, projectPatch, "the project"), "donor compiled");
+            donor.getStateInformation(project);
+            PluginForgeProcessor().getStateInformation(empty);
+        }
+        const auto open = [](PluginForgeProcessor& p, const juce::MemoryBlock& b)
+        { p.setStateInformation(b.getData(), static_cast<int>(b.getSize())); };
+        const auto said = [](PluginForgeProcessor& p, const juce::String& what)
+        {
+            int n = 0;
+            for (const auto& line : p.events.lines())
+                n += line.contains(what) ? 1 : 0;
+            return n;
+        };
+        // Until every load asked for has finished, and none has been asked for since.
+        const auto settle = [&](PluginForgeProcessor& p)
+        {
+            for (int i = 0, quiet = 0; i < 1500 && quiet < 20; ++i)
+            {
+                const int asked = said(p, ": a new patch") + said(p, ": a patch from a project");
+                quiet = said(p, " is playing") + said(p, " didn't compile") == asked ? quiet + 1 : 0;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        };
+
+        {
+            PluginForgeProcessor p;
+            open(p, project);
+            check(loadAndAwaitCompile(p, newer, "newer"), "a new patch is made before audio starts");
+            p.prepareToPlay(48000.0, 512);
+            settle(p);
+            check(p.currentSourceForTest() == newer && p.currentPromptForTest() == "newer", "it stays when audio starts");
+        }
+        {
+            PluginForgeProcessor p;
+            open(p, project);
+            p.loadFaustCode(newer, "newer");
+            p.prepareToPlay(48000.0, 512);
+            settle(p);
+            check(p.currentSourceForTest() == newer, "also if it was still compiling then");
+        }
+        for (const bool wait : { true, false })
+        {
+            PluginForgeProcessor p;
+            open(p, project);
+            p.loadFaustCode(broken, "broken");
+            if (wait)
+                settle(p);
+            p.prepareToPlay(48000.0, 512);
+            settle(p);
+            check(p.currentSourceForTest() == projectPatch && p.isDspReadyForTest(),
+                  wait ? "if the new patch didn't compile, the project plays"
+                       : "also if that was only known after audio started");
+        }
+        {
+            PluginForgeProcessor p;
+            open(p, project);
+            open(p, empty);
+            p.prepareToPlay(48000.0, 512);
+            settle(p);
+            check(p.currentSourceForTest().isEmpty() && ! p.isDspReadyForTest(), "an empty project opened after it stays empty");
+        }
+        {
+            PluginForgeProcessor p;
+            p.loadFaustCode(newer, "newer");
+            open(p, project);
+            p.prepareToPlay(48000.0, 512);
+            settle(p);
+            check(p.currentSourceForTest() == projectPatch, "a project opened after a new patch replaces it, as always");
+        }
+    }
+
     // ── Corrupt / foreign blobs leave state untouched ────────────────────────
     {
         PluginForgeProcessor c;

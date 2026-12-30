@@ -71,6 +71,8 @@ LOOPS: dict[str, list[tuple[str, ...]]] = {
         ("the project is from a newer version", EDITOR, "the window says what to do"),
         ("the saved patch doesn't compile", STATE, "and so is every knob"),
         ("it is saved during a compile", STATE, "saved while the project was still compiling"),
+        ("a new patch comes before audio starts", STATE, "it stays when audio starts",
+         "also if it was still compiling then", "also if that was only known after audio started"),
     ],
     "In a DAW": [
         ("the host stops and starts", SWAP, "the host restarts mid-swap"),
@@ -86,7 +88,6 @@ OPEN = [
     ("In a DAW", "a compile that never ends, and closing the plugin during it", "step 5"),
     ("In a DAW", "a generation goes on with the window closed (today it is cancelled)", "step 7"),
     ("In a DAW", "two windows of one plugin", "PF-084"),
-    ("Keep", "a project opened before audio starts, then a new patch", "PF-103"),
 ]
 
 

@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 // Is this build the instrument target?
 //
@@ -608,18 +609,20 @@ private:
 
     juce::MemoryBlock newerProject;   // see holdsNewerProject()
 
-    // A restore blob can arrive (setStateInformation) before the host has called
-    // prepareToPlay, at which point FaustEngine still holds the default 44100 Hz
-    // sample rate (FaustEngine.cpp:154-158) and would JIT the DSP at the wrong
-    // rate. So the restore recompile is deferred: setState stashes the source here
-    // and prepareToPlay kicks it once the real sample rate is known. Guarded by
-    // metaMutex; `prepared` gates which side fires the compile.
+    // A project can be opened before the host has called prepareToPlay, when FaustEngine
+    // still has its default sample rate and would compile for the wrong one. So it waits here
+    // for prepareToPlay. A patch loaded after it takes its place once that compiles, and if
+    // it doesn't compile, the project still gets its turn (PF-103). Guarded by metaMutex.
+    struct WaitingProject
+    {
+        juce::String source, prompt, family, familySource;
+        Resume       resume;
+        int          loadsBefore = 0;   // the loads after this one are newer than the project
+    };
+    std::optional<WaitingProject> waitingProject;
     std::atomic<bool> prepared { false };
-    juce::String      pendingRestoreSource;
-    juce::String      pendingRestorePrompt;
-    juce::String      pendingRestoreFamily;
-    juce::String      pendingRestoreFamilySource;
-    Resume            pendingRestoreResume;
+    int loadsFinished = 0;              // the number of the last one; guarded by metaMutex
+    void loadWaitingProject();          // if there is one and it's its turn
 
     // Numbering a load and queueing it are one step under loadOrder, because the editor
     // and the generation worker both load.
