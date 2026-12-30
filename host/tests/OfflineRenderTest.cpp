@@ -1334,8 +1334,6 @@ void checkTwoCopies()
         p->prepareToPlay(48000.0, 512);
         check(loadAndAwait(*p, code), "a copy is ready");
     }
-    const auto expected = play(alone, 400);
-    check(*std::max_element(expected.begin(), expected.end()) > 0.01f, "a copy on its own makes a sound");
 
     // The other copy plays, turns its knob and loads patches all the while.
     std::atomic<bool> stop { false };
@@ -1350,10 +1348,20 @@ void checkTwoCopies()
             ++loads;
         }
     });
-    while (loads < 3) std::this_thread::yield();
-    const auto heard = play(first, 400);
+    // Long enough for the other to have loaded three patches meanwhile.
+    std::vector<float> heard, expected;
+    const auto playMore = [&play](PluginForgeProcessor& p, std::vector<float>& into)
+    {
+        const auto more = play(p, 20);
+        into.insert(into.end(), more.begin(), more.end());
+    };
+    while (loads < 3)
+        playMore(first, heard);
     stop = true;
     other.join();
+    while (expected.size() < heard.size())
+        playMore(alone, expected);
+    check(*std::max_element(expected.begin(), expected.end()) > 0.01f, "a copy on its own makes a sound");
     check(heard == expected, "one copy sounds exactly as it does alone, while the other changes patch "
                                  + juce::String(loads.load()) + " times");
     check(failed == 0, "and every one of those patches loaded");
