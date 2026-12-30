@@ -1037,6 +1037,56 @@ constexpr const char* kHeldSine  = "import(\"stdfaust.lib\");\n"
                                    "gate = button(\"gate\");\n"
                                    "process = os.osc(freq)*gain*en.adsr(0.01,0.1,0.8,0.1,gate) <: _,_;\n";
 
+// An integer % by a knob at 0 stopped the whole program with SIGFPE, so without
+// the guard this test doesn't fail here: it dies here. The first patch checks the
+// numbers, the others a remainder that differs on every sample, one that is never
+// negative, and INT_MIN % -1.
+void checkRemainderByZero()
+{
+    std::printf("  --- integer % by a knob ---\n\n");
+
+    const juce::String knob = "s = int(hslider(\"Steps\",3,-4,16,1));\n";
+    PluginForgeProcessor p;
+    p.prepareToPlay(kSampleRate, kBlockSize);
+    auto* steps = p.apvts.getParameter(ParamPool::slotId(0));
+    const auto levelAt = [&](int value)
+    {
+        steps->setValueNotifyingHost((float) (value + 4) / 20.0f);
+        return render(p, kSampleRate, kBlockSize, 20);
+    };
+
+    check(steps != nullptr && loadAndAwait(p, knob + "process = _,_ : par(i,2,*(float(7 % s)/8));"),
+          "a patch with a remainder by a knob is live");
+    const float one = levelAt(3).rms;    // 7 % 3 = 1
+    check(one > 0.01f, "7 % 3 is heard");
+    for (const auto& [divisor, expected] : { std::pair { 4, 3.0f }, { 5, 2.0f }, { -4, 3.0f }, { 16, 7.0f },
+                                             { 0, 0.0f }, { -1, 0.0f }, { 1, 0.0f } })
+        check(std::abs(levelAt(divisor).rms - expected * one) < 1.0e-3f,
+              "7 % " + juce::String(divisor) + " gives " + juce::String((int) expected));
+
+    // Twice: libfaust hands back a factory it already has when the source is the same.
+    for (int load = 0; load < 2; ++load)
+    {
+        check(loadAndAwait(p, knob + "process = _,_ : par(i,2,*(float((+(1)~_) % s)/16));"), "a counter's remainder is live");
+        check(levelAt(8).rms > 0.01f, "it is heard at 8");
+        const auto s = levelAt(0);
+        check(! s.anyNaN && s.rms < 1.0e-3f,
+              "and is silent at 0, with the program still running (rms " + juce::String(s.rms, 7) + ")");
+    }
+
+    // Clamped at 0, the usual way to keep a knob in range: the optimiser then sees that
+    // nothing is negative and picks LLVM's other remainder instruction.
+    check(loadAndAwait(p, knob + "process = _,_ : par(i,2,*(float((+(1)~_ : &(1023)) % max(0,s))/16));"),
+          "a remainder that is never negative is live");
+    check(levelAt(8).rms > 0.01f, "it is heard at 8");
+    check(levelAt(0).rms < 1.0e-3f, "and is silent at 0");
+
+    check(loadAndAwait(p, knob + "m = (-2147483647) - (s != 99);\n"
+                                 "process = _,_ : par(i,2,*(float(1 + m % s)));"), "INT_MIN over a knob is live");
+    check(levelAt(-1).rms > 0.01f, "INT_MIN % -1 is 0");
+    std::printf("\n");
+}
+
 void checkAudioThreadPaths()
 {
     std::printf("  --- the rest of the audio callback ---\n\n");
@@ -1309,6 +1359,7 @@ int main(int argc, char** argv)
     checkCanaries();
 #endif
     checkAudioThreadPaths();
+    checkRemainderByZero();
 
     // ── Build-time plugin traits ─────────────────────────────────────────────
     // The ONLY assertions that differ between OfflineRenderTest (PF_IS_SYNTH=0)

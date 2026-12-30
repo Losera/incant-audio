@@ -26,7 +26,7 @@ How to add or close one: `registry/README.md`.
 | PF-086 | On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits | high | open | S4 Testing | `.github/workflows/test.yml:85`, `host/tools/pf_cpu_shim.cpp`, `host/tests/JitTargetTest.cpp` | 2026-10-29 | — | [PF-086.md](../registry/bugs/PF-086.md) |
 | PF-087 | The groq efficacy grid has one run per cell, and the reporting rule needs three | medium | open | S1 Backend | `bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` + its `.PROVENANCE.md`, `bench/run_efficacy_study.py`, `docs/BUGS.md` PF-031 (the closed noise-floor defect this was conflated with) | 2026-11-02 | — | [PF-087.md](../registry/bugs/PF-087.md) |
 
-## Resolved (81)
+## Resolved (82)
 
 | ID | Title | Severity | Status | Lane | Where | Found | Closed by or note | Detail |
 |---|---|---|---|---|---|---|---|---|
@@ -111,3 +111,4 @@ How to add or close one: `registry/README.md`.
 | PF-098 | Stopping and starting the host replayed the last echo or reverb tail | low | fixed | S1 Backend | `PluginForgeProcessor::prepareToPlay` | 2026-12-25 | `test:host/tests/OfflineRenderTest.cpp::checkAudioThreadPaths` (2026-12-25) · hidden until PF-094 was fixed, because the patch itself was lost |  |
 | PF-099 | Saving a project before its patch had compiled scrambled the knobs | high | fixed | S1 Backend | `PluginForgeProcessor::setStateInformation` | 2026-12-29 | `test:host/tests/StatePersistenceTest.cpp::PF-099` (2026-12-30) · the list saying which knob is which was put back only when the patch compiled, so a save before that, or with a patch that no longer compiles, lost it |  |
 | PF-100 | Saving over a project from a newer version emptied it | medium | fixed | S1 Backend | `PluginForgeProcessor::setStateInformation` | 2026-12-29 | `test:host/tests/StatePersistenceTest.cpp::PF-100` (2026-12-30) · it was refused without a word, and the next save wrote an empty project over it; now it is written back unchanged and the window says why |  |
+| PF-101 | A knob at 0 could close the whole program | high | fixed | S1 Backend | `withoutRemainderByZero` in `host/Source/FaustEngine.cpp` | 2026-12-29 | `test:host/tests/OfflineRenderTest.cpp::checkRemainderByZero` (2026-12-30) · an integer % by a control became a CPU divide by zero, and the render check, which plays only the defaults, called the patch fine; an exported plugin is built another way and still has it |  |

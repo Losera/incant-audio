@@ -1,0 +1,9 @@
+title = "A knob at 0 could close the whole program"
+severity = "high"
+status = "fixed"
+lane = "S1 Backend"
+where = "`withoutRemainderByZero` in `host/Source/FaustEngine.cpp`"
+found = 2026-12-29
+closed = 2026-12-30
+closed_by = ["test:host/tests/OfflineRenderTest.cpp::checkRemainderByZero"]
+note = "an integer % by a control became a CPU divide by zero, and the render check, which plays only the defaults, called the patch fine; an exported plugin is built another way and still has it"
