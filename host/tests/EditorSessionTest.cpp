@@ -6624,7 +6624,7 @@ void scenario78_generateWithTheWindowClosed(const juce::File& tmp)
             check(p.generationWorker().isRunning(), "one that hangs, and no window");
             start = juce::Time::getMillisecondCounter();
         }
-        check(juce::Time::getMillisecondCounter() - start < 3000, "removing the plugin doesn't wait for it");
+        check(juce::Time::getMillisecondCounter() - start < 3000, "the plugin is removed at once");
     }
 }
 

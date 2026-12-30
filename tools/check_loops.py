@@ -79,7 +79,7 @@ LOOPS: dict[str, list[tuple[str, ...]]] = {
         ("the sample rate changes", SWAP, "the rate changes mid-swap"),
         ("the window closes while generating", EDITOR, "the new patch goes live with no window",
          "a new window shows its knob", "the next window says why"),
-        ("the plugin is removed while generating", EDITOR, "teardown returned promptly", "removing the plugin doesn't wait"),
+        ("the plugin is removed while generating", EDITOR, "teardown returned promptly", "the plugin is removed at once"),
         ("the window closes during a compile", EDITOR, "the compile is still running when the window closes",
          "a new window shows its two knobs"),
     ],
