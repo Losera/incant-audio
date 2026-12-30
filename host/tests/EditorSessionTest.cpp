@@ -6643,6 +6643,14 @@ void scenario78_generateWithTheWindowClosed(const juce::File& tmp)
             check(pumpUntil([&] { return s.editor.gridControlCountForTest() == 4; }), "another project stops it");
             pump(300);
             check(s.editor.statusTextForTest().startsWith("Stopped"), "and an open window says so too");
+
+            // Nothing is settled while a patch compiles, so then every project stops one.
+            s.processor.loadFaustCode(kTinyPatch, "still compiling");
+            s.editor.submitPromptForTest("stopped again");
+            s.processor.setStateInformation(same.getData(), (int) same.getSize());
+            check(pumpUntil([&] { return ! s.processor.generationWorker().isRunning(); }, 5000),
+                  "opening one while a patch compiles stops it");
+            check(pumpUntil([&] { return s.processor.currentSource() == kFourParamPatch; }), "and the project stays");
         }
         FakeGenerator::install(tmp.getChildFile("gen78fg"));
 

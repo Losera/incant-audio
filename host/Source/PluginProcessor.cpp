@@ -1332,7 +1332,15 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
 
     // Before anything changes: a patch that is being generated would replace this project.
     // Some hosts hand back the project that is already here, and that is no reason to stop.
-    if (root.getProperty(kFaustSourceId, juce::String()).toString() != currentSource())
+    // While something compiles, what is here can still change (PF-105), so that doesn't count.
+    const bool alreadyHere = [&]
+    {
+        std::lock_guard<std::mutex> lock(metaMutex);
+        return loadsFinished == loadsAsked.load()
+            && root.getProperty(kFaustSourceId, juce::String()).toString()
+                   == (waitingProject ? waitingProject->source : currentFaustSource);
+    }();
+    if (! alreadyHere)
         generator->projectOpened();
 
     // Restore the 64 macro values. replaceState() updates the APVTS tree in a
