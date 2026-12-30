@@ -51,7 +51,7 @@ def is_better(new: dict[str, Any], old: dict[str, Any]) -> bool:
     def how_bad(found: dict[str, Any]) -> int:
         return (0 if found["status"] == "safe" else 3 if crashes(found)
                 else 2 if any(why.startswith(START) for why in found["why"]) else 1)
-    if new.get("silent") and not old.get("silent") and not crashes(old):
+    if new.get("silent") and not old.get("silent"):
         return False   # the user would hear nothing until they found the right knob
     return new["status"] != "unchecked" and CUT_SHORT not in new["why"] and how_bad(new) < how_bad(old)
 
@@ -191,12 +191,12 @@ def _play(source: str) -> None:
             if is_instrument:
                 voice["gate"][1][0] = 1.0 if block < LISTEN * HALF_SECOND * 3 // 4 else 0.0
             lib.computeCDSPInstance(dsp, BLOCK, sources[block % len(inputs)], out_pointers)
+            moves = moves or any(max(out) - min(out) > 1e-5 for out in outputs[:outs])
             for out in outputs[:outs]:
                 loudest = max(max(out), -min(out))
                 # max() can pass over a NaN, and a sum can't.
                 if not math.isfinite(sum(out)):
                     return "the output is not a number", False
-                moves = moves or max(out) - min(out) > 1e-5
                 if loudest > TOO_LOUD:
                     return "the output goes far above full scale", False
                 loud[-1] = max(loud[-1], loudest)
