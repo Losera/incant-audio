@@ -55,6 +55,7 @@ How to change anything here: `registry/README.md`.
 - PF-056 (medium, open): The configured Freesound API key is rejected (HTTP 403).
 - PF-086 (high, open): On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits.
 - PF-105 (medium, open): A patch still compiling when another project is opened can take its place.
+- PF-106 (low, open): The window sets the compile callbacks while the compile thread may be calling them.
 
 ## Assumed, never checked
 

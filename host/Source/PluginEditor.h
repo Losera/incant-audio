@@ -412,7 +412,8 @@ private:
     void patchWentLive(const FaustEngine::ParamList& params, int load);
     void patchFailed(const juce::String& error, const juce::String& attemptedSource, int load);
     // The last one that ended while no window was open, if any (PF-083).
-    void catchUp();
+    // `atOpen` is the load whose patch the constructor showed.
+    void catchUp(int atOpen);
 
     // PF-082: build the knob grid and attach the generated face from a
     // ParamList, the shared core of what the compile-success callback has

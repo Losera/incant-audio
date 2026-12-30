@@ -1318,13 +1318,20 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         // Saved by a newer build. The host will ask for the state back when it saves, so
         // keep this to give back, or that save would replace the project with an empty
         // one (PF-100). A patch that is already here is not given up for it.
-        std::lock_guard<std::mutex> lock(metaMutex);
-        if (currentFaustSource.isEmpty())
+        {
+            std::lock_guard<std::mutex> lock(metaMutex);
+            if (! currentFaustSource.isEmpty())
+                return;
             newerProject.replaceAll(data, static_cast<size_t>(sizeInBytes));
+        }
+        generator->projectOpened();
         return;
     }
     if (version < 1)
         return;   // unknown version: refuse rather than guess at the layout.
+
+    // Before anything changes: a patch that is being generated would replace this project.
+    generator->projectOpened();
 
     // Restore the 64 macro values. replaceState() updates the APVTS tree in a
     // thread-safe way (juce_AudioProcessorValueTreeState.h:384-395); it swaps the

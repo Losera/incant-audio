@@ -90,6 +90,31 @@ void GenerationWorker::submit(Request request)
     wake.notify_one();
 }
 
+void GenerationWorker::projectOpened()
+{
+    std::optional<Request> stopped;
+    {
+        // Under loadMutex, so a patch is handed over before the project, which then replaces
+        // it, or never.
+        std::lock_guard<std::mutex> load(loadMutex);
+        std::lock_guard<std::mutex> lock(jobMutex);
+        stopped = nextRequest ? nextRequest : runningRequest;
+        if (! stopped || stopped->action == "recommend" || stopped->number == loadedNumber)
+            return;
+        nextRequest.reset();
+        newest.fetch_add(1, std::memory_order_acq_rel);
+    }
+    killChild();
+    juce::MessageManager::callAsync([box = mailbox, request = *stopped]
+    {
+        if (! box->running || box->running->number != request.number)
+            return;     // it had just failed by itself, or there is a newer one
+        box->running.reset();
+        box->waiting = Outcome { request, false, "Stopped generating, because another project was opened.", {}, {}, {} };
+        box->hand();
+    });
+}
+
 void GenerationWorker::askForFace(const juce::var& body, const juce::File& script,
                                   const juce::String& python, Answer done)
 {
@@ -178,7 +203,7 @@ void GenerationWorker::loop()
             wake.wait(lock, [this] { return nextRequest || nextFace || nextSecond || stopping; });
             if (stopping)
                 return;
-            if (nextRequest)   request   = std::exchange(nextRequest, std::nullopt);
+            if (nextRequest)   request   = runningRequest = std::exchange(nextRequest, std::nullopt);
             else if (nextFace) quietFace = std::exchange(nextFace, std::nullopt);
             else               second    = std::exchange(nextSecond, std::nullopt);
         }
@@ -188,6 +213,9 @@ void GenerationWorker::loop()
         if (request)        generate(*request);
         else if (quietFace) face(*quietFace);
         else                secondVersion(*second);
+
+        std::lock_guard<std::mutex> lock(jobMutex);
+        runningRequest.reset();
     }
 }
 
@@ -397,10 +425,6 @@ void GenerationWorker::generate(const Request& request)
                                          : juce::String()),
                     response);
 
-    // The last moment to find out that a newer one came (PF-006).
-    if (stale())
-        return;
-
     // A new patch can have a second version, so its request is kept, with what the answer
     // added. Add and Redo change a patch the user already has: those get none.
     Outcome made { request, true, "JIT compiling: " + faustCode.substring(0, 40) + "...", {}, response, {} };
@@ -418,6 +442,10 @@ void GenerationWorker::generate(const Request& request)
     // then overwrite "Ready" and bring the warnings too late. Under the lock, so that by
     // then lastLoad() is this load.
     std::lock_guard<std::mutex> lock(loadMutex);
+    // The last moment to find out that a newer one came (PF-006), or a project.
+    if (stale())
+        return;
+    loadedNumber = request.number;
     tell(std::move(made));
     generatedLoad = processor.loadFaustCode(faustCode, request.prompt, request.mode,
                                             response.getProperty("family", request.family).toString(),

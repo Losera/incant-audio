@@ -52,6 +52,10 @@ public:
 
     void submit(Request);
 
+    // Any thread. Another project was opened: a patch that is still being generated would
+    // replace it, so that stops. A plan goes on, since it changes nothing.
+    void projectOpened();
+
     // The window that hears the outcome, from now on. If one was missed, it hears that.
     void attach(PromptPanel&);
     // Its generation goes on. What it asked for itself stops: a face, a second version.
@@ -114,20 +118,23 @@ private:
     std::shared_ptr<Mailbox> mailbox = std::make_shared<Mailbox>();
 
     std::thread             thread;
-    std::mutex              jobMutex;       // guards the next four
+    std::mutex              jobMutex;       // guards the next five
     std::condition_variable wake;
     std::optional<Request>  nextRequest;
+    std::optional<Request>  runningRequest;
     std::optional<Quiet>    nextFace, nextSecond;
     bool                    stopping = false;
 
-    // The number of the last request. A run with an older one publishes nothing. It is
-    // raised under jobMutex and handed over inside the request: a run that read it here
+    // The number of the last request, or higher once that was stopped. A run with an older
+    // one publishes nothing. It is raised under jobMutex and handed over inside the request: a run that read it here
     // when it started could see the number from before its own submit, and discard itself.
     std::atomic<juce::uint64> newest { 0 };
     std::atomic<juce::uint64> faceStamp { 0 };   // raised to cancel a face
 
-    std::mutex loadMutex;                   // held while a patch is handed to the compiler
-    int        generatedLoad = 0;           // guarded by loadMutex
+    // Held while a patch is handed to the compiler. Taken before jobMutex.
+    std::mutex   loadMutex;
+    int          generatedLoad = 0;         // guarded by loadMutex
+    juce::uint64 loadedNumber = 0;          // whose patch that was; guarded by loadMutex
 
     // The program that is running. Subprocess::kill() is safe from another thread.
     struct Running;

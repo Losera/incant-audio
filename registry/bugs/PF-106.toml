@@ -1,0 +1,7 @@
+title = "The window sets the compile callbacks while the compile thread may be calling them"
+severity = "low"
+status = "open"
+lane = "S3 Plugin UX"
+where = "`PluginEditor.cpp` (constructor and destructor), `PluginProcessor.h` (`onFaustCompileSuccess` and the others)"
+found = 2026-12-30
+note = "opening or closing a window writes a `std::function` without a lock, and a compile that ends at that moment reads it. By reading only, nobody has seen it happen. Found in a review, there for longer. Goes well with PF-084, which needs more than one listener"

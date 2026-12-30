@@ -6578,6 +6578,73 @@ void scenario78_generateWithTheWindowClosed(const juce::File& tmp)
               "opening a window again asks a model for nothing");
     }
     {
+        // Another project is opened meanwhile. It was asked for last, so it wins.
+        gate("gen78f", FakeGenerator::writeTwoVersions(tmp, "gen78f", { kQuietVersion, kLoudVersion }));
+        juce::MemoryBlock project;
+        {
+            Session donor;
+            check(loadAndSettle(donor, kFourParamPatch, 4), "another project");
+            donor.processor.getStateInformation(project);
+        }
+        PluginForgeProcessor p;
+        p.prepareToPlay(48000.0, 512);
+        {
+            PluginForgeEditor first { p };
+            first.submitPromptForTest("too late");
+            pump(300);
+        }
+        p.setStateInformation(project.getData(), (int) project.getSize());
+        open("gen78f");
+        check(pumpUntil([&] { return ! p.generationWorker().isRunning() && p.unheardReport().has_value(); }), "opening it stops the generation");
+        pump(700);
+        check(p.currentSource() == kFourParamPatch, "and its patch stays");
+        {
+            PluginForgeEditor second { p };
+            check(pumpUntil([&] { return second.statusTextForTest().startsWith("Stopped"); }) && second.errorTextForTest().isEmpty(),
+                  "the next window says so");
+            pump(300);
+            check(count("gen78f", "ui_face") == 0, "and asks for no face: this patch wasn't generated here");
+        }
+
+        // One from a newer version is kept for that version, so it can't be replaced either.
+        {
+            const auto xml = juce::AudioProcessor::getXmlFromBinary(project.getData(), (int) project.getSize());
+            xml->setAttribute("schemaVersion", 99);
+            juce::MemoryBlock newer;
+            juce::AudioProcessor::copyXmlToBinary(*xml, newer);
+            PluginForgeProcessor q;
+            q.prepareToPlay(48000.0, 512);
+            gate("gen78h", FakeGenerator::writeSuccess(tmp, "gen78h", kTinyPatch));
+            PluginForgeEditor window { q };
+            window.submitPromptForTest("too late as well");
+            pump(300);
+            q.setStateInformation(newer.getData(), (int) newer.getSize());
+            check(pumpUntil([&] { return ! q.generationWorker().isRunning(); }, 5000) && q.holdsNewerProject(),
+                  "a project from a newer version stops one too");
+        }
+        FakeGenerator::install(tmp.getChildFile("gen78fg"));
+
+        // The other way round: one is generated, and then the project is opened.
+        {
+            PluginForgeEditor first { p };
+            first.submitPromptForTest("replaced");
+        }
+        check(pumpUntil([&] { return p.currentSource() == kQuietVersion; }), "one more is generated with no window");
+        p.setStateInformation(project.getData(), (int) project.getSize());
+        for (int i = 0; i < 2000 && (! p.unheardReport() || p.unheardReport()->source != kFourParamPatch); ++i) juce::Thread::sleep(5);
+        PluginForgeEditor third { p };
+        pump(300);
+        check(third.statusTextForTest() == "Ready." && third.gridControlCountForTest() == 4, "the window doesn't wait for a compile that is over");
+
+        // One that ends after the window was made, and before its first message.
+        p.loadFaustCode(kTinyPatch, "tiny");
+        check(pumpUntil([&] { return third.gridControlCountForTest() == 1; }), "a patch");
+        PluginForgeEditor fourth { p };
+        p.loadFaustCode(kFourParamPatch, "four");
+        for (int i = 0; i < 2000 && (! p.unheardReport() || p.unheardReport()->source != kFourParamPatch); ++i) juce::Thread::sleep(5);
+        check(pumpUntil([&] { return fourth.gridControlCountForTest() == 4; }, 5000), "a patch that comes while the window opens is shown");
+    }
+    {
         gate("gen78c", FakeGenerator::writeFailure(tmp, "gen78c", "it went wrong", "timeout"));
         PluginForgeProcessor p;
         p.prepareToPlay(48000.0, 512);

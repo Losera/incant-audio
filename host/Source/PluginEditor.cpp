@@ -366,6 +366,7 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
     // plugin's entire appearance. Guarded on a non-empty snapshot so a
     // brand-new project (nothing has ever compiled) takes none of this path
     // and stays exactly as before: an empty grid is correct there.
+    const auto atOpen = processor.unheardReport();   // before the patch, which can only be newer
     if (const auto replay = processor.lastPublishedParamsForReplay(); ! replay.empty())
     {
         rebuildGridAndFace(replay);
@@ -379,24 +380,27 @@ PluginForgeEditor::PluginForgeEditor(PluginForgeProcessor& p)
         promptPanel.setStatus("This project needs a newer Incant Audio. Saving keeps it unchanged.");
 
     // Later, so that what the prompt bar picked up is shown first (GenerationWorker::attach).
-    juce::MessageManager::callAsync([safeThis]
+    juce::MessageManager::callAsync([safeThis, atOpen = atOpen ? atOpen->load : 0]
     {
         if (safeThis != nullptr)
-            safeThis->catchUp();
+            safeThis->catchUp(atOpen);
     });
 }
 
-void PluginForgeEditor::catchUp()
+void PluginForgeEditor::catchUp(int atOpen)
 {
     const auto report = processor.unheardReport();
     if (! report || ! processor.heardOf(report->load))
         return;
     if (report->error.isNotEmpty())
         patchFailed(report->error, report->source, report->load);
-    // The constructor has shown the patch. Only a generated one has more to come: a face,
-    // a warning, a second version. Not another, or opening a window could cost a model call.
-    else if (report->load == processor.generationWorker().lastLoad())
+    // The constructor has shown the patch, unless it came after that. A generated one has
+    // more to come: a face, a warning, a second version. Not another, or opening a window
+    // could cost a model call.
+    else if (report->load != atOpen || report->load == processor.generationWorker().lastLoad())
         patchWentLive(processor.lastPublishedParamsForReplay(), report->load);
+    else if (promptPanel.saysCompiling())
+        promptPanel.setStatus("Ready.");   // what was generated has been replaced since
 }
 
 void PluginForgeEditor::patchFailed(const juce::String& error, const juce::String& attemptedSource, int load)

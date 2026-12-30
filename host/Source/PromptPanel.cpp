@@ -723,6 +723,7 @@ void PromptPanel::generationEnded(const GenerationWorker::Outcome& outcome)
     if (! outcome.ok)
         setError(outcome.error);
     setStatus(outcome.status);
+    compiling = outcome.ok && outcome.request.action != "recommend";
 
     const auto& response = outcome.response;
     if (outcome.request.action == "recommend")
@@ -932,6 +933,7 @@ juce::String PromptPanel::knobWarning(const juce::String& source) const
 
 void PromptPanel::setStatus(const juce::String& text)
 {
+    compiling = false;
     statusLabel.setText(text, juce::dontSendNotification);
 }
 

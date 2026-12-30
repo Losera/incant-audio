@@ -154,6 +154,8 @@ public:
 
     // How a request of this window or an earlier one ended. The worker calls this.
     void generationEnded(const GenerationWorker::Outcome&);
+    // The status line says that a generated patch is compiling.
+    bool saysCompiling() const { return compiling; }
 
     // Test-only. Current error-region text, for asserting PF-021's clear-on-submit.
     juce::String errorTextForTest() const { return errorText; }
@@ -470,6 +472,7 @@ private:
     // The patch the last Generate wrote, as the request a second version would need.
     // Not an object when there is nothing to ask for.
     juce::var firstPatch;
+    bool compiling = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PromptPanel)
 };
