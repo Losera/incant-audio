@@ -102,9 +102,8 @@ void GenerationWorker::projectOpened()
         if (! stopped || stopped->action == "recommend" || stopped->number == loadedNumber)
             return;
         nextRequest.reset();
-        newest.fetch_add(1, std::memory_order_acq_rel);
+        newest.fetch_add(1, std::memory_order_acq_rel);   // the run sees this within a moment
     }
-    killChild();
     juce::MessageManager::callAsync([box = mailbox, request = *stopped]
     {
         if (! box->running || box->running->number != request.number)

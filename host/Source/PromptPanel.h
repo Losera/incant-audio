@@ -156,6 +156,8 @@ public:
     void generationEnded(const GenerationWorker::Outcome&);
     // The status line says that a generated patch is compiling.
     bool saysCompiling() const { return compiling; }
+    // Why a generation was stopped, once, for the message that the project is playing.
+    juce::String takeStopped() { return std::exchange(stopped, {}); }
 
     // Test-only. Current error-region text, for asserting PF-021's clear-on-submit.
     juce::String errorTextForTest() const { return errorText; }
@@ -473,6 +475,7 @@ private:
     // Not an object when there is nothing to ask for.
     juce::var firstPatch;
     bool compiling = false;
+    juce::String stopped;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PromptPanel)
 };

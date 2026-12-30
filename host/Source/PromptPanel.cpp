@@ -670,6 +670,7 @@ void PromptPanel::queueRequest(const juce::String& action, const juce::var& desi
     lastPriorSourceDropped = false;
     lastPriorSourceRefused = false;
 
+    stopped.clear();
     firstPatch = juce::var();   // a new prompt: no second version of the old one
 
     // Prevent double-submit. Re-enabled once the subprocess returns.
@@ -723,6 +724,7 @@ void PromptPanel::generationEnded(const GenerationWorker::Outcome& outcome)
     if (! outcome.ok)
         setError(outcome.error);
     setStatus(outcome.status);
+    stopped = ! outcome.ok && outcome.error.isEmpty() ? outcome.status : juce::String();
     compiling = outcome.ok && outcome.request.action != "recommend";
 
     const auto& response = outcome.response;

@@ -451,6 +451,8 @@ void PluginForgeEditor::patchWentLive(const FaustEngine::ParamList& params, int 
     if (const auto warning = promptPanel.knobWarning(processor.currentSource());
         warning.isNotEmpty())
         status += "  Warning: " + warning + ".";
+    if (const auto stopped = promptPanel.takeStopped(); stopped.isNotEmpty())
+        status = stopped;
     promptPanel.setStatus(status);
     const auto source = processor.currentSource();
     auto& strip = compareStrip;

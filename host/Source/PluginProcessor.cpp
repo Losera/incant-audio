@@ -1331,7 +1331,9 @@ void PluginForgeProcessor::setStateInformation(const void* data, int sizeInBytes
         return;   // unknown version: refuse rather than guess at the layout.
 
     // Before anything changes: a patch that is being generated would replace this project.
-    generator->projectOpened();
+    // Some hosts hand back the project that is already here, and that is no reason to stop.
+    if (root.getProperty(kFaustSourceId, juce::String()).toString() != currentSource())
+        generator->projectOpened();
 
     // Restore the 64 macro values. replaceState() updates the APVTS tree in a
     // thread-safe way (juce_AudioProcessorValueTreeState.h:384-395); it swaps the

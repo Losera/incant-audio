@@ -6622,6 +6622,28 @@ void scenario78_generateWithTheWindowClosed(const juce::File& tmp)
             check(pumpUntil([&] { return ! q.generationWorker().isRunning(); }, 5000) && q.holdsNewerProject(),
                   "a project from a newer version stops one too");
         }
+        {
+            gate("gen78i", FakeGenerator::writeSuccess(tmp, "gen78i", kTinyPatch));
+            Session s;
+            check(loadAndSettle(s, kFourParamPatch, 4), "a patch, and the window stays open");
+            juce::MemoryBlock same;
+            s.processor.getStateInformation(same);
+            s.editor.submitPromptForTest("goes on");
+            pump(300);
+            s.processor.setStateInformation(same.getData(), (int) same.getSize());
+            pump(500);
+            check(s.processor.generationWorker().isRunning(), "the project that is already here doesn't stop one");
+            open("gen78i");
+            check(pumpUntil([&] { return s.processor.currentSource() == kTinyPatch; }), "and the new patch comes");
+
+            tmp.getChildFile("gen78ig.open").deleteFile();
+            s.editor.submitPromptForTest("stopped");
+            pump(300);
+            s.processor.setStateInformation(same.getData(), (int) same.getSize());
+            check(pumpUntil([&] { return s.editor.gridControlCountForTest() == 4; }), "another project stops it");
+            pump(300);
+            check(s.editor.statusTextForTest().startsWith("Stopped"), "and an open window says so too");
+        }
         FakeGenerator::install(tmp.getChildFile("gen78fg"));
 
         // The other way round: one is generated, and then the project is opened.
