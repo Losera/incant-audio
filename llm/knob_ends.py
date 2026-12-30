@@ -24,6 +24,7 @@ from typing import Any
 
 import voice_contract
 
+PR_SET_DUMPABLE = 4       # linux/prctl.h
 TIMEOUT_S = 10.0          # a normal patch takes well under one
 RATE, BLOCK, HALF_SECOND = 48000, 512, 47
 LISTEN, LONGEST = 4, 20   # half-seconds at each setting: two seconds, then ten if it was getting louder
@@ -248,9 +249,17 @@ def _play(source: str) -> None:
             _say(found=found)
 
 
-if __name__ == "__main__":
+def _limits() -> None:
     # If the plugin stops generate.py, nothing is left to stop this.
     resource.setrlimit(resource.RLIMIT_CPU, (3 * int(TIMEOUT_S), 3 * int(TIMEOUT_S)))
+    # Many systems save a dump of a program that crashes, and it isn't over until they have.
+    # That could take longer than the check may, and then the crash would read as "too slow".
+    # (RLIMIT_CORE doesn't stop a dump that goes to a program, prctl(2) does.)
+    C.CDLL(None).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)
+
+
+if __name__ == "__main__":
+    _limits()
     try:
         _play(sys.stdin.read())
     except OSError as exc:
