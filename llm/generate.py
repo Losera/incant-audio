@@ -34,6 +34,7 @@ import recommendation  # noqa: E402
 import ui_face  # noqa: E402
 import alternate  # noqa: E402
 import knob_ends  # noqa: E402
+import setup_check  # noqa: E402
 import error_classes  # noqa: E402
 import voice_contract  # noqa: E402
 
@@ -365,6 +366,11 @@ def validate_faust(faust_code: str,
                        f"the generated patch is likely pathological "
                        f"(unbounded delay, runaway recursion).")
     except (OSError, ValueError, json.JSONDecodeError) as exc:
+        # Not the patch's fault, so the model must not be asked to repair it.
+        if setup_check.is_disk_full(exc):
+            raise
+        if isinstance(exc, FileNotFoundError) and exc.filename == "faust":
+            raise setup_check.SetupProblem(setup_check.NO_FAUST) from exc
         return False, f"Faust metadata validation failed: {exc}"
     finally:
         for path in (source, output, metadata_path):
@@ -824,15 +830,23 @@ def _missing_api_key_response(message: str | None = None) -> dict:
     }
 
 
-def _exception_response(exc: BaseException) -> dict:
-    """ADR-011 failure shape for an unexpected exception in a subprocess mode."""
+def _exception_response(exc: BaseException, provider: str | None = None) -> dict:
+    """ADR-011 failure shape for an unexpected exception in a subprocess mode.
+
+    `fix`, when the setup is at fault, is the one thing to do about it: the host shows it in
+    place of its text for `reason`. Additive, like `retry_after`.
+    """
     reason = "error"
     if isinstance(exc, providers.RateLimited):
         reason = "rate_limited"
     elif isinstance(exc, providers.BudgetExhausted):
         reason = "timeout"
-    return {"success": False, "faust_code": None, "attempts": 0,
-            "error": str(exc), "reason": reason}
+    response = {"success": False, "faust_code": None, "attempts": 0,
+                "error": str(exc), "reason": reason}
+    fix = setup_check.what_to_do(exc, provider)
+    if fix:
+        response["fix"] = fix
+    return response
 
 
 def _prompt_log_path() -> Path | None:
@@ -999,10 +1013,12 @@ def _run_subprocess_mode(build_request):
     credential_error = providers.check_credentials(provider)
     if credential_error:
         legacy_text = provider == "anthropic"
-        reply(_missing_api_key_response(None if legacy_text else credential_error))
+        reply(dict(_missing_api_key_response(None if legacy_text else credential_error),
+                   fix=setup_check.missing_key(provider)))
         return
 
     try:
+        setup_check.check()
         response = process_json_request(request)
         # PF-014 is a generation corpus, not an interaction-event log. A normal
         # recommendation flow invokes this subprocess twice for one generation.
@@ -1012,7 +1028,7 @@ def _run_subprocess_mode(build_request):
         reply(response)
     except Exception as exc:  # noqa: BLE001 - convert to ADR-011 JSON, never a stdout traceback
         traceback.print_exc(file=sys.stderr)
-        response = _exception_response(exc)
+        response = _exception_response(exc, None if action == "alternate" else provider)
         # A prompt that blew up is the most interesting kind to have recorded.
         # `request` is always a real dict here -- a malformed one already
         # returned above, before this try block.
