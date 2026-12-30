@@ -675,6 +675,15 @@ int main()
             }
         };
 
+        // What the window would be told. The compile worker writes it.
+        struct Told
+        {
+            void add(const juce::String& s) { const std::lock_guard<std::mutex> lock(m); lines.add(s); }
+            juce::StringArray all() { const std::lock_guard<std::mutex> lock(m); return lines; }
+            std::mutex m;
+            juce::StringArray lines;
+        };
+
         // PF-105: a patch asked for before the project was opened is older than it. The wait
         // gives the engine time to start on it, so that it isn't just replaced in the queue.
         juce::MemoryBlock future;
@@ -689,8 +698,8 @@ int main()
                 PluginForgeProcessor p;
                 if (audio)
                     p.prepareToPlay(48000.0, 512);
-                juce::String told;
-                p.onFaustCompileFailure = [&](const juce::String& error, const juce::String&) { told = error; };
+                Told told;
+                p.onFaustCompileFailure = [&](const juce::String& error, const juce::String&) { told.add(error); };
                 p.loadFaustCode(newer, "older than the project");
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 open(p, *opened);
@@ -707,9 +716,9 @@ int main()
                 check(! changed && said(p, " was dropped") == 1 && p.currentSourceForTest() == here,
                       ("an older patch never takes its place: " + name).toRawUTF8());
                 if (opened == &project)
-                    check(p.isDspReadyForTest() == audio && told.isEmpty(), "only the project's patch plays");
+                    check(p.isDspReadyForTest() == audio && told.all().isEmpty(), "only the project's patch plays");
                 else
-                    check(! p.isDspReadyForTest() && told == PluginForgeProcessor::kDroppedForProject,
+                    check(! p.isDspReadyForTest() && told.all() == juce::StringArray(PluginForgeProcessor::kDroppedForProject),
                           "nothing plays, and the reason is told");
                 if (opened == &future)
                     check(p.holdsNewerProject(), "and it is still kept for that version");
@@ -721,14 +730,14 @@ int main()
             for (int i = 0; i < 40; ++i) slowBroken << " : fi.lowpass(5, " << 9000 + i << ")";
             PluginForgeProcessor p;
             p.prepareToPlay(48000.0, 512);
-            juce::StringArray told;
+            Told told;
             p.onFaustCompileFailure = [&](const juce::String& error, const juce::String&) { told.add(error); };
             p.loadFaustCode(slowBroken + " : no.such;", "older and broken");
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             open(p, *opened);
             settle(p);
             check(said(p, " didn't compile") == 0 && p.lastFailedSource().isEmpty() && said(p, " was dropped") == 1
-                      && told == (opened == &empty ? juce::StringArray(PluginForgeProcessor::kDroppedForProject) : juce::StringArray()),
+                      && told.all() == (opened == &empty ? juce::StringArray(PluginForgeProcessor::kDroppedForProject) : juce::StringArray()),
                   opened == &empty ? "an older broken patch isn't blamed on an empty project" : "nor on one with a patch");
         }
         {
@@ -1088,6 +1097,9 @@ int main()
             std::unique_lock<std::mutex> lock(m);
             if (! cv.wait_for(lock, std::chrono::seconds(40), [&] { return done; }))
                 error = "nothing was reported";
+            lock.unlock();
+            if (error.isEmpty() && ! awaitDspReady(p, 5000))
+                error = "it never went live";
             p.onFaustCompileSuccess = nullptr;
             p.onFaustCompileFailure = nullptr;
             return error;
