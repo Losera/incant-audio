@@ -24,8 +24,10 @@ that fails the same way.
 
 Write down the time at each step.
 
-1. **Build** the test programs into `host/build`, on a new branch from `main`: the `cmake`
-   lines are in `tools/check.sh`, under "full".
+1. **Make a separate checkout**, because the person may have unsaved work in this one:
+   `git fetch origin && git worktree add ../incant-fix -b claude/fix-<what> origin/main`. Do
+   every step there. **Build** the test programs into its `host/build`: the `cmake` lines are
+   in `tools/check.sh`, under "full".
 2. **Repeat.** Replay `<report>` as above, and note what it says. (It plays the
    program in `host/build`. For another build folder, set `PLUGINFORGE_REPLAY_BIN`.) Read the
    report's own words, `error_shown` and `recent` as well: the replay can't hear a patch that
