@@ -3,6 +3,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).parent.parent
 
 # Must be set before any llm module is imported so anthropic.Anthropic() finds a key.
@@ -44,3 +46,14 @@ sys.path.insert(0, str(PROJECT_ROOT / "llm"))
 # collection with `ModuleNotFoundError: No module named 'bench'` while the author's local
 # run resolved it from the cwd. Not a regression — the import was never satisfied here.
 sys.path.insert(0, str(PROJECT_ROOT))
+
+
+@pytest.fixture(autouse=True)
+def _setup_is_fine(request, monkeypatch):
+    """The unit tests stand in for the compiler, and CI's Python job has none installed.
+
+    tests/test_setup_check.py tests the check itself, so it runs the real one.
+    """
+    if request.module.__name__.rpartition(".")[2] != "test_setup_check":
+        import setup_check
+        monkeypatch.setattr(setup_check, "check", lambda: None)

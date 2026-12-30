@@ -155,6 +155,15 @@ path.write_text(json.dumps(cfg, indent=2) + "\n")
 print(f"Updated {path} (generate_script_path, python_path; other keys preserved)")
 PY
 
+# Last, so that it is the last thing on the screen. The plugin can't even load without it.
+if ! command -v faust >/dev/null || ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p; } | grep 'libfaust\.so' >/dev/null; then
+  printf '\nInstalled, but FAUST IS MISSING, and nothing works without it. Install it now:\n'
+  if command -v pacman >/dev/null; then printf '  sudo pacman -S faust\n'
+  elif command -v apt-get >/dev/null; then printf '  sudo apt-get install faust libfaust2t64\n'
+  else printf '  the package named faust, from your distribution\n'; fi
+  exit 0
+fi
+
 printf '\nDone.\n'
 printf 'Generation now works from any DAW, including one started from a desktop\n'
 printf 'launcher — no PLUGINFORGE_* environment variables required.\n'
