@@ -22,7 +22,7 @@ def run_loop(request):
                 assert response["attempts"] == len(outputs)
                 assert set(response) == {"success", "faust_code", "attempts", "error",
                                          "reason", "kind", "family", "family_source",
-                                         "provider", "model"}
+                                         "provider", "model", "knob_check"}
             else:
                 assert generate.generate_with_retry(PROMPT, provider="gemini") == GOOD
         return [call.args for call in api.call_args_list]

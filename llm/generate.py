@@ -33,6 +33,7 @@ import generation_profiles  # noqa: E402
 import recommendation  # noqa: E402
 import ui_face  # noqa: E402
 import alternate  # noqa: E402
+import knob_ends  # noqa: E402
 import error_classes  # noqa: E402
 import voice_contract  # noqa: E402
 
@@ -302,7 +303,8 @@ def generate_faust(user_prompt: str, error_context: str = "",
     if truncated:
         content += _TRUNCATION_HINT
     elif error_context:
-        content += f"\n\nYour previous output had this compiler error — fix it:\n{error_context}"
+        content += ("\n\nFix your previous output. " if error_context.startswith(knob_ends.BREAKS)
+                    else "\n\nYour previous output had this compiler error — fix it:\n") + error_context
 
     if system_prompt is None:
         _, system_prompt = select_prompt(user_prompt, kind)
@@ -503,6 +505,9 @@ def generate_json(request: dict) -> dict:
         {"success": bool, "faust_code": str|None, "attempts": int,
          "error": str|None, "reason": str}
 
+    A success also says what `llm/knob_ends.py` found: `knob_check`, with a `status` of
+    safe, unsafe or unchecked and a list `why` (PF-085). Additive, like `kind`.
+
     `reason` is one of ok | invalid_faust | truncated | timeout | rate_limited | error.
 
     `truncated` means the model ran out of output budget mid-program on every
@@ -649,6 +654,28 @@ def generate_json(request: dict) -> dict:
                 # an extra key. Lets PromptPanel tell the user their refine
                 # silently became a regeneration instead of staying quiet.
                 response["prior_source_dropped"] = True
+
+            # PF-085. One repair, out of the attempts there already are. Whatever goes wrong
+            # in it, the user gets this patch, with a warning.
+            found = knob_ends.check(code, budget.remaining())
+            if found["status"] == "unsafe" and attempt < max_retries and not budget.expired():
+                response["attempts"] = attempt + 1
+                try:
+                    repaired = generate_faust(
+                        generation_prompt, knob_ends.BREAKS + "; ".join(found["why"][:4]) + ".",
+                        provider, model, budget, kind=kind, prior_source=prior_source,
+                        refine_mode=refine_mode, failed_source=code, system_prompt=system_prompt)
+                    if validate_faust(repaired, budget, profile)[0]:
+                        again = knob_ends.check(repaired, budget.remaining())
+                        if knob_ends.is_better(again, found):
+                            response["faust_code"], found = repaired, again
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[!] The repair failed: {exc}", file=sys.stderr)
+            if knob_ends.crashes(found):
+                # It would take the whole DAW with it. No warning makes up for that.
+                return _failure(response["attempts"], "error",
+                                f"This patch crashes ({'; '.join(found['why'])}), so it was not loaded.")
+            response["knob_check"] = found
             return response
         error_ctx, failed_source = error, code
 

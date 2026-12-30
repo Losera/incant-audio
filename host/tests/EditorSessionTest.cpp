@@ -1920,6 +1920,10 @@ process = _ * z, _ * z;
         auto* obj = new juce::DynamicObject();
         obj->setProperty("success", true);
         obj->setProperty("faust_code", markerPatch);
+        // PF-085: the plain one still breaks at one end of its knob.
+        obj->setProperty("knob_check", juce::JSON::parse(dropped
+            ? R"({"status": "safe", "why": []})"
+            : R"({"status": "unsafe", "why": ["with \"Zzyzx\" at its lowest (0), it breaks", "more"]})"));
         obj->setProperty("attempts", 1);
         obj->setProperty("error", juce::var());
         obj->setProperty("reason", "ok");
@@ -1959,6 +1963,8 @@ process = _ * z, _ * z;
           "Refine off: the dropped-source flag stays false (nothing was dropped)");
     check(! s.editor.statusTextForTest().contains("prior source dropped"),
           "Refine off: no dropped-source warning on the status line");
+    check(s.editor.statusTextForTest().contains("Warning: with \"Zzyzx\" at its lowest (0), it breaks."),
+          "a patch that breaks at a knob's end plays, with a warning: " + s.editor.statusTextForTest());
 
     // ── Second generation: Refine on, a prior source to carry — and it drops ──
     s.editor.setRefineForTest(true);
@@ -1971,6 +1977,7 @@ process = _ * z, _ * z;
           "Refine on + source dropped: the panel publishes the flag");
     check(s.editor.statusTextForTest().contains("prior source dropped"),
           "the status line warns the user the refine became a fresh generation");
+    check(! s.editor.statusTextForTest().contains("Warning"), "and the knob warning went with its patch");
 
     snapshot(s.editor, "24_prior_source_dropped_surfaced");
 }
@@ -5898,6 +5905,35 @@ void scenario71_theRestOfTheComparison(const juce::File& tmp)
         s.processor.processBlock(stereo, midi);
         const float first = stereo.getSample(0, 0), last = stereo.getSample(0, 63);
         check(last > 0.9f * first && last < first, "a new gain glides, with no click: " + juce::String(first, 4) + " to " + juce::String(last, 4));
+    }
+    {
+        // PF-085: a warning belongs to one version, not to whatever is playing.
+        FakeGenerator::TwoVersions none { kQuietVersion, kLoudVersion };
+        none.secondSucceeds = false;
+        installTwo(tmp, "gen71w", none);
+        Session s;
+        check(generate(s, kQuietVersion), "the first version plays");
+        const auto withWarning = patch(kLoudVersion);
+        withWarning.getDynamicObject()->setProperty("knob_check",
+            juce::JSON::parse(R"({"status": "unsafe", "why": ["with \"Vv\" at its lowest (0), it breaks"]})"));
+        s.editor.offerSecondVersionForTest(patch(kQuietVersion), withWarning);
+        auto& strip = s.editor.compareForTest();
+        check(strip.isVisible(), "the strip appears");
+        const auto statusAfter = [&](int version)
+        {
+            strip.pickButton(version).onClick();
+            pumpUntil([&] { return ! strip.isSwitching() && s.editor.statusTextForTest().contains("DSP live"); });
+            return s.editor.statusTextForTest();
+        };
+        check(! s.editor.statusTextForTest().contains("Warning"), "A has no warning");
+        check(statusAfter(1).contains("Warning: with \"Vv\" at its lowest (0), it breaks."), "B's warning shows with B");
+        check(! statusAfter(0).contains("Warning"), "and not with A again");
+        for (const auto* odd : { R"({"status": "unsafe"})", R"({"status": "unsafe", "why": []})", R"("unsafe")" })
+        {
+            withWarning.getDynamicObject()->setProperty("knob_check", juce::JSON::parse(odd));
+            s.editor.offerSecondVersionForTest(patch(kQuietVersion), withWarning);
+        }
+        check(true, "an odd answer from generate.py doesn't crash the window");
     }
     {
         FakeGenerator::TwoVersions v { kQuietVersion, kLoudVersion };

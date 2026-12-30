@@ -1615,7 +1615,29 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         // DAW-saved session persists what was asked for, not just the code.
         // `mode` is the one captured at submit (see submitPrompt), not a fresh
         // read of the toggle.
+
+        // Posted before the compile starts. After it, a quick compile could report first, and
+        // this would then overwrite "DSP live" and arrive too late with the warnings.
         //
+        // UI components must only be touched on the message thread. lastPriorSourceDropped
+        // is also a message-thread member: it is written HERE, inside the callAsync, and
+        // read by the shell on the same thread (priorSourceDroppedForTest()).
+        juce::MessageManager::callAsync([safeThis, faustCode, priorSourceDropped, parsed]
+        {
+            if (safeThis == nullptr) return;
+            // generateButton re-enables here, when the subprocess returns; the JIT
+            // compile is still running on FaustEngine's compile thread. True ready
+            // status arrives via onFaustCompileSuccess, routed to setStatus() by the
+            // shell. The progress animation belongs to the subprocess phase, so it
+            // stops now even though the JIT swap has not landed yet.
+            safeThis->stopWorking();
+            safeThis->generateButton.setEnabled(true);
+            safeThis->lastPriorSourceDropped = priorSourceDropped;
+            safeThis->noteKnobCheck(parsed);
+            safeThis->statusLabel.setText("JIT compiling: " +
+                faustCode.substring(0, 40) + "...", juce::dontSendNotification);
+        });
+
         // A new patch can have a second version, so its request is kept, with what the
         // answer added. Add and Redo change a patch the user already has: those get none.
         // Posted first, so it is there before the compile reports back.
@@ -1641,28 +1663,29 @@ void PromptPanel::runGeneration(const juce::String& promptText, juce::uint64 myG
         firstLoad = proc.loadFaustCode(faustCode, juce::String(prompt), mode,
                                        resolvedFamily, familySource);
         first.unlock();
-
-        // UI components must only be touched on the message thread. lastPriorSourceDropped
-        // is also a message-thread member: it is written HERE, inside the callAsync, and
-        // read by the shell on the same thread (priorSourceDroppedForTest()).
-        juce::MessageManager::callAsync([safeThis, faustCode, priorSourceDropped]
-        {
-            if (safeThis == nullptr) return;
-            // generateButton re-enables here, when the subprocess returns; the JIT
-            // compile is still running on FaustEngine's compile thread. True ready
-            // status arrives via onFaustCompileSuccess, routed to setStatus() by the
-            // shell. The progress animation belongs to the subprocess phase, so it
-            // stops now even though the JIT swap has not landed yet.
-            safeThis->stopWorking();
-            safeThis->generateButton.setEnabled(true);
-            safeThis->lastPriorSourceDropped = priorSourceDropped;
-            safeThis->statusLabel.setText("JIT compiling: " +
-                faustCode.substring(0, 40) + "...", juce::dontSendNotification);
-        });
     }   // `child` (and its registration) go out of scope here
 }
 
 // ── Status / error surfaces ─────────────────────────────────────────────────
+void PromptPanel::noteKnobCheck(const juce::var& response)
+{
+    const auto check = response.getProperty("knob_check", {});
+    const auto* why  = check.getProperty("why", {}).getArray();
+    const auto source = response.getProperty("faust_code", {}).toString();
+    knobWarnings.erase(source);   // the last word on a patch is the one that counts
+    if (check.getProperty("status", {}).toString() != "unsafe" || why == nullptr || why->isEmpty())
+        return;
+    if (knobWarnings.size() > 50)   // nobody goes back that far
+        knobWarnings.clear();
+    knobWarnings[source] = why->getFirst().toString();
+}
+
+juce::String PromptPanel::knobWarning(const juce::String& source) const
+{
+    const auto found = knobWarnings.find(source);
+    return found != knobWarnings.end() ? found->second : juce::String();
+}
+
 void PromptPanel::setStatus(const juce::String& text)
 {
     statusLabel.setText(text, juce::dontSendNotification);
