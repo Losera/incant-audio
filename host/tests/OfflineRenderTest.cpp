@@ -1472,8 +1472,8 @@ void checkReportReplay()
 
     // Quotes, a backslash, a tab, an accent, an empty line and a trailing newline.
     const auto healthyCode = juce::String::fromUTF8(
-        "// \"caf\xc3\xa9\" \\ \t <&>\n\ndb = hslider(\"Level[unit:dB]\", 0, -60, 0, 0.1) : ba.db2linear;\n"
-        "import(\"stdfaust.lib\");\nprocess = _ * db, _ * db;\n");
+        "// \"caf\xc3\xa9\" \\ \t <&>\n\nlevel = hslider(\"Level[unit:dB]\", 0, -60, 0, 0.1) : ba.db2linear;\n"
+        "import(\"stdfaust.lib\");\nprocess = _ * level, _ * level;\n");
     const auto healthy = report(healthyCode, { { 0, 0.75f } });
     check(ProblemReport::fromLines(healthy["code"]) == healthyCode, "the code comes back exactly");
     check(ProblemReport::fromLines(healthy["what_happened"]) == "it \"broke\"\nbadly", "so do the user's words");

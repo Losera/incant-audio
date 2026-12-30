@@ -2,6 +2,9 @@
 import ctypes
 import json
 import re
+import subprocess
+import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -45,7 +48,7 @@ Q_AT_ZERO = ('import("stdfaust.lib"); q = hslider("Squelch", 0.5, 0, 1, 0.01);'
     ('process = (+ ~ (@(2399) : *(hslider("Feedback", 0.5, 0, 1.05, 0.01)))), _;', "unsafe",
      'with "Feedback" at its highest (1.05)'),
     # One bad sample in the middle of a block. A NaN is easy to pass over with max().
-    ('process = _, sqrt(((+(1) ~ _) == 100) * hslider("K", 0, 0, 1, 1) * -1.0);', "unsafe",
+    ('process = _, sqrt(0.5 - ((+(1) ~ _) == 100) * hslider("K", 0, 0, 1, 1));', "unsafe",
      'with "K" at its highest (1), the output is not a number'),
     # "key" is a note number and "vel" goes to 127: 220 would be far off the keyboard.
     ('import("stdfaust.lib"); process = os.sawtooth(ba.midikey2hz(hslider("key", 60, 0, 127, 1)))'
@@ -93,9 +96,13 @@ def test_no_libfaust_or_no_time_is_not_a_verdict(tmp_path):
         knob_ends._library()
 
 
+# As the check itself starts, and then a crash. If crashes are dumped, this isn't in time.
+CRASH = f"sys.path.insert(0, {str(Path(knob_ends.__file__).parent)!r}); import knob_ends; knob_ends._limits(); os.kill(os.getpid(), 11)"
+
+
 @pytest.mark.parametrize("body, status, says", [
-    ("print('{\"at\": \"here\"}', flush=True); import os; os.kill(os.getpid(), 11)", "unsafe", "here, it crashes"),
-    ("import os; os.kill(os.getpid(), 11)", "unchecked", "stopped early"),
+    ("import os, sys; print('{\"at\": \"here\"}', flush=True); " + CRASH, "unsafe", "here, it crashes"),
+    ("import os, sys; " + CRASH, "unchecked", "stopped early"),
     ("print('{\"at\": \"here\"}', flush=True); import time; time.sleep(30)", "unchecked", "too long"),
     ("print('{\"at\": \"a\"}\\n{\"found\": \"b\"}', flush=True); import time; time.sleep(30)", "unsafe", "a, b"),
 ])
@@ -105,6 +112,19 @@ def test_a_crash_or_a_hang_in_the_check(tmp_path, body, status, says):
     with patch.object(knob_ends, "__file__", str(child)):
         found = knob_ends.check("process = _;", timeout=1)
     assert (found["status"], says in found["why"][0]) == (status, True), found
+
+
+@pytest.mark.skipif(not Path("/proc/self/limits").exists(), reason="no /proc")
+def test_the_check_sets_its_limits_before_it_plays_anything():
+    with subprocess.Popen([sys.executable, knob_ends.__file__], stdin=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL) as child:   # it waits for a patch
+        for _ in range(100):
+            limits = Path(f"/proc/{child.pid}/limits").read_text()
+            if limited := re.search(r"Max cpu time +30 ", limits):
+                break
+            time.sleep(0.05)
+        child.kill()
+    assert limited, limits
 
 
 SAFE = {"status": "safe", "why": []}
