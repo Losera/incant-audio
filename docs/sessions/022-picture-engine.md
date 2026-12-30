@@ -1,8 +1,10 @@
 # The picture engine
 
-**Status: proposed.** A prototype exists outside the app. Nothing in the app has changed, and no
-accepted ADR changes until the owner approves the wording. The direction behind this is in
-`docs/records/architecture-direction-2026-12-30.md`, section 4.
+**Status: proposed.** A prototype exists outside the app, on a private page of the
+owner's called "Incant picture engine". That page also holds the source of the engine, the six faces
+and the checker. Nothing in the app has changed, and no accepted ADR changes until the owner approves
+the wording. The direction behind this is in `docs/records/architecture-direction-2026-12-30.md`,
+section 4.
 
 ## 1. What it is
 
@@ -58,7 +60,7 @@ call, like listening is for sound.
 
 Four plugins that Incant generated earlier, plus the compressor twice more with a request about its
 look. Six separate Claude helpers each wrote one face. Each was given only the plugin, the request
-and the guide, and not the owner's ratings, this conversation or the other faces. Two reported
+and the guide, and not the owner's ratings, this conversation or the other faces. Three reported
 seeing a fragment of another helper's code in a process list, and said they didn't use it.
 
 | Plugin | Look asked for | What it invented |
@@ -87,7 +89,7 @@ seeing a fragment of another helper's code in a process list, and said they didn
   illustrations with misty hills. Nobody asked for that. Each helper worked alone, so none could
   know. The engine should tell the model what has already been made and ask for a different kind of
   picture. The test page does this for new faces. Whether it is enough is untested.
-- **Speed is the hardest limit.** In QuickJS a typical frame took 12 to 29 ms for five faces and 103 ms
+- **Speed is the hardest limit.** In QuickJS a typical frame took 12 to 29 ms for five faces and 63 ms
   for the rain, against the 16.7 ms that 60 frames a second allows. With the drawing calls replaced by
   empty ones, the same faces took 1 to 13 ms. That suggests moving the drawing calls into native code
   is enough, but it is an estimate that leaves out the cost of the native work.
