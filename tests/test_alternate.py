@@ -256,13 +256,18 @@ class TestRenderCheck:
         assert why in " ".join(result["why"])
 
 
-def test_the_host_gets_one_line_naming_the_reason(monkeypatch):
+def test_the_host_gets_one_line_naming_the_reason(tmp_path):
     """Through the real subprocess: a prompt written for the local model stays local."""
+    # CI's Python job has no Faust, and that would be the answer instead. Nothing compiles here.
+    stand_in = tmp_path / "faust"
+    stand_in.write_text("#!/bin/sh\n")
+    stand_in.chmod(0o755)
     request = {"action": "alternate", "prompt": "x", "provider": "ollama", "faust_code": GAIN}
     done = subprocess.run([sys.executable, str(ROOT / "llm" / "generate.py"), "--json"],
                           input=json.dumps(request), capture_output=True, text=True, timeout=60,
                           # Empty, not unset: a developer's .env fills in what is unset.
                           env={**os.environ, "PLUGINFORGE_PROVIDER": "ollama",
+                               "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
                                "PLUGINFORGE_SECOND_PROVIDER": ""})
     lines = done.stdout.splitlines()
     assert done.returncode == 0 and len(lines) == 1, done.stderr
