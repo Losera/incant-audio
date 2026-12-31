@@ -7,4 +7,4 @@ found = 2026-08-28
 closed = 2026-12-31
 closed_by = ["test:host/tests/OfflineRenderTest.cpp::the four before it are gone at once, without a tail"]
 note = "one voice, measured. A new note replaces the one before it with no tail, so only a reverb or delay in the patch can keep earlier notes ringing"
-detail = ["PF-075.md", "PF-072-073-074-075.md"]
+detail = ["PF-075.md"]
