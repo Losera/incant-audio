@@ -1,7 +1,10 @@
 title = "On a plucked instrument, every note after the first is silent unless there is a gap before it"
 severity = "high"
-status = "open"
+status = "fixed"
 lane = "S1 Backend"
 where = "`FaustEngine::noteOn` and the MIDI walk in `PluginProcessor::processBlock`"
 found = 2026-12-31
+closed = 2026-12-31
+closed_by = ["test:host/tests/OfflineRenderTest.cpp::all four sound"]
+note = "every new note now restarts the envelope, also when keys overlap (the owner's choice). Where a held note is cut off, the jump fades out over about 10 ms, so it doesn't click"
 detail = ["PF-107.md"]

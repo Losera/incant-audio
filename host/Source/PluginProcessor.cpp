@@ -469,6 +469,8 @@ void PluginForgeProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         return;
     }
 
+    faustEngine.silenceIfAsked();   // before this block's own notes, which came later
+
     // ── MIDI → voice ────────────────────────────────────────────────────────
     // Inside the bracket, because these writes touch DSP zones exactly as
     // pushToFaust does.

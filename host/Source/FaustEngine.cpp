@@ -543,6 +543,9 @@ void FaustEngine::noteOn(int note, int velocity)
     *gate = static_cast<FAUSTFLOAT>(1);
 
     currentNote = note;
+    noteStart.restart = noteStart.heard;
+    noteStart.isNew   = true;
+    noteStart.release = false;
 }
 
 void FaustEngine::noteOff(int note)
@@ -558,7 +561,11 @@ void FaustEngine::noteOff(int note)
     if (note != currentNote)
         return;
 
-    *gate = static_cast<FAUSTFLOAT>(0);
+    // A note that begins and ends within one block still gets that block.
+    if (noteStart.isNew)
+        noteStart.release = true;
+    else
+        *gate = static_cast<FAUSTFLOAT>(0);
     currentNote = -1;
 }
 
@@ -577,17 +584,18 @@ void FaustEngine::clearTails()
         dsp->instanceConstants(dsp->getSampleRate());
         dsp->instanceClear();
     }
+    noteStart = {};     // the last sample played is a tail too
 }
 
 void FaustEngine::silenceVoice()
 {
-    // The bracket is the whole point: without it this races the compile worker
-    // and writes a gate zone belonging to a DSP being deleted. See the header.
-    if (!enterAudio())
-        return;
+    silenceAsked.store(true, std::memory_order_release);
+}
 
-    allNotesOff();
-    exitAudio();
+void FaustEngine::silenceIfAsked()
+{
+    if (silenceAsked.exchange(false, std::memory_order_acq_rel))
+        allNotesOff();
 }
 
 FaustEngine::FaustEngine()
@@ -744,17 +752,18 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
     const int numIns  = dspNumIns.load(std::memory_order_relaxed);
     const int numOuts = dspNumOuts.load(std::memory_order_relaxed);
 
-    // Fast path: the patch's arity matches the host's exactly. In-place, no copy.
-    // This is the overwhelmingly common case — every stereo effect — and it is
-    // byte-for-byte what this function did before the arity work, deliberately:
-    // the routing below must not cost the common case anything.
-    if (numIns == bufChans && numOuts == bufChans)
-    {
-        // const_cast removes the pointer-level const from float* const* → float**.
-        float** io = const_cast<float**>(buffer.getArrayOfWritePointers());
-        dsp->compute(n, io, io);
-        return;
-    }
+    if (n == 0)
+        return;     // nothing to play, and a waiting note must not be used up
+
+    // Stack arrays, not vectors: this is the audio thread and kMaxChannels is a
+    // compile-time bound.
+    float* const* bufChannels = buffer.getArrayOfWritePointers();
+    float* ins [kMaxChannels] = { nullptr, nullptr };
+    float* outs[kMaxChannels] = { nullptr, nullptr };
+
+    // The overwhelmingly common case, every stereo effect: the patch's arity matches the
+    // host's exactly. In place, no copy.
+    const bool inPlace = numIns == bufChans && numOuts == bufChans;
 
     // ── Mismatched arity ────────────────────────────────────────────────────
     // The compile-time gate in runCompile guarantees numIns <= kMaxChannels and
@@ -770,24 +779,92 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
     // staging buffer. Passing the dry signal through is the safe failure — and
     // it is silent, which is why prepare() sizes from the host's own blockSize
     // rather than a guess.
-    if (scratch.getNumSamples() < n || scratch.getNumChannels() < numOuts)
+    if (! inPlace && (scratch.getNumSamples() < n || scratch.getNumChannels() < numOuts))
         return;
-
-    float* const* bufChannels = buffer.getArrayOfWritePointers();
-    float* const* outChannels = scratch.getArrayOfWritePointers();
-
-    // Stack arrays, not vectors: this is the audio thread and kMaxChannels is a
-    // compile-time bound.
-    float* ins [kMaxChannels] = { nullptr, nullptr };
-    float* outs[kMaxChannels] = { nullptr, nullptr };
 
     for (int ch = 0; ch < numIns; ++ch)
         ins[ch] = bufChannels[ch < bufChans ? ch : bufChans - 1];
-
     for (int ch = 0; ch < numOuts; ++ch)
-        outs[ch] = outChannels[ch];
+        outs[ch] = inPlace ? bufChannels[ch] : scratch.getWritePointer(ch);
 
-    dsp->compute(n, ins, outs);
+    // ── Notes ───────────────────────────────────────────────────────────────
+    FAUSTFLOAT* gate = voiceGate.load(std::memory_order_relaxed);
+    auto& note = noteStart;
+    const bool up = gate != nullptr && *gate != static_cast<FAUSTFLOAT>(0);
+    int from = 0;
+
+    if (up && note.restart)
+    {
+        // One sample with the gate down is enough for the envelope to start again. A patch
+        // without an envelope goes silent for that sample, so it isn't played. The last one is
+        // repeated here, and the join below improves on that.
+        *gate = static_cast<FAUSTFLOAT>(0);
+        dsp->compute(1, ins, outs);
+        *gate = static_cast<FAUSTFLOAT>(1);
+        for (int ch = 0; ch < numOuts; ++ch)
+            if (std::isfinite(note.last[ch]))
+                outs[ch][0] = note.last[ch];
+        from = 1;
+        note.joining = true;
+    }
+    note.restart = false;
+
+    // In a block of one sample there is nothing left: the note itself comes with the next.
+    if (from < n)
+    {
+        float* in [kMaxChannels] = { nullptr, nullptr };
+        float* out[kMaxChannels] = { nullptr, nullptr };
+        for (int ch = 0; ch < numIns; ++ch)
+            in[ch] = ins[ch] + from;
+        for (int ch = 0; ch < numOuts; ++ch)
+            out[ch] = outs[ch] + from;
+        dsp->compute(n - from, in, out);
+
+        const int rest = n - from;
+        for (int ch = 0; gate != nullptr && ch < numOuts; ++ch)
+        {
+            // Faust's envelopes start again from zero, whatever was still sounding, and that is a
+            // click. The jump fades out instead, in about 10 ms at 48 kHz. But not every envelope
+            // starts from zero, and noise, a high note or the edge of a square moves a long way by
+            // itself. Adding that back would be a thump. So the jump has to stand out from the steps
+            // of the last 20 ms or so, long enough to have seen the wave's own edges, and from the
+            // first few of the new note. (It spans two steps, because of the sample with the gate down.)
+            if (note.joining)
+            {
+                float usual = note.step[ch];
+                for (int i = 1; i < juce::jmin(rest, 8); ++i)
+                    usual = juce::jmax(usual, std::abs(out[ch][i] - out[ch][i - 1]));
+                const float jump = note.last[ch] - out[ch][0];
+                note.fade[ch] = std::isfinite(jump) && std::abs(jump) > 3.0f * usual ? jump : 0.0f;
+                if (from == 1 && std::isfinite(jump))
+                    outs[ch][0] = 0.5f * (note.last[ch] + out[ch][0] + note.fade[ch]);
+            }
+            if (note.fade[ch] != 0.0f)
+            {
+                for (int i = 0; i < rest; ++i)
+                {
+                    out[ch][i] += note.fade[ch];
+                    note.fade[ch] *= 0.99f;
+                }
+                if (std::abs(note.fade[ch]) < 1.0e-5f)
+                    note.fade[ch] = 0.0f;
+            }
+            for (int i = 0; i < rest; ++i)
+            {
+                note.step[ch] = juce::jmax(0.999f * note.step[ch], std::abs(out[ch][i] - note.last[ch]));
+                note.last[ch] = out[ch][i];
+            }
+        }
+
+        note.joining = note.isNew = false;
+        if (note.release && gate != nullptr)
+            *gate = static_cast<FAUSTFLOAT>(0);
+        note.release = false;
+    }
+    note.heard = up && from < n;
+
+    if (inPlace)
+        return;
 
     // Fan the patch's outputs back across the host's channels. A mono patch
     // (numOuts == 1) is DUPLICATED to both, which is the whole point: before
@@ -795,7 +872,7 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
     // of the left speaker with the dry signal still on the right.
     for (int ch = 0; ch < bufChans; ++ch)
         juce::FloatVectorOperations::copy(bufChannels[ch],
-                                          outChannels[ch < numOuts ? ch : numOuts - 1],
+                                          outs[ch < numOuts ? ch : numOuts - 1],
                                           n);
 }
 
@@ -995,6 +1072,7 @@ void FaustEngine::runCompile(const std::string& code, const CompileCallback& cb,
         voiceGainIsVel.store(vc.gainIsVel, std::memory_order_relaxed);
         voiceValid.store(vc.valid(), std::memory_order_relaxed);
         currentNote = -1;   // the old note belongs to a DSP that is about to die
+        noteStart = {};
 
         // Step 3b: publish the new DSP's arity WITH it. relaxed is sufficient —
         // these are read on the audio thread only after the acquire on `ready`

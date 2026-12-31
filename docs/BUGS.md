@@ -3,7 +3,7 @@
 
 How to add or close one: `registry/README.md`.
 
-## Open (17)
+## Open (16)
 
 | ID | Title | Severity | Status | Lane | Where | Found | Closed by or note | Detail |
 |---|---|---|---|---|---|---|---|---|
@@ -23,9 +23,8 @@ How to add or close one: `registry/README.md`.
 | PF-086 | On Ubuntu 26.04, `pf_cpu_shim` no longer controls which CPU instructions the JIT emits | high | open | S4 Testing | `.github/workflows/test.yml:85`, `host/tools/pf_cpu_shim.cpp`, `host/tests/JitTargetTest.cpp` | 2026-10-29 | — | [PF-086.md](../registry/bugs/PF-086.md) |
 | PF-087 | The groq efficacy grid has one run per cell, and the reporting rule needs three | medium | open | S1 Backend | `bench/results/efficacy/efficacy_groq_n3_rep1_20260915.json` + its `.PROVENANCE.md`, `bench/run_efficacy_study.py`, `docs/BUGS.md` PF-031 (the closed noise-floor defect this was conflated with) | 2026-11-02 | — | [PF-087.md](../registry/bugs/PF-087.md) |
 | PF-106 | The window sets the compile callbacks while the compile thread may be calling them | low | open | S3 Plugin UX | `PluginEditor.cpp` (constructor and destructor), `PluginProcessor.h` (`onFaustCompileSuccess` and the others) | 2026-12-30 | opening or closing a window writes a `std::function` without a lock, and a compile that ends at that moment reads it. By reading only, nobody has seen it happen. Found in a review, there for longer. Goes well with PF-084, which needs more than one listener |  |
-| PF-107 | On a plucked instrument, every note after the first is silent unless there is a gap before it | high | open | S1 Backend | `FaustEngine::noteOn` and the MIDI walk in `PluginProcessor::processBlock` | 2026-12-31 | — | [PF-107.md](../registry/bugs/PF-107.md) |
 
-## Resolved (89)
+## Resolved (90)
 
 | ID | Title | Severity | Status | Lane | Where | Found | Closed by or note | Detail |
 |---|---|---|---|---|---|---|---|---|
@@ -118,3 +117,4 @@ How to add or close one: `registry/README.md`.
 | PF-103 | A project opened before the host starts audio can replace a patch made since | low | fixed | S1 Backend | `waitingProject` in `host/Source/PluginProcessor.cpp` | 2026-12-30 | `8d4bf52`, `1d426c0` (2026-12-30) · the project waits for the first prepareToPlay, and nothing took it off the list. Now a patch that compiles after it, or another project, does. If the newer patch doesn't compile, the project still plays |  |
 | PF-104 | A patch that crashes could pass the knob check, where the system saves crash dumps | medium | fixed | S1 Backend | `check` in `llm/knob_ends.py` | 2026-12-30 | `bf534eb` (2026-12-30) · a crashed process isn't over until its dump is written, so the check ran out of time and said "unchecked", and the patch was loaded. CI found it. The check now turns dumps off for itself |  |
 | PF-105 | A patch still compiling when another project is opened can take its place | medium | fixed | S1 Backend | `PluginProcessor.cpp` (`loadFaustCode`, where a compile that succeeds sets `currentFaustSource`) | 2026-12-30 | `test:host/tests/StatePersistenceTest.cpp::an older patch never takes its place` (2026-12-30) · a patch asked for before the project was opened became the patch to save. The project replaced it a moment later, but a save in between kept the old one, and nothing replaced it if the project was empty. Now it is dropped once it has compiled. If the project brings no patch of its own, the window says why the new one didn't come. Found in the review of #168 |  |
+| PF-107 | On a plucked instrument, every note after the first is silent unless there is a gap before it | high | fixed | S1 Backend | `FaustEngine::noteOn` and the MIDI walk in `PluginProcessor::processBlock` | 2026-12-31 | `test:host/tests/OfflineRenderTest.cpp::all four sound` (2026-12-31) · every new note now restarts the envelope, also when keys overlap (the owner's choice). Where a held note is cut off, the jump fades out over about 10 ms, so it doesn't click | [PF-107.md](../registry/bugs/PF-107.md) |
