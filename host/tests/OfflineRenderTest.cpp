@@ -1447,6 +1447,77 @@ void checkNoteHeldAcrossASwap()
 
 #include "ReportReplay.h"
 
+// ── PF-075: a chord, held ────────────────────────────────────────────────────
+// Someone playing a chord heard "up to 5 voices". The engine has one.
+constexpr int kChord[] = { 60, 64, 67, 71, 74 };   // sines, so no note hides in another's harmonics
+
+// Plays the chord, `apart` blocks between notes, and holds it. Returns the left channel.
+std::vector<float> renderChord(PluginForgeProcessor& p, int apart, int blocks)
+{
+    std::vector<float> out;
+    juce::AudioBuffer<float> buffer(2, kBlockSize);
+    for (int b = 0; b < blocks; ++b)
+    {
+        juce::MidiBuffer midi;
+        for (int i = 0; i < 5; ++i)
+            if (b == i * apart)
+                midi.addEvent(juce::MidiMessage::noteOn(1, kChord[i], (juce::uint8) 100), i);
+        buffer.clear();
+        onAudioThread([&] { p.processBlock(buffer, midi); });
+        out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + kBlockSize);
+    }
+    return out;
+}
+
+// How loud one note is in part of a recording: the size of its sine wave.
+double noteLevel(const std::vector<float>& x, int note, double fromSeconds, double seconds)
+{
+    const int start = (int) (fromSeconds * kSampleRate), n = (int) (seconds * kSampleRate);
+    const double w = juce::MathConstants<double>::twoPi * 440.0 * std::pow(2.0, (note - 69) / 12.0) / kSampleRate;
+    double re = 0, im = 0, sum = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        const double hann = 0.5 - 0.5 * std::cos(juce::MathConstants<double>::twoPi * i / n);
+        re += hann * x[(size_t) (start + i)] * std::cos(w * i);
+        im += hann * x[(size_t) (start + i)] * std::sin(w * i);
+        sum += hann;
+    }
+    return 2.0 * std::sqrt(re * re + im * im) / sum;
+}
+
+void checkHeldChord()
+{
+    std::printf("  --- PF-075: a rolled chord, held ---\n\n");
+    const juce::String voice = "import(\"stdfaust.lib\"); freq = hslider(\"freq\",440,20,8000,0.01);"
+                               "gain = hslider(\"gain\",0.5,0,1,0.01); gate = button(\"gate\");"
+                               "voice = os.osc(freq)*gain*en.adsr(0.01,0.1,0.8,1.5,gate);";
+    constexpr int apart = 6;                                             // 64 ms between notes
+    constexpr double lastOn = 4 * apart * kBlockSize / kSampleRate;
+    const auto earlierNotes = [](const std::vector<float>& x, double from)
+    {
+        double loudest = 0.0;
+        for (int i = 0; i < 4; ++i)
+            loudest = std::max(loudest, noteLevel(x, kChord[i], from, 0.5));
+        return loudest / noteLevel(x, kChord[4], from, 0.5);
+    };
+    const auto play = [&](const char* process)
+    {
+        PluginForgeProcessor p;
+        p.setPlayConfigDetails(2, 2, kSampleRate, kBlockSize);
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, voice + process), "a voice is ready");
+        return renderChord(p, apart, 400);
+    };
+
+    const auto dry = play("process = voice <: _,_;");
+    check(noteLevel(dry, kChord[4], 3.5, 0.5) > 0.5, "the last note is held");
+    check(earlierNotes(dry, lastOn + 0.05) < 0.001, "the four before it are gone at once, without a tail");
+
+    const auto reverb = play("process = voice <: _, re.mono_freeverb(0.9,0.5,0.3,0) :> _ <: _,_;");
+    check(earlierNotes(reverb, lastOn + 0.05) > 0.03, "a reverb keeps them ringing for a moment");
+    check(earlierNotes(reverb, 3.5) < 0.001, "and then only the last one is left");
+}
+
 namespace
 {
 // A report is only worth its name if the replay finds the same problem, and finds none in
@@ -1611,6 +1682,7 @@ int main(int argc, char** argv)
     checkRemainderByZero();
     checkTwoCopies();
     checkNoteHeldAcrossASwap();
+    checkHeldChord();
 
     // ── Build-time plugin traits ─────────────────────────────────────────────
     // The ONLY assertions that differ between OfflineRenderTest (PF_IS_SYNTH=0)

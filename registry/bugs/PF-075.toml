@@ -1,7 +1,10 @@
 title = "A chord played on the monophonic engine sounded like up to five voices"
 severity = "low"
-status = "open"
+status = "closed"
 lane = "S3 Plugin UX"
 where = "`host/Source/FaustEngine.cpp:547-562`"
 found = 2026-08-28
-detail = ["PF-075.md", "PF-072-073-074-075.md"]
+closed = 2026-12-31
+closed_by = ["test:host/tests/OfflineRenderTest.cpp::the four before it are gone at once, without a tail"]
+note = "one voice, measured. A new note replaces the one before it with no tail, so only a reverb or delay in the patch can keep earlier notes ringing"
+detail = ["PF-075.md"]

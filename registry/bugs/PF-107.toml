@@ -1,0 +1,7 @@
+title = "On a plucked instrument, every note after the first is silent unless there is a gap before it"
+severity = "high"
+status = "open"
+lane = "S1 Backend"
+where = "`FaustEngine::noteOn` and the MIDI walk in `PluginProcessor::processBlock`"
+found = 2026-12-31
+detail = ["PF-107.md"]
