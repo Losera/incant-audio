@@ -10,6 +10,7 @@ How to change anything here: `registry/README.md`.
 - **The grid also ran end to end on `groq` / `openai/gpt-oss-120b`.** *(checked 2026-09-08)* [Details](registry/claims/efficacy-grid-groq.md).
 - **The full 125-cell efficacy grid runs end to end on a local model.** *(checked 2026-08-28)* [Details](registry/claims/efficacy-grid-local.md).
 - **The beads task tracker works for this repository on one machine.** *(no check date)* [Details](registry/claims/local-task-tracker-pilot.md). Check: `python3 tools/check_beads_pilot.py`
+- **The instrument plays one note at a time: in a held chord only the last note stays.** *(PF-075, low, closed; checked 2026-12-31)* [Details](registry/claims/mono-chord-sounds-polyphonic.md). Check: `OfflineRenderTest`
 - **New / Add / Redo generation modes.** *(checked 2026-08-06)* [Details](registry/claims/new-add-redo.md).
 - **ADR-032 v1: the plugin reads and writes its own config file.** *(checked 2026-09-01)* [Details](registry/claims/plugin-config-file.md).
 - **Plugin-format contract holds.** *(checked 2026-08-28)* [Details](registry/claims/plugin-format-contract.md).
@@ -36,11 +37,11 @@ How to change anything here: `registry/README.md`.
 
 **7. A generated instrument patch went NaN during play.** *(PF-074, medium, open)* [Details](registry/claims/instrument-patch-went-nan.md).
 
-**8. `score_efficacy.py --judge` spends quota.** [Details](registry/claims/judge-spends-quota.md).
+**8. On a plucked instrument, every note after the first is silent unless there is a gap before it.** *(PF-107, high, open)* [Details](registry/claims/plucked-notes-are-silent.md).
 
-**9. Audible discontinuity on the 2nd-generation DSP swap in a host.** *(PF-073, low, open)* [Details](registry/claims/second-swap-is-audible.md).
+**9. `score_efficacy.py --judge` spends quota.** [Details](registry/claims/judge-spends-quota.md).
 
-**10. A chord sounded like ~5 voices from a strictly-mono engine.** *(PF-075, low, open)* [Details](registry/claims/mono-chord-sounds-polyphonic.md).
+**10. Audible discontinuity on the 2nd-generation DSP swap in a host.** *(PF-073, low, open)* [Details](registry/claims/second-swap-is-audible.md).
 
 **11. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open)* [Details](registry/claims/two-editors-one-callback.md).
 
