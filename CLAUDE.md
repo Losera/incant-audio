@@ -151,6 +151,11 @@ tools/check.sh quota    opt-in   deliberate      the 25-prompt benchmark (spends
 tools/check.sh assumed           anytime         how many claims are still unverified
 ```
 
+`tools/daw_test.py` is separate: about 40 seconds of using the built plugin in Ardour, with no
+model and no quota. Run it by hand and sparingly (the owner's word): before a release, or after a
+change to saving, the plugin window or the patch swap. Exit code 2 means it couldn't test, which
+isn't a pass.
+
 Timing checked 2026-11-26: the warm `full` ladder passed 35 stages in 248 seconds;
 the short deck lane took 35.6 seconds in a linked worktree. `audio` was not timed.
 The unit suite includes render fixtures, so its `not integration` marker does not
