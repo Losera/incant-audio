@@ -164,7 +164,88 @@ Five helpers each wrote one face, given only the plugin, its direction, its aim 
   stopped. The engine now limits every value to 0..1.
 - **48 controls don't fit a phone.** Names are hidden there until a control is held.
 
-## 6. Bringing it into the plugin
+## 6. The third test: starting from the owner's references
+
+### Why there was a third set
+
+The owner asked whether their references had been used. **They hadn't.** The helpers of the second set were
+given only the plugin, a direction and the guide. The votes were kept out on purpose and nobody told the owner.
+They liked that set and asked to see the references found and used, and for more breadth.
+
+### What the owner said about the second set
+
+| Face | Score | Belongs | Their words |
+|---|---|---|---|
+| Deep, 48 controls | 100% | 100% | "a wonderful example of something more complex but not really strange or unknown. We want both" |
+| Deep, 4 controls | 96% | 100% | "visually great but should be more interesting and complex" |
+| Answer, 2 controls | 86% | 78% | |
+| Answer, 8 controls | 63% | 80% | "good concepts musically but I'm not sure if the visuals are entirely there" |
+| Answer, 26 controls | 37% | 37% | Too busy, "but still a really really cool concept" |
+
+On the owner's laptop the second set ran at 46 to 57 pictures a second, at full detail, on a stage 780 pixels wide.
+
+### What the votes teach
+
+- References marked "Too busy" average 45%, and the rest 79%. It is the most costly fault.
+- "Feels alive", "Shapes" and "Clear" go with high scores.
+- Many favourites have one living form at the centre that is the sound, with calm groups of controls around it.
+- Ink-on-paper charts and pages of text scored lowest among our own faces.
+
+### What changed
+
+- **The director starts from the votes.** Each of its six directions names two or three references, their
+  percentages, and the idea it takes from each. It takes ideas and never a look.
+- **The pick weighs strangeness, beauty and how much the owner liked the references**, as well as distance. The
+  program's own first pick was varied but safe, so the final six were chosen by hand from its strongest sets.
+- **The page shows the trail** under each new face: the references, what it learned, and all six ideas.
+- **Six new plugins** of kinds the first sets lacked.
+
+| Plugin | Controls | Picture | Learned from |
+|---|---|---|---|
+| Choir, a voice synth | 6 | Looking out through a singer's mouth at others singing back | CUBE 95%, Pro-Q 4 90% |
+| Breathing space, a reverb with lungs | 10 | A deep rug with something large asleep under it | Portal 74%, CHOW Matrix 91%, Synplant 2 100% |
+| Burn, a three-band distortion | 17 | Solid words, BOOM CRACK TSS, that melt, fold, crumble and split | Mishby 88%, CUBE 95% |
+| Struck, a modal instrument | 19 | Five gloves round one unnamed object, one finger for each control | Mishby 88%, Synplant 2 100%, Serum 2 100% |
+| Swarm, a granular cloud | 14 | A grand piano made of beetles that take off as it plays | Vital 91%, Synplant 2 100%, CHOW Matrix 91% |
+| Pulse, a rhythm that rewrites itself | 33 | Six stained cells under a lens, whose hairs are the hits | Synplant 2 100%, CHOW Matrix 91%, Portal 74% |
+
+| Question | Result |
+|---|---|
+| Do they pass the checker? | All six, after the changes below |
+| Do they look alike? | Each is at least 0.51 from every older face. Among themselves the nearest pair is 0.44, the rug and the mouth, which share reds. **The checker compares only with finished sets, so it missed this** |
+| Fast enough in QuickJS? | Four are: 4 to 11 ms a frame. Two aren't: 43 ms for Pulse and 87 for Swarm |
+| Same numbers in V8 and QuickJS? | Yes, all six |
+| Does the page work? | Yes, in headless Chromium at laptop and phone size |
+
+### What it taught us
+
+- **One of our own rules was making faces busy.** The checker asked for detail over 85% of an "immense" face, so two helpers
+  filled quiet backgrounds with pattern. The limit is now 50%, and 35% for a full one, and both backgrounds are calm.
+- **A colour change fixes a whole set.** Four of the six came back pink, wine or plum. Two were recoloured afterwards.
+  The next set needs its palettes chosen together, before anyone draws.
+- **The sameness measure is still crude.** It called a beetle piano too much like a page of numerals because
+  both were pale.
+- **The flash limit earns its place.** Three recolourings of the rug were refused for flashing at the wildest setting.
+- **Helpers asked for** the pointer's position, so that hovering can show a group, and for edge smoothing in shaders.
+
+### Open source worth knowing
+
+Ideas can come from any of these. Code can be reused with credit from MIT and BSD projects. GPL and AGPL code
+can't go into an engine we want to keep MIT. No code from any of them has been used.
+
+| Project | Licence | Why |
+|---|---|---|
+| [Lenia](https://github.com/Chakazul/Lenia) | MIT | Smooth artificial life |
+| [Particle Life](https://github.com/hunar4321/particle-life) | MIT | Cells and flocks from simple attraction |
+| [reaction-diffusion-webgl](https://github.com/piellardj/reaction-diffusion-webgl) | MIT | Spots, coral and mazes that never settle |
+| [WebGL Fluid Simulation](https://github.com/PavelDoGreat/WebGL-Fluid-Simulation) | MIT | A liquid screen |
+| [Butterchurn](https://github.com/jberg/butterchurn) | MIT | Milkdrop, where each picture feeds the next |
+| [Orca](https://github.com/hundredrabbits/Orca) | MIT | A strict small world that makes music |
+| [CHOW Matrix](https://github.com/Chowdhury-DSP/ChowMatrix) | BSD-3 | A delay that is a tree |
+| [Vital](https://github.com/mtytel/vital), [RipplerX](https://github.com/tiagolr/ripplerx), [Particles](https://github.com/vitling/particles) | GPL-3.0 | A full synth, struck objects, and colliding notes |
+| [Hydra](https://github.com/hydra-synth/hydra) | AGPL-3.0 | Live-coded video feedback |
+
+## 7. Bringing it into the plugin
 
 - **Interpreter:** QuickJS-ng (MIT), with drawing, noise and fields in C++. The alternatives are a
   small language of our own, which models would write less well, and WebAssembly, which needs a
@@ -184,7 +265,7 @@ Five helpers each wrote one face, given only the plugin, its direction, its aim 
 - **Saving:** the face's source and its seed go in the project. That changes the saved-project
   format, so it needs its own approval.
 
-## 7. What research says
+## 8. What research says
 
 - **Ask for several ideas before choosing one.** Asking for five responses with probabilities, from
   the unlikely end, gave 1.6 to 2.1 times more diversity in creative writing than asking directly
@@ -206,7 +287,7 @@ Five helpers each wrote one face, given only the plugin, its direction, its aim 
 4. Adeli and others, 2014: <https://pmc.ncbi.nlm.nih.gov/articles/PMC4038957/>
 5. WCAG 2.2: <https://www.w3.org/TR/WCAG22/>
 
-## 8. The biggest risk
+## 9. The biggest risk
 
 The helpers are stronger than the free models Incant uses by default, and each looked at its own
 pictures and improved them over several rounds. **Whether a free model can write a good face is
@@ -214,11 +295,11 @@ untested.** If it can't, the choices are to let people use their own key for fac
 that a weaker model adapts, or to give weaker models a smaller language. The free provider quota is
 the owner's to spend, so this test waits for their yes.
 
-## 9. Order of work
+## 10. Order of work
 
 Each step needs the owner's go-ahead.
 
-1. **The owner rates both sets.** If they don't feel right, change the engine or the guide before
+1. **The owner rates the third set.** If they don't feel right, change the engine or the guide before
    anything else.
 2. **Try the free models** with the same guide and checker.
 3. **Get sound measurements out of the audio thread** (PF-052). Any living face needs this.
@@ -227,10 +308,10 @@ Each step needs the owner's go-ahead.
 5. **Write the ADR** that replaces ADR-044, and the saved-format change.
 6. **Put it in the plugin**, with today's interface as the fallback.
 
-## 10. Not checked
+## 11. Not checked
 
-- Real phones and laptops, Safari, and the plugin itself.
+- Real phones, Safari, and the plugin itself. The third set hasn't run on a real graphics card yet.
 - Motion. Helpers judged still pictures, so only a person can say whether a face moves well.
-- Whether eleven faces say much about sixty. Sameness will show with numbers.
-- Whether a musician finds a control quickly among 26 or 48. Only people can answer that.
+- Whether seventeen faces say much about sixty. Sameness will show with numbers.
+- Whether a musician finds a control quickly among 26, 33 or 48. Only people can answer that.
 - Windows, where fonts and graphics drivers differ.
