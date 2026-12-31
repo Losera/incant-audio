@@ -1612,17 +1612,20 @@ void checkEveryNoteStartsAgain()
     // These move a long way in one sample by themselves. The fade must take that for what it is:
     // added back, it was a thump that pushed them to the output guard's ceiling, 0.97.
     // The limits are just above each wave's own peak, with the fade switched off.
+    // SUBTLE: `used` keeps all three voice controls in the patch without being heard. A test
+    // that is always true, like (freq > 0), doesn't: Faust 2.95 sees that and drops the control.
+    const juce::String used = " + (freq + gain + gate) * 1.0e-9 <: _,_;";
     struct Rough { const char* wave; float peak; int lowest; };
-    for (const auto& c : { Rough { "no.noise*0.8*gate", 0.85f, 96 }, Rough { "os.osc(freq)*0.8*(gate>=0)", 0.82f, 96 },
+    for (const auto& c : { Rough { "no.noise*0.8*gate", 0.85f, 96 }, Rough { "os.osc(freq)*0.8", 0.82f, 96 },
                            Rough { "os.osc(freq)*0.8*(gate : si.smooth(0.999))", 0.82f, 96 },
-                           Rough { "os.square(freq)*0.5*(gate>=0)", 0.75f, 45 }, Rough { "os.square(freq)*0.5*(gate>=0)", 0.75f, 83 },
-                           Rough { "os.pulsetrain(freq,0.3)*0.5*(gate>=0)", 0.8f, 69 },
-                           Rough { "os.lf_squarewave(freq)*0.5*(gate>=0)", 0.6f, 69 }, Rough { "os.lf_saw(freq)*0.6*(gate>=0)", 0.7f, 83 } })
+                           Rough { "os.square(freq)*0.5", 0.75f, 45 }, Rough { "os.square(freq)*0.5", 0.75f, 83 },
+                           Rough { "os.pulsetrain(freq,0.3)*0.5", 0.8f, 69 },
+                           Rough { "os.lf_squarewave(freq)*0.5", 0.6f, 69 }, Rough { "os.lf_saw(freq)*0.6", 0.7f, 83 } })
     {
         PluginForgeProcessor p;
         p.setPlayConfigDetails(2, 2, kSampleRate, kBlockSize);
         p.prepareToPlay(kSampleRate, kBlockSize);
-        check(loadAndAwait(p, head + "process = " + c.wave + "*(freq>0)*(gain>0) <: _,_;"), "a patch with no envelope is ready");
+        check(loadAndAwait(p, head + "process = " + c.wave + used), "a patch with no envelope is ready");
         std::vector<Note> notes;
         for (int i = 0; i < 40; ++i)
             notes.push_back({ i * 5120, 1 << 20, c.lowest + i % 7 });
@@ -1637,7 +1640,7 @@ void checkEveryNoteStartsAgain()
         PluginForgeProcessor p;
         p.setPlayConfigDetails(2, 2, kSampleRate, kBlockSize);
         p.prepareToPlay(kSampleRate, kBlockSize);
-        check(loadAndAwait(p, head + "process = no.noise*0.8*(freq>0)*(gain>0)*en.adsr(0.05,0.1,1,0.3,gate) <: _,_;"), "a noise voice is ready");
+        check(loadAndAwait(p, head + "process = no.noise*0.8*en.adsr(0.05,0.1,1,0.3,gate)" + used), "a noise voice is ready");
         std::vector<Note> notes;
         for (int i = 0; i < 40; ++i)
             notes.push_back({ i * 5120, 1 << 20, 60 });
