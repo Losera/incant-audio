@@ -114,6 +114,17 @@ def test_a_crash_or_a_hang_in_the_check(tmp_path, body, status, says):
     assert (found["status"], says in found["why"][0]) == (status, True), found
 
 
+@needs_faust
+def test_a_crash_while_the_check_closes_is_not_the_patchs(tmp_path, monkeypatch):
+    """PF-108. Everything was heard by then, and the last setting got the blame."""
+    # Python runs this file as it starts, so the real check crashes as it closes.
+    (tmp_path / "sitecustomize.py").write_text("import atexit, os\natexit.register(lambda: os.kill(os.getpid(), 11))\n")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    assert subprocess.run([sys.executable, "-c", ""]).returncode < 0, "this Python should crash as it closes"
+    found = knob_ends.check('process = _ * hslider("Level", 0.5, 0, 1, 0.01), _;')
+    assert found == {"status": "safe", "why": []}
+
+
 def test_a_crash_in_the_check_is_never_dumped():
     """Asked of the kernel, because only some computers have a dump that is slow."""
     PR_GET_DUMPABLE = 3

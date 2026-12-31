@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes as C
 import json
 import math
+import os
 import random
 import resource
 import signal
@@ -264,3 +265,6 @@ if __name__ == "__main__":
         _play(sys.stdin.read())
     except OSError as exc:
         _say(skipped=str(exc))
+    # Everything has been said. Stop here, before Python and libfaust clean up after
+    # themselves: a crash in that would be blamed on the last setting played (PF-108).
+    os._exit(0)
