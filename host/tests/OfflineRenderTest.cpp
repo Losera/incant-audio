@@ -1610,29 +1610,34 @@ void checkEveryNoteStartsAgain()
     }
 
     // These move a long way in one sample by themselves. The fade must take that for what it is:
-    // added back, it was a thump that pushed them to the output guard's ceiling, 0.97.
-    // The limits are just above each wave's own peak, with the fade switched off.
+    // added back, it was a thump that pushed them to the output guard's ceiling, 0.97. How loud
+    // each wave is by itself depends on the Faust version, so play the same notes with a gap of a
+    // block before each, where nothing is restarted and nothing fades.
     // SUBTLE: `used` keeps all three voice controls in the patch without being heard. A test
     // that is always true, like (freq > 0), doesn't: Faust 2.95 sees that and drops the control.
     const juce::String used = " + (freq + gain + gate) * 1.0e-9 <: _,_;";
-    struct Rough { const char* wave; float peak; int lowest; };
-    for (const auto& c : { Rough { "no.noise*0.8*gate", 0.85f, 96 }, Rough { "os.osc(freq)*0.8", 0.82f, 96 },
-                           Rough { "os.osc(freq)*0.8*(gate : si.smooth(0.999))", 0.82f, 96 },
-                           Rough { "os.square(freq)*0.5", 0.75f, 45 }, Rough { "os.square(freq)*0.5", 0.75f, 83 },
-                           Rough { "os.pulsetrain(freq,0.3)*0.5", 0.8f, 69 },
-                           Rough { "os.lf_squarewave(freq)*0.5", 0.6f, 69 }, Rough { "os.lf_saw(freq)*0.6", 0.7f, 83 } })
+    struct Rough { const char* wave; int lowest; };
+    for (const auto& c : { Rough { "no.noise*0.8*gate", 96 }, Rough { "os.osc(freq)*0.8", 96 },
+                           Rough { "os.osc(freq)*0.8*(gate : si.smooth(0.999))", 96 },
+                           Rough { "os.square(freq)*0.5", 45 }, Rough { "os.square(freq)*0.5", 83 },
+                           Rough { "os.pulsetrain(freq,0.3)*0.5", 69 },
+                           Rough { "os.lf_squarewave(freq)*0.5", 69 }, Rough { "os.lf_saw(freq)*0.6", 83 } })
     {
-        PluginForgeProcessor p;
-        p.setPlayConfigDetails(2, 2, kSampleRate, kBlockSize);
-        p.prepareToPlay(kSampleRate, kBlockSize);
-        check(loadAndAwait(p, head + "process = " + c.wave + used), "a patch with no envelope is ready");
-        std::vector<Note> notes;
-        for (int i = 0; i < 40; ++i)
-            notes.push_back({ i * 5120, 1 << 20, c.lowest + i % 7 });
-        const auto x = renderNotes(p, notes, 40 * 5120, kBlockSize);
-        const float peak = loudness(x, 0, 40 * 5120);
-        check(peak > 0.4f && peak < c.peak, juce::String("no thump where notes follow each other in ") + c.wave
-                                                + " from key " + juce::String(c.lowest) + " (peak " + juce::String(peak, 3) + ")");
+        const auto peakWith = [&](int length)
+        {
+            PluginForgeProcessor p;
+            p.setPlayConfigDetails(2, 2, kSampleRate, kBlockSize);
+            p.prepareToPlay(kSampleRate, kBlockSize);
+            check(loadAndAwait(p, head + "process = " + c.wave + used), "a patch with no envelope is ready");
+            std::vector<Note> notes;
+            for (int i = 0; i < 40; ++i)
+                notes.push_back({ i * 5120, i * 5120 + length, c.lowest + i % 7 });
+            return loudness(renderNotes(p, notes, 40 * 5120, kBlockSize), 0, 40 * 5120);
+        };
+        const float itself = peakWith(5120 - kBlockSize), peak = peakWith(5120 + kBlockSize);
+        check(itself > 0.4f && itself < 0.96f && peak < 1.03f * itself,
+              juce::String("no thump where notes follow each other in ") + c.wave + " from key " + juce::String(c.lowest)
+                  + " (peak " + juce::String(peak, 3) + ", by itself " + juce::String(itself, 3) + ")");
     }
 
     // Noise that an envelope cuts off is not a click either: noise has no wave to break.
