@@ -72,6 +72,16 @@ def test_no_key_or_setting_of_yours_reaches_the_daw(tmp_path, monkeypatch):
     assert daw.env["HOME"] != os.environ.get("HOME")
 
 
+def test_a_mistake_in_the_test_does_not_blame_the_plugin(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(daw_test, "find_tools", dict)
+    monkeypatch.setattr(daw_test, "journey", lambda *_: {}["oops"])
+    (tmp_path / "x.vst3").mkdir()
+    args = ["--vst3", str(tmp_path / "x.vst3"), "--keep", str(tmp_path / "kept")]
+    assert daw_test.main(args) == 2
+    assert "COULD NOT TEST" in capsys.readouterr().out
+    assert daw_test.main(args) == 2, "the folder exists by now"
+
+
 @pytest.fixture
 def daw(tmp_path, monkeypatch):
     monkeypatch.setattr(daw_test, "find_tools", lambda: {"ardour8-export": "export"})

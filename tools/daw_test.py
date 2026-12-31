@@ -48,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -629,7 +630,11 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     if args.keep:
-        args.keep.mkdir(parents=True, exist_ok=False)
+        try:
+            args.keep.mkdir(parents=True)
+        except OSError as e:
+            print(f"COULD NOT TEST: --keep needs a new folder: {e}")
+            return 2
     work = (args.keep or Path(tempfile.mkdtemp(prefix="incant-daw-"))).resolve()
     daw, code, start = None, 0, time.monotonic()
     try:
@@ -645,6 +650,10 @@ def main(argv=None) -> int:
         code = 1
     except (CannotTest, subprocess.TimeoutExpired, OSError) as e:
         print(f"COULD NOT TEST: {e}\nThis says nothing about the plugin. It is not a pass.")
+        code = 2
+    except Exception:  # a mistake in this file must not read as a failure of the plugin
+        traceback.print_exc()
+        print("COULD NOT TEST: the error above is in the test itself.")
         code = 2
     finally:
         if daw:
