@@ -179,3 +179,28 @@ class TestParamPoolStub:
     def test_cpp_constructs_64_params(self):
         content = (ROOT / "host/Source/ParamPool.cpp").read_text()
         assert "POOL_SIZE" in content or "64" in content
+
+
+class TestPluginIdentity:
+    """What a DAW shows for the plugins, and what it finds them by."""
+
+    def _plugins(self):
+        import re
+        text = (ROOT / "host/CMakeLists.txt").read_text()
+        return dict(re.findall(r"^juce_add_plugin\((\w+)\n(.*?)^\)", text, re.S | re.M))
+
+    def test_no_plugin_is_made_by_yourcompany(self):
+        # Without COMPANY_NAME, JUCE tells every DAW that the maker is "yourcompany".
+        plugins = self._plugins()
+        assert set(plugins) == {"PluginForgeHost", "PluginForgeSynth"}
+        for name, body in plugins.items():
+            assert 'COMPANY_NAME "Incant Audio"' in body, name
+
+    def test_the_codes_that_saved_projects_depend_on_have_not_changed(self):
+        # A DAW looks for these when it opens a project. Change one and every saved project
+        # says that the plugin is missing.
+        plugins = self._plugins()
+        for name, code in (("PluginForgeHost", "Pfh1"), ("PluginForgeSynth", "Pfs1")):
+            words = " ".join(plugins[name].split())
+            assert "PLUGIN_MANUFACTURER_CODE Pfge" in words, name
+            assert f"PLUGIN_CODE {code}" in words, name

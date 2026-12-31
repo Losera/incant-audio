@@ -69,6 +69,9 @@ set(PF_CORE_SOURCES
 )
 
 juce_add_plugin(PluginForgeHost
+    # The maker's name that a DAW shows. DAWs find the plugin by the two codes below, not by
+    # this, so changing it is safe for saved projects. Changing the codes is not.
+    COMPANY_NAME "Incant Audio"
     PLUGIN_MANUFACTURER_CODE Pfge
     PLUGIN_CODE Pfh1
     FORMATS VST3 Standalone
@@ -171,6 +174,7 @@ pf_ship_compiler(PluginForgeHost)
 # a MIDI keyboard without launching a host -- the VST3 install path is for
 # scanning/loading in an actual DAW or plugin host, a separate check.
 juce_add_plugin(PluginForgeSynth
+    COMPANY_NAME "Incant Audio"
     PLUGIN_MANUFACTURER_CODE Pfge
     PLUGIN_CODE Pfs1               # MUST differ from the Fx target's Pfh1 --
                                    # hosts identify a plugin by this code, and a
