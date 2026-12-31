@@ -486,15 +486,24 @@ class Daw:
         (self.work / "next.json").write_text(json.dumps({"code": code, "wait": wait}))
         window = self.window()
         size = dict(re.findall(r"(\w+)=(\d+)", self.x("getwindowgeometry", "--shell", window)))
-        self.x("windowactivate", "--sync", window)
-        self.x("mousemove", "--window", window, "250", str(int(size["HEIGHT"]) - 55),
-               "click", "--repeat", "3", "1")
-        time.sleep(0.3)
-        self.x("type", "--delay", "15", prompt)
-        self.x("key", "ctrl+Return")
-        self.need(lambda: f'"prompt": "{prompt}", "action": "generate"'
-                  in (self.work / "requests.log").read_text(), 15,
-                  "typed a prompt, but it never reached the generator. Has the prompt box moved?")
+        sent = f'"prompt": "{prompt}", "action": "generate"'
+        for attempt in range(1, 4):
+            self.x("windowactivate", "--sync", window)
+            self.x("mousemove", "--window", window, "250", str(int(size["HEIGHT"]) - 55),
+                   "click", "--repeat", "3", "1")
+            time.sleep(0.3)
+            self.x("type", "--delay", "15", prompt)
+            self.x("key", "ctrl+Return")
+            if wait_for(lambda: sent in (self.work / "requests.log").read_text(), 5):
+                return
+            self.alive()
+            self.screenshot("typing-went-nowhere")
+            if attempt < 3:
+                # Seen 2026-12-31, only in a window that had just opened on a busy machine.
+                print("  note  clicked the prompt box and typed, but the keys went elsewhere. "
+                      "Trying again.", flush=True)
+        raise CannotTest("typed a prompt three times, but it never reached the generator. "
+                         "Has the prompt box moved?")
 
     def close_window(self) -> None:
         self.x("windowactivate", "--sync", self.window())
