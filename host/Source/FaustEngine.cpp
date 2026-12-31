@@ -825,9 +825,10 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
         {
             // Faust's envelopes start again from zero, whatever was still sounding, and that is a
             // click. The jump fades out instead, in about 10 ms at 48 kHz. But not every envelope
-            // starts from zero, and noise or a high note moves a long way in one sample by itself.
-            // Adding that back would be a thump. So it has to stand out from the steps around it:
-            // the jump spans two of them, because of the sample with the gate down.
+            // starts from zero, and noise, a high note or the edge of a square moves a long way by
+            // itself. Adding that back would be a thump. So the jump has to stand out from the steps
+            // of the last 20 ms or so, long enough to have seen the wave's own edges, and from the
+            // first few of the new note. (It spans two steps, because of the sample with the gate down.)
             if (note.joining)
             {
                 float usual = note.step[ch];
@@ -848,12 +849,11 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
                 if (std::abs(note.fade[ch]) < 1.0e-5f)
                     note.fade[ch] = 0.0f;
             }
-            for (int i = juce::jmax(0, rest - 8); i < rest; ++i)
+            for (int i = 0; i < rest; ++i)
             {
-                const float before = i > 0 ? out[ch][i - 1] : note.last[ch];
-                note.step[ch] = juce::jmax(0.9f * note.step[ch], std::abs(out[ch][i] - before));
+                note.step[ch] = juce::jmax(0.999f * note.step[ch], std::abs(out[ch][i] - note.last[ch]));
+                note.last[ch] = out[ch][i];
             }
-            note.last[ch] = out[ch][rest - 1];
         }
 
         note.joining = note.isNew = false;

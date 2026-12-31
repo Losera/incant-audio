@@ -402,7 +402,7 @@ private:
         bool  release = false;   // the key is up already: lower the gate after this block
         bool  joining = false;   // the next sample is the first of a restarted note
         float last[kMaxChannels] = {};   // the last sample played
-        float step[kMaxChannels] = {};   // about the biggest step between samples lately
+        float step[kMaxChannels] = {};   // the biggest step between samples lately, fading
         float fade[kMaxChannels] = {};   // what is left of the jump from it to the new note
     };
     NoteStart noteStart;
