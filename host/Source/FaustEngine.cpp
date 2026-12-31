@@ -589,13 +589,13 @@ void FaustEngine::clearTails()
 
 void FaustEngine::silenceVoice()
 {
-    // The bracket is the whole point: without it this races the compile worker
-    // and writes a gate zone belonging to a DSP being deleted. See the header.
-    if (!enterAudio())
-        return;
+    silenceAsked.store(true, std::memory_order_release);
+}
 
-    allNotesOff();
-    exitAudio();
+void FaustEngine::silenceIfAsked()
+{
+    if (silenceAsked.exchange(false, std::memory_order_acq_rel))
+        allNotesOff();
 }
 
 FaustEngine::FaustEngine()
@@ -796,7 +796,8 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
     if (up && note.restart)
     {
         // One sample with the gate down is enough for the envelope to start again. A patch
-        // without an envelope goes silent for that sample, so play the last one again.
+        // without an envelope goes silent for that sample, so it isn't played. The last one is
+        // repeated here, and the join below improves on that.
         *gate = static_cast<FAUSTFLOAT>(0);
         dsp->compute(1, ins, outs);
         *gate = static_cast<FAUSTFLOAT>(1);
@@ -819,18 +820,27 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
             out[ch] = outs[ch] + from;
         dsp->compute(n - from, in, out);
 
+        const int rest = n - from;
         for (int ch = 0; gate != nullptr && ch < numOuts; ++ch)
         {
-            // Faust's envelopes start again from zero, whatever was still sounding. Without this
-            // that is a click. The jump fades out instead, in about 10 ms at 48 kHz.
+            // Faust's envelopes start again from zero, whatever was still sounding, and that is a
+            // click. The jump fades out instead, in about 10 ms at 48 kHz. But not every envelope
+            // starts from zero, and noise or a high note moves a long way in one sample by itself.
+            // Adding that back would be a thump. So it has to stand out from the steps around it:
+            // the jump spans two of them, because of the sample with the gate down.
             if (note.joining)
             {
+                float usual = note.step[ch];
+                for (int i = 1; i < juce::jmin(rest, 8); ++i)
+                    usual = juce::jmax(usual, std::abs(out[ch][i] - out[ch][i - 1]));
                 const float jump = note.last[ch] - out[ch][0];
-                note.fade[ch] = std::isfinite(jump) ? jump : 0.0f;
+                note.fade[ch] = std::isfinite(jump) && std::abs(jump) > 3.0f * usual ? jump : 0.0f;
+                if (from == 1 && std::isfinite(jump))
+                    outs[ch][0] = 0.5f * (note.last[ch] + out[ch][0] + note.fade[ch]);
             }
             if (note.fade[ch] != 0.0f)
             {
-                for (int i = 0; i < n - from; ++i)
+                for (int i = 0; i < rest; ++i)
                 {
                     out[ch][i] += note.fade[ch];
                     note.fade[ch] *= 0.99f;
@@ -838,7 +848,12 @@ void FaustEngine::process(juce::AudioBuffer<float>& buffer)
                 if (std::abs(note.fade[ch]) < 1.0e-5f)
                     note.fade[ch] = 0.0f;
             }
-            note.last[ch] = out[ch][n - from - 1];
+            for (int i = juce::jmax(0, rest - 8); i < rest; ++i)
+            {
+                const float before = i > 0 ? out[ch][i - 1] : note.last[ch];
+                note.step[ch] = juce::jmax(0.9f * note.step[ch], std::abs(out[ch][i] - before));
+            }
+            note.last[ch] = out[ch][rest - 1];
         }
 
         note.joining = note.isNew = false;

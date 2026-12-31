@@ -18,8 +18,8 @@
 //   4. Whenever `ready` is true, the DSP, its labels, its voice zones and its channel counts
 //      belong together.
 //   5. A block that got in is played by one patch from start to end: knobs pushed, every
-//      sample computed once and in order, notes heard, the output guard run before it leaves. A block that didn't
-//      leaves the engine alone.
+//      sample computed once and in order, notes heard, none left that no key can stop, the
+//      output guard run before it leaves. A block that didn't leaves the engine alone.
 //   6. Nobody waits for ever, and at the end the newest patch that compiled is live, at the
 //      host's rate, with nothing leaked.
 //   7. The four operations of each "lower my flag, then look at yours" handshake are
@@ -255,7 +255,6 @@ struct World
     std::unique_ptr<PluginForgeProcessor> owned;
     PluginForgeProcessor* p = nullptr;
     bool        keyIsWaiting = false; // an on-screen key was pressed before this block
-    bool        silenced = false;     // the host has asked for silence, so a gate may be down
     Section     section[model::kThreads];
     bool        loadingSample = false;
     model::Touched guard;            // OutputGuard's filter state, which is plain memory
@@ -319,6 +318,9 @@ void watch(const model::Event& ev)
         }
         else if (ev.op == Op::sub)
         {
+            if (mine.pushedTo != nullptr && mine.pushedTo->instrument() && mine.pushedTo->zone("gate") != 0.0f
+                && w.p->faustEngine.currentNote < 0)
+                violated("a note sounds that no key can stop");
             if (mine.computed > 0 && ! mine.guarded)
                 violated("a block left without going through the output guard");
             mine.counted = mine.in = mine.readingSample = false;
@@ -504,7 +506,7 @@ void FakeDsp::compute(int count, float** in, float** out)
     if (s.pushed != knobs())
         violated("a block is played before every knob was written");
     // A note that starts again gets one sample with the gate down first (PF-107).
-    if (s.note && instrument() && ! w.silenced && s.computed == kBlock)
+    if (s.note && instrument() && s.computed == kBlock)
     {
         // The MIDI note is 69. The on-screen keyboard is read after it, so its note wins.
         const auto plays = [this](int note) { return std::abs(zone("freq") - 440.0 * std::pow(2.0, (note - 69) / 12.0)) < 0.1; };
@@ -714,7 +716,8 @@ const std::vector<Scenario>& scenarios()
         { "an effect becomes an instrument",  kMono,  1, true,  [] { load(kSynth); }, kSynth },
         { "two loads in a row",               kFx,    1, false, [] { load(kOther); load(kMono); }, kMono },
         { "a load that doesn't compile",      kFx,    1, false, [] { load(kOther); load("bad"); }, nullptr },
-        { "the transport stops mid-swap",     kSynth, 1, true,  [] { load(kSynth); later(); w.silenced = true; w.p->reset(); }, kSynth },
+        { "the transport stops mid-swap",     kSynth, 1, true,  [] { load(kSynth); later(); w.p->reset(); }, kSynth },
+        { "the transport stops while notes play", kSynth, 2, true, [] { later(); w.p->reset(); }, kSynth },
         { "the rate changes while playing",   kFx,    2, false, [] { w.p->faustEngine.prepare(96000.0, kBlock); }, kFx, 96000.0 },
         { "the rate changes mid-swap",        kFx,    0, false, [] { load(kOther); prepare(96000.0); }, kOther, 96000.0 },
         { "the rate changes in the first compile", "", 0, false, [] { load(kFx); prepare(96000.0); }, kFx, 96000.0 },
@@ -755,7 +758,7 @@ void once(const Scenario& s)
         section = {};
     w.guard = {};
     w.readyBeforeCounting = {};
-    w.silenced = w.keyIsWaiting = false;
+    w.keyIsWaiting = false;
     w.owned = std::make_unique<PluginForgeProcessor>();
     w.p = w.owned.get();
     auto& e = w.p->faustEngine;
@@ -790,7 +793,6 @@ void once(const Scenario& s)
 
     if (w.owned != nullptr)
     {
-        w.silenced = false;
         checkTheEnd(s);
         playAlone(s.notes);
     }

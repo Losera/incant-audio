@@ -219,20 +219,15 @@ public:
     // memory to clear, and the bracket does not keep out a block that is already playing.
     void clearTails();
 
-    // allNotesOff() for a caller that is NOT already inside the bracket: reset(),
-    // which hosts call when the transport stops.
+    // Asks for allNotesOff() from any thread. The next block does it, in silenceIfAsked(),
+    // before it reads its own notes. Hosts call reset() when the transport stops, and
+    // without this a note held at that moment drones on: no more MIDI comes to clear it.
     //
-    // Without this, a note held at that moment
-    // leaves *gate == 1 with no further MIDI able to clear it, and the patch
-    // drones forever. The MIDI walk cannot help: it only runs when events arrive.
-    //
-    // Brackets internally with enterAudio()/exitAudio(). audioBusy is a COUNTER
-    // (fetch_add/fetch_sub, :203/:212), so an extra holder from another thread is
-    // exactly what the drain guard is built to tolerate. If a compile is mid-swap
-    // enterAudio() returns false and this is a no-op -- which is correct, not a
-    // missed case: the incoming DSP's gate zone starts at its declared default
-    // and runCompile clears currentNote in the same swap.
+    // It only leaves a flag, because the audio thread may be in the middle of a block. Lowering
+    // the gate from here could be undone by process(), which raises it again after the one
+    // sample it computes with the gate down, and then no key could ever release that note.
     void silenceVoice();
+    void silenceIfAsked();      // audio thread, inside the bracket
 
     void setParamValue(const std::string& label, float value);
 
@@ -398,9 +393,7 @@ private:
     // next key can cancel out before the patch looks.
     //
     // Used by noteOn, noteOff and process(), all on the audio thread. Cleared in the swap under
-    // the same argument as currentNote, and by clearTails(). allNotesOff() must not touch it:
-    // silenceVoice() calls that from another thread. It lowers the gate, and process() then
-    // ignores the rest.
+    // the same argument as currentNote, and by clearTails().
     struct NoteStart
     {
         bool  heard   = false;   // the patch last computed with the gate up
@@ -409,9 +402,12 @@ private:
         bool  release = false;   // the key is up already: lower the gate after this block
         bool  joining = false;   // the next sample is the first of a restarted note
         float last[kMaxChannels] = {};   // the last sample played
+        float step[kMaxChannels] = {};   // about the biggest step between samples lately
         float fade[kMaxChannels] = {};   // what is left of the jump from it to the new note
     };
     NoteStart noteStart;
+
+    std::atomic<bool> silenceAsked { false };   // by silenceVoice()
 
     // Output staging for patches whose arity does not match the host's. Faust
     // only contracts compute() for in-place use (inputs == outputs) when the two

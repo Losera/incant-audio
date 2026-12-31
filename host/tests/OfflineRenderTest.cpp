@@ -1609,6 +1609,24 @@ void checkEveryNoteStartsAgain()
         check(loudness(x, 20 * 5120 + 2000, 2000) > 0.5f, "and it goes on sounding");
     }
 
+    // These move a long way in one sample by themselves. The fade must take that for what it is:
+    // added back, it was a thump that pushed them to the output guard's ceiling.
+    for (const char* wave : { "no.noise*0.8*gate*(freq>0)*(gain>0)", "os.osc(freq)*0.8*(gate>=0)*(gain>0)",
+                              "os.osc(freq)*0.8*(gain>0)*(gate : si.smooth(0.999))" })
+    {
+        PluginForgeProcessor p;
+        p.setPlayConfigDetails(2, 2, kSampleRate, kBlockSize);
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, head + "process = " + wave + " <: _,_;"), "a patch with no envelope is ready");
+        std::vector<Note> notes;
+        for (int i = 0; i < 40; ++i)
+            notes.push_back({ i * 5120, 1 << 20, 96 + i % 7 });
+        const auto x = renderNotes(p, notes, 40 * 5120, kBlockSize);
+        const float peak = loudness(x, 0, 40 * 5120);
+        check(peak > 0.7f && peak < 0.85f, juce::String("no thump where notes follow each other in ") + wave
+                                               + " (peak " + juce::String(peak, 3) + ")");
+    }
+
     // The host stops while a note is held. The next one starts from silence, not from there.
     {
         PluginForgeProcessor p;
