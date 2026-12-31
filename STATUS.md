@@ -9,6 +9,7 @@ How to change anything here: `registry/README.md`.
 - **A generation goes on when the window closes, and the patch is there when it opens.** *(PF-083, medium, fixed; no check date)* [Details](registry/claims/compile-while-window-closed.md). Check: `tools/check.sh loops`
 - **The grid also ran end to end on `groq` / `openai/gpt-oss-120b`.** *(checked 2026-09-08)* [Details](registry/claims/efficacy-grid-groq.md).
 - **The full 125-cell efficacy grid runs end to end on a local model.** *(checked 2026-08-28)* [Details](registry/claims/efficacy-grid-local.md).
+- **Every new note starts its envelope again, also when keys overlap or notes sit back to back.** *(PF-107, high, fixed; checked 2026-12-31)* [Details](registry/claims/every-note-starts-again.md). Check: `OfflineRenderTest`
 - **The beads task tracker works for this repository on one machine.** *(no check date)* [Details](registry/claims/local-task-tracker-pilot.md). Check: `python3 tools/check_beads_pilot.py`
 - **The instrument plays one note at a time: in a held chord only the last note stays.** *(PF-075, low, closed; checked 2026-12-31)* [Details](registry/claims/mono-chord-sounds-polyphonic.md). Check: `OfflineRenderTest`
 - **New / Add / Redo generation modes.** *(checked 2026-08-06)* [Details](registry/claims/new-add-redo.md).
@@ -37,15 +38,13 @@ How to change anything here: `registry/README.md`.
 
 **7. A generated instrument patch went NaN during play.** *(PF-074, medium, open)* [Details](registry/claims/instrument-patch-went-nan.md).
 
-**8. On a plucked instrument, every note after the first is silent unless there is a gap before it.** *(PF-107, high, open)* [Details](registry/claims/plucked-notes-are-silent.md).
+**8. `score_efficacy.py --judge` spends quota.** [Details](registry/claims/judge-spends-quota.md).
 
-**9. `score_efficacy.py --judge` spends quota.** [Details](registry/claims/judge-spends-quota.md).
+**9. Audible discontinuity on the 2nd-generation DSP swap in a host.** *(PF-073, low, open)* [Details](registry/claims/second-swap-is-audible.md).
 
-**10. Audible discontinuity on the 2nd-generation DSP swap in a host.** *(PF-073, low, open)* [Details](registry/claims/second-swap-is-audible.md).
+**10. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open)* [Details](registry/claims/two-editors-one-callback.md).
 
-**11. Two simultaneously-open editors race on one callback slot.** *(PF-084, low, open)* [Details](registry/claims/two-editors-one-callback.md).
-
-**12. MIDI-fidelity gaps in a real session.** [Details](registry/claims/midi-fidelity-gaps.md).
+**11. MIDI-fidelity gaps in a real session.** [Details](registry/claims/midi-fidelity-gaps.md).
 
 ### Other open bugs
 

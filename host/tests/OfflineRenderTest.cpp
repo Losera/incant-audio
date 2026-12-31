@@ -1518,6 +1518,110 @@ void checkHeldChord()
     check(earlierNotes(reverb, 3.5) < 0.001, "and then only the last one is left");
 }
 
+// ── PF-107: every note starts its envelope again ─────────────────────────────
+struct Note { int on, off, key; };      // in samples
+
+// The left channel of `notes` played through the plugin, `blockSize` samples at a time.
+std::vector<float> renderNotes(PluginForgeProcessor& p, const std::vector<Note>& notes, int samples, int blockSize)
+{
+    std::vector<float> out;
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    for (int start = 0; start < samples; start += blockSize)
+    {
+        juce::MidiBuffer midi;
+        const auto in = [&](int when) { return when >= start && when < start + blockSize; };
+        for (const auto& n : notes)     // in order, so a release comes before the next key at the same moment
+        {
+            if (in(n.on))  midi.addEvent(juce::MidiMessage::noteOn(1, n.key, (juce::uint8) 100), n.on - start);
+            if (in(n.off)) midi.addEvent(juce::MidiMessage::noteOff(1, n.key), n.off - start);
+        }
+        buffer.clear();
+        onAudioThread([&] { p.processBlock(buffer, midi); });
+        out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + blockSize);
+    }
+    return out;
+}
+
+// The biggest corner in the wave: a click is one, and a sine has none.
+float sharpest(const std::vector<float>& x, int from, int to)
+{
+    float most = 0.0f;
+    for (int i = from; i < to; ++i)
+        most = std::max(most, std::abs(x[(size_t) i + 1] - 2.0f * x[(size_t) i] + x[(size_t) i - 1]));
+    return most;
+}
+
+void checkEveryNoteStartsAgain()
+{
+    std::printf("\nPF-107: every note starts again\n");
+    const juce::String head = "import(\"stdfaust.lib\"); freq = hslider(\"freq\",440,20,8000,0.01);"
+                              "gain = hslider(\"gain\",0.5,0,1,0.01); gate = button(\"gate\");";
+    constexpr int kApart = 24000;       // half a second between notes
+    const auto loudness = [](const std::vector<float>& x, int from, int length)
+    {
+        float peak = 0.0f;
+        for (int i = from; i < from + length; ++i)
+            peak = std::max(peak, std::abs(x[(size_t) i]));
+        return peak;
+    };
+
+    // The mono patch and the stereo one take different ways through FaustEngine::process.
+    for (const char* output : { ";", " <: _,_;" })
+        for (const int block : { 1, 64, 512 })
+        {
+            PluginForgeProcessor p;
+            p.setPlayConfigDetails(2, 2, kSampleRate, block);
+            p.prepareToPlay(kSampleRate, block);
+            check(loadAndAwait(p, head + "process = os.osc(freq)*gain*en.ar(0.001,0.3,gate)" + output), "a pluck is ready");
+            const juce::String in = " (" + juce::String(block) + "-sample blocks, "
+                                  + (juce::String(output) == ";" ? "mono)" : "stereo)");
+            struct Case { const char* what; int length; };
+            for (const auto& c : { Case { "keys that overlap", kApart + 4800 }, Case { "notes back to back", kApart },
+                                   Case { "notes with a gap", kApart - 4800 },  Case { "notes of one sample", 1 } })
+            {
+                std::vector<Note> notes;
+                for (int i = 0; i < 4; ++i)
+                    notes.push_back({ i * kApart, i * kApart + c.length, 60 + 2 * i });
+                const auto x = renderNotes(p, notes, 5 * kApart, block);
+                float quietest = 1.0f;
+                for (int i = 0; i < 4; ++i)
+                    quietest = std::min(quietest, loudness(x, i * kApart, 4800));
+                check(quietest > 0.7f, juce::String(c.what) + ": all four sound" + in);
+                check(loudness(x, 5 * kApart - 512, 512) < 1.0e-3f, "and then it is quiet" + in);
+            }
+        }
+
+    // Held notes, cut off at full level by the next key. Without the fade the wave drops to 0.
+    for (const char* envelope : { "en.adsr(0.01,0.1,0.8,0.3,gate)", "gate" })
+    {
+        PluginForgeProcessor p;
+        p.setPlayConfigDetails(2, 2, kSampleRate, kBlockSize);
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, head + "process = os.osc(freq)*gain*" + envelope + " <: _,_;"), "a held voice is ready");
+        std::vector<Note> notes;
+        for (int i = 0; i < 40; ++i)    // every phase of the wave gets its turn
+            notes.push_back({ i * 5120, i * 5120 + 5400, 57 + i % 5 });
+        const auto x = renderNotes(p, notes, 41 * 5120, kBlockSize);
+        const float worst = sharpest(x, 1000, 39 * 5120 + 4000);
+        // The wave's own steepest step is 0.03 here. A note cut off at full level is 0.6.
+        check(worst < 0.05f, juce::String("no click where one held note takes over from another, with ")
+                                 + envelope + " (" + juce::String(worst, 4) + ")");
+        check(loudness(x, 20 * 5120 + 2000, 2000) > 0.5f, "and it goes on sounding");
+    }
+
+    // The host stops while a note is held. The next one starts from silence, not from there.
+    {
+        PluginForgeProcessor p;
+        p.setPlayConfigDetails(2, 2, kSampleRate, kBlockSize);
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        check(loadAndAwait(p, head + "process = os.osc(freq)*gain*en.adsr(0.05,0.1,0.8,0.3,gate) <: _,_;"), "a voice is ready");
+        renderNotes(p, { { 0, 1 << 20, 57 } }, 20 * kBlockSize + 0, kBlockSize);
+        p.prepareToPlay(kSampleRate, kBlockSize);
+        const auto x = renderNotes(p, { { 0, 1 << 20, 57 } }, 2 * kBlockSize, kBlockSize);
+        check(std::abs(x[0]) < 1.0e-3f && sharpest(x, 1, 500) < 0.02f, "after a stop, a note starts from silence");
+    }
+}
+
 namespace
 {
 // A report is only worth its name if the replay finds the same problem, and finds none in
@@ -1683,6 +1787,7 @@ int main(int argc, char** argv)
     checkTwoCopies();
     checkNoteHeldAcrossASwap();
     checkHeldChord();
+    checkEveryNoteStartsAgain();
 
     // ── Build-time plugin traits ─────────────────────────────────────────────
     // The ONLY assertions that differ between OfflineRenderTest (PF_IS_SYNTH=0)

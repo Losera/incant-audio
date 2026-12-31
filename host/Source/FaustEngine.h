@@ -392,6 +392,27 @@ private:
     // ⚠️ Moving this write outside the drain window makes it a genuine data race.
     int currentNote = -1;
 
+    // Makes every new note start its envelope again (PF-107). An envelope starts when the
+    // patch sees the gate go from 0 to 1, and it looks once per sample. Keys that overlap
+    // never lower the gate, and events are applied a block at a time, so a release and the
+    // next key can cancel out before the patch looks.
+    //
+    // Used by noteOn, noteOff and process(), all on the audio thread. Cleared in the swap under
+    // the same argument as currentNote, and by clearTails(). allNotesOff() must not touch it:
+    // silenceVoice() calls that from another thread. It lowers the gate, and process() then
+    // ignores the rest.
+    struct NoteStart
+    {
+        bool  heard   = false;   // the patch last computed with the gate up
+        bool  restart = false;   // so it needs one sample with the gate down before this note
+        bool  isNew   = false;   // the patch has not computed the current note yet
+        bool  release = false;   // the key is up already: lower the gate after this block
+        bool  joining = false;   // the next sample is the first of a restarted note
+        float last[kMaxChannels] = {};   // the last sample played
+        float fade[kMaxChannels] = {};   // what is left of the jump from it to the new note
+    };
+    NoteStart noteStart;
+
     // Output staging for patches whose arity does not match the host's. Faust
     // only contracts compute() for in-place use (inputs == outputs) when the two
     // arities agree (faust/dsp/dsp.h:192); a 1-in/2-out patch would otherwise

@@ -17,8 +17,8 @@
 //      and exitAudio().
 //   4. Whenever `ready` is true, the DSP, its labels, its voice zones and its channel counts
 //      belong together.
-//   5. A block that got in is played by one patch from start to end: knobs pushed, compute()
-//      called once, notes heard, the output guard run before it leaves. A block that didn't
+//   5. A block that got in is played by one patch from start to end: knobs pushed, every
+//      sample computed once and in order, notes heard, the output guard run before it leaves. A block that didn't
 //      leaves the engine alone.
 //   6. Nobody waits for ever, and at the end the newest patch that compiled is live, at the
 //      host's rate, with nothing leaked.
@@ -244,7 +244,8 @@ struct Section
     bool     entered = false;     // the last block got in
     bool     readingSample = false;
     FakeDsp* pushedTo = nullptr;
-    int      pushed = 0, computed = 0;
+    int      pushed = 0, computed = 0;      // computed: samples of this block
+    const float* next = nullptr;            // where the rest of the block has to go
     bool     note = false;        // this block brings a note
     bool     guarded = false;     // the output guard has run since compute()
 };
@@ -496,10 +497,14 @@ void FakeDsp::compute(int count, float** in, float** out)
     auto& s = w.section[sched().current];
     if (! s.in)
         violated("compute() outside enterAudio()/exitAudio()");
-    ++s.computed;
+    if (count <= 0 || (s.next != nullptr && out[0] != s.next))
+        violated("a block is computed twice, or with a gap");
+    s.computed += count;
+    s.next = out[0] + count;
     if (s.pushed != knobs())
         violated("a block is played before every knob was written");
-    if (s.note && instrument() && ! w.silenced)
+    // A note that starts again gets one sample with the gate down first (PF-107).
+    if (s.note && instrument() && ! w.silenced && s.computed == kBlock)
     {
         // The MIDI note is 69. The on-screen keyboard is read after it, so its note wins.
         const auto plays = [this](int note) { return std::abs(zone("freq") - 440.0 * std::pow(2.0, (note - 69) / 12.0)) < 0.1; };
@@ -606,7 +611,7 @@ void audioBlock(bool withNotes)
     if (s.entered)
     {
         ++w.played;
-        if (s.computed != 1)
+        if (s.computed != kBlock)
             violated("a block got in, and then its patch was not played");
         // compute() is far too loud on purpose, so only the guard can have made this true.
         if (buffer.getMagnitude(0, kBlock) > OutputGuard::kCeiling)
