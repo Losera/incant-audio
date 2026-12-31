@@ -1,0 +1,9 @@
+title = "The knob check can blame a good patch for a crash of its own"
+severity = "medium"
+status = "fixed"
+lane = "S1 Backend"
+where = "the end of `llm/knob_ends.py`"
+found = 2026-12-31
+closed = 2026-12-31
+closed_by = ["test:tests/test_knob_ends.py::test_a_crash_while_the_check_closes_is_not_the_patchs"]
+note = "if the checking process crashed while it closed, the last setting it had played got the blame, and a patch that \"crashes\" isn't loaded. It now stops as soon as it has said everything. Probably what failed `newest-faust` once on #176: that log can't prove it, and a later run on the same code passed"
